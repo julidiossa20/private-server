@@ -1,0 +1,288 @@
+import {
+  Activity,
+  Archive,
+  Database,
+  Globe2,
+  Layers3,
+  LayoutDashboard,
+  LayoutGrid,
+  LogOut,
+  Menu,
+  Moon,
+  Rocket,
+  Server,
+  Settings,
+  Shield,
+  Sun,
+} from "lucide-react";
+import { useEffect, useState } from "react";
+import { Dashboard, Empty } from "./components/Dashboard";
+import { Deployments } from "./components/Deployments";
+import { Login } from "./components/Login";
+import { ActivityView } from "./components/Sections";
+import { ApiError, api, type Host, type Session } from "./services/api";
+
+const sections = [
+  {
+    id: "inicio",
+    title: "Inicio",
+    icon: LayoutDashboard,
+    detail: "Estado general de tu infraestructura privada.",
+  },
+  {
+    id: "aplicaciones",
+    title: "Aplicaciones",
+    icon: LayoutGrid,
+    detail: "Inventario de aplicaciones administradas.",
+  },
+  {
+    id: "despliegues",
+    title: "Despliegues",
+    icon: Rocket,
+    detail: "Estado de los despliegues de la plataforma.",
+  },
+  { id: "servicios", title: "Servicios", icon: Layers3, detail: "Estado de servicios del equipo." },
+  { id: "dominios", title: "Dominios", icon: Globe2, detail: "Entrada web y nombres privados." },
+  {
+    id: "almacenamiento",
+    title: "Almacenamiento",
+    icon: Database,
+    detail: "Capacidad y soporte persistente.",
+  },
+  {
+    id: "vpn",
+    title: "Dispositivos VPN",
+    icon: Shield,
+    detail: "Estado de la integración con el Brume.",
+  },
+  {
+    id: "respaldos",
+    title: "Copias de seguridad",
+    icon: Archive,
+    detail: "Estado de copias y restauración.",
+  },
+  {
+    id: "actividad",
+    title: "Actividad",
+    icon: Activity,
+    detail: "Últimos eventos administrativos registrados.",
+  },
+  { id: "configuracion", title: "Configuración", icon: Settings, detail: "Preferencias de tu sesión." },
+] as const;
+
+type SectionId = (typeof sections)[number]["id"];
+
+export function App() {
+  const [session, setSession] = useState<Session | null>();
+  const [sessionError, setSessionError] = useState("");
+  const [host, setHost] = useState<Host>();
+  const [hostError, setHostError] = useState("");
+  const [sectionId, setSectionId] = useState<SectionId>("inicio");
+  const [menu, setMenu] = useState(false);
+  const [light, setLight] = useState(() => localStorage.getItem("ps-theme") === "light");
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void api<Session>("/session", { signal: controller.signal })
+      .then(setSession)
+      .catch((reason) => {
+        if (controller.signal.aborted) return;
+        if (reason instanceof ApiError && reason.status === 401) setSession(null);
+        else setSessionError(reason instanceof Error ? reason.message : "No se pudo conectar al panel.");
+      });
+    return () => controller.abort();
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = light ? "light" : "dark";
+    localStorage.setItem("ps-theme", light ? "light" : "dark");
+  }, [light]);
+
+  useEffect(() => {
+    if (!session) return;
+    const controller = new AbortController();
+    const refresh = () => {
+      if (document.visibilityState === "hidden") return;
+      void api<Host>("/host", { signal: controller.signal })
+        .then((value) => {
+          setHost(value);
+          setHostError("");
+        })
+        .catch((reason) => {
+          if (controller.signal.aborted) return;
+          if (reason instanceof ApiError && reason.status === 401) {
+            setHost(undefined);
+            setSession(null);
+            return;
+          }
+          setHostError(reason instanceof Error ? reason.message : "No se pudo consultar el servidor.");
+        });
+    };
+    refresh();
+    const timer = setInterval(refresh, 15_000);
+    return () => {
+      controller.abort();
+      clearInterval(timer);
+    };
+  }, [session]);
+
+  if (session === undefined)
+    return (
+      <main className="login-page">
+        <p role={sessionError ? "alert" : "status"}>{sessionError || "Comprobando la sesión…"}</p>
+      </main>
+    );
+  if (!session) return <Login onLogin={setSession} />;
+  const section = sections.find((item) => item.id === sectionId) ?? sections[0];
+
+  async function logout() {
+    if (!session) return;
+    try {
+      await api("/logout", { method: "POST", headers: { "X-CSRF-Token": session.csrf } });
+      setHost(undefined);
+      setSession(null);
+    } catch (reason) {
+      setSessionError(reason instanceof Error ? reason.message : "No se pudo cerrar la sesión.");
+    }
+  }
+
+  return (
+    <div className="shell">
+      <aside className={`sidebar${menu ? " menu-open" : ""}`} id="main-navigation">
+        <div className="brand">
+          <Server size={31} />
+          <span>
+            <b>Private Server</b>
+            <small>Infraestructura privada</small>
+          </span>
+        </div>
+        <nav aria-label="Navegación principal">
+          {sections.map((item) => (
+            <button
+              type="button"
+              key={item.id}
+              className={item.id === sectionId ? "selected" : ""}
+              aria-current={item.id === sectionId ? "page" : undefined}
+              onClick={() => {
+                setSectionId(item.id);
+                setMenu(false);
+              }}
+            >
+              <item.icon size={20} />
+              {item.title}
+            </button>
+          ))}
+        </nav>
+        <div className="sidebar-bottom">
+          <span className={host && !hostError ? "live-dot" : "idle-dot"} />
+          <div>
+            {hostError ? "Conexión degradada" : host ? "Servidor conectado" : "Consultando conexión"}
+            <small>{host?.hostname ?? "Private Server"}</small>
+          </div>
+        </div>
+      </aside>
+      <main className="main">
+        <header className="top">
+          <div className="heading">
+            <button
+              type="button"
+              className="icon-button mobile-menu"
+              aria-label="Menú"
+              aria-expanded={menu}
+              aria-controls="main-navigation"
+              onClick={() => setMenu(!menu)}
+            >
+              <Menu size={21} />
+            </button>
+            <div>
+              <h1>{section.title}</h1>
+              <p>{section.detail}</p>
+            </div>
+          </div>
+          <div className="toolbar">
+            <button
+              type="button"
+              className="icon-button"
+              aria-label={light ? "Activar modo oscuro" : "Activar modo claro"}
+              onClick={() => setLight(!light)}
+            >
+              {light ? <Moon size={20} /> : <Sun size={20} />}
+            </button>
+            <span className="avatar" title={session.username}>
+              {session.username[0]?.toUpperCase()}
+            </span>
+            <button type="button" className="icon-button" aria-label="Cerrar sesión" onClick={logout}>
+              <LogOut size={20} />
+            </button>
+          </div>
+        </header>
+        {sessionError && (
+          <p role="alert" className="error">
+            {sessionError}
+          </p>
+        )}
+        {sectionId === "inicio" && <Dashboard host={host} error={hostError || undefined} />}
+        {sectionId === "actividad" && <ActivityView />}
+        {sectionId === "servicios" && (
+          <div className="table-box">
+            <table>
+              <thead>
+                <tr>
+                  <th>Servicio</th>
+                  <th>Estado</th>
+                </tr>
+              </thead>
+              <tbody>
+                {Object.entries(host?.services ?? {}).map(([name, value]) => (
+                  <tr key={name}>
+                    <td>{name}</td>
+                    <td>{value}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {sectionId === "almacenamiento" && <Dashboard host={host} error={hostError || undefined} />}
+        {sectionId === "dominios" && (
+          <div className="table-box">
+            <table>
+              <thead>
+                <tr>
+                  <th>Panel</th>
+                  <th>Transporte</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>{window.location.hostname}</td>
+                  <td>{window.location.protocol === "https:" ? "HTTPS" : "Desarrollo local"}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        )}
+        {sectionId === "configuracion" && (
+          <section className="settings">
+            <h2>Apariencia</h2>
+            <button className="primary" type="button" onClick={() => setLight(!light)}>
+              {light ? "Cambiar a modo oscuro" : "Cambiar a modo claro"}
+            </button>
+          </section>
+        )}
+        {sectionId === "aplicaciones" && <Deployments csrf={session.csrf} allowCreate={false} />}
+        {sectionId === "despliegues" && <Deployments csrf={session.csrf} allowCreate={true} />}
+        {sectionId === "vpn" && (
+          <Empty title="Brume 3 sin integración">
+            Consulta los dispositivos conectados desde el panel del router.
+          </Empty>
+        )}
+        {sectionId === "respaldos" && (
+          <Empty title="Sin destino de respaldo">
+            La administración de copias requiere un destino configurado y una restauración verificada.
+          </Empty>
+        )}
+      </main>
+    </div>
+  );
+}

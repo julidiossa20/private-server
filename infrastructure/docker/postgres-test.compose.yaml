@@ -1,0 +1,37 @@
+name: private-server-postgres-test
+services:
+  database:
+    image: postgres:17-bookworm
+    restart: "no"
+    cpus: 0.45
+    mem_limit: 192m
+    pids_limit: 64
+    environment:
+      POSTGRES_DB: lab
+      POSTGRES_USER: lab
+      POSTGRES_PASSWORD_FILE: /run/secrets/test_password
+    secrets:
+      - test_password
+    volumes:
+      - type: bind
+        source: ${PS_TEST_DATA:?ruta de prueba obligatoria}
+        target: /var/lib/postgresql/data
+        bind:
+          create_host_path: false
+    logging:
+      driver: local
+      options:
+        max-size: "2m"
+        max-file: "2"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "lab", "-d", "lab"]
+      interval: 3s
+      timeout: 2s
+      retries: 20
+    networks: [testing]
+networks:
+  testing:
+    internal: true
+secrets:
+  test_password:
+    file: ${PS_TEST_PASSWORD_FILE:?fichero de prueba obligatorio}

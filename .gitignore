@@ -1,0 +1,26 @@
+# Credenciales, claves de equipos y resultados generados localmente
+/.ssh/
+/local/
+/logs/
+*.log
+.env
+.env.*
+*.key
+*.pem
+id_*
+known_hosts*
+
+node_modules/
+dist/
+coverage/
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
+*.dump
+*.tar.gz
+*.dpapi
+*.pfx
+*.p12
+*.pkcs12
+*.csr

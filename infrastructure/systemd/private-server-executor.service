@@ -1,0 +1,29 @@
+[Unit]
+Description=Private Server restricted development executor
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=simple
+User=root
+Group=private-server
+ExecStart=/srv/private-server/runtime/node /srv/private-server/current/api/deployments/runner.js
+WorkingDirectory=/srv/private-server/current
+RuntimeDirectory=private-server-executor
+RuntimeDirectoryMode=0750
+UMask=0077
+Restart=on-failure
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/srv/private-server/testing/executor
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+MemoryMax=180M
+TasksMax=48
+
+[Install]
+WantedBy=multi-user.target

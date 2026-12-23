@@ -1,0 +1,17 @@
+[Unit]
+Description=Private Server private HTTPS reverse proxy
+Wants=network-online.target private-server-api.service
+After=network-online.target private-server-api.service
+
+[Service]
+Type=simple
+ExecStartPre=/usr/sbin/nginx -t -q -c /etc/private-server/nginx.conf
+ExecStart=/usr/sbin/nginx -c /etc/private-server/nginx.conf
+ExecReload=/usr/sbin/nginx -t -q -c /etc/private-server/nginx.conf
+ExecReload=/bin/kill -s HUP $MAINPID
+Restart=on-failure
+RestartSec=10
+MemoryMax=90M
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,38 @@
+{
+  "name": "private-server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "^24.0.0"
+  },
+  "scripts": {
+    "build": "tsc -p apps/admin-api/tsconfig.json && vite build --config apps/admin-web/vite.config.ts",
+    "typecheck": "tsc -p apps/admin-api/tsconfig.json --noEmit && tsc -p apps/admin-web/tsconfig.json --noEmit",
+    "check": "biome check .",
+    "test": "vitest run",
+    "web": "vite --config apps/admin-web/vite.config.ts",
+    "api": "node apps/admin-api/dist/main.js",
+    "bootstrap": "node apps/admin-api/dist/bootstrap.js"
+  },
+  "dependencies": {
+    "express": "^5.2.1",
+    "helmet": "^8.1.0",
+    "yaml": "^2.9.1",
+    "zod": "^4.1.13"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.12",
+    "@types/express": "^5.0.6",
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^5.1.0",
+    "lucide-react": "^0.577.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "typescript": "~5.9.3",
+    "vite": "^8.4.5",
+    "vitest": "^5.1.2"
+  }
+}

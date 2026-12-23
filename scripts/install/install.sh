@@ -1,0 +1,145 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 022
+
+fail() { printf '%s\n' "$*" >&2; exit 1; }
+[[ $# == 8 ]] || fail 'Uso: install.sh ARTEFACTO NODE CERTIFICADO CLAVE HOST IP CIDR-LAN CIDR-VPN'
+[[ $EUID == 0 ]] || fail 'Ejecuta con sudo.'
+bundle=$1
+node=$2
+certificate=$3
+key=$4
+host=$5
+ip=$6
+lan=$7
+vpn=$8
+
+. /etc/os-release
+[[ $ID == debian && $VERSION_ID == 13 && $(uname -m) == x86_64 ]] || fail 'Esta versión requiere Debian 13 amd64.'
+[[ $host =~ ^[a-z0-9][a-z0-9.-]*$ ]] || fail 'Nombre DNS inválido.'
+python3 - "$ip" "$lan" "$vpn" <<'PY'
+import ipaddress
+import sys
+address=ipaddress.IPv4Address(sys.argv[1])
+lan, vpn=(ipaddress.IPv4Network(value) for value in sys.argv[2:])
+for network in (lan, vpn):
+    if not any(network.subnet_of(ipaddress.IPv4Network(base)) for base in ("10.0.0.0/8","172.16.0.0/12","192.168.0.0/16")):
+        raise SystemExit("Las redes del panel deben ser privadas.")
+if address not in lan or lan.overlaps(vpn):
+    raise SystemExit("Comprueba la dirección LAN y los límites de las redes.")
+PY
+ip -o -4 addr show | awk '{print $4}' | cut -d/ -f1 | grep -Fx "$ip" >/dev/null ||
+    fail 'La dirección LAN debe estar asignada localmente.'
+for item in "$bundle" "$node" "$certificate" "$key"; do [[ -f "$item" ]] || fail "Archivo ausente ($item)"; done
+[[ $("$node" -p 'process.versions.node.split(".")[0]') == 24 ]] || fail 'Usa Node 24 compatible y verificado.'
+"$node" --input-type=module -e 'import {DatabaseSync} from "node:sqlite"; new DatabaseSync(":memory:").prepare("SELECT 1").get()'
+exec 9>/run/lock/private-server-install.lock
+flock 9
+
+root=/srv/private-server
+config=/etc/private-server
+if ! command -v docker >/dev/null || ! docker compose version >/dev/null 2>&1; then
+    apt-get install -y --no-install-recommends docker.io docker-cli docker-compose
+fi
+if ! dpkg-query -W -f='${db:Status-Status}' nginx 2>/dev/null | grep -qx installed; then
+    systemctl mask nginx.service
+    apt-get install -y --no-install-recommends nginx
+fi
+if systemctl is-active --quiet nginx.service; then
+    fail 'Hay una instancia Nginx existente activa. Revisa sus enlaces y el puerto 443.'
+fi
+if ! getent passwd private-server >/dev/null; then
+    useradd --system --user-group --home-dir "$root" --shell /usr/sbin/nologin private-server
+fi
+install -d -m 0755 "$root" "$root/releases" "$root/runtime" "$root/testing" "$config"
+install -d -m 0700 -o private-server -g private-server "$root/testing/state"
+install -d -m 0700 "$root/testing/executor" "$config/tls"
+if [[ ! -e $config/tls/server.crt && ! -e $config/tls/server.key ]]; then
+    install -m 0644 "$certificate" "$config/tls/server.crt"
+    install -m 0600 "$key" "$config/tls/server.key"
+fi
+openssl x509 -in "$config/tls/server.crt" -noout -checkhost "$host" -checkend 0 >/dev/null
+if [[ ! -e $root/runtime/node ]]; then install -m 0755 "$node" "$root/runtime/node"; fi
+[[ $("$root/runtime/node" -p 'process.versions.node') == "$("$node" -p 'process.versions.node')" ]] ||
+    fail 'Revisa la actualización de la versión de Node antes de cambiar el runtime activo.'
+
+if [[ ! -e $config/vault.key ]]; then
+    database="$root/testing/state/admin.sqlite"
+    if [[ -f $database ]]; then
+        check='import {DatabaseSync} from "node:sqlite"; const db = new DatabaseSync(process.argv[1], {readOnly: true}); if (db.prepare("SELECT name FROM sqlite_schema WHERE name = ?").get("variable_draft") && db.prepare("SELECT 1 FROM variable_draft WHERE secret = 1 LIMIT 1").get()) process.exit(1);'
+        "$root/runtime/node" --input-type=module -e "$check" "$database" ||
+            fail 'Falta la clave de variables y hay datos que pueden requerirla. Recupera la credencial.'
+    fi
+    temp_key=$(mktemp "$config/.vault.XXXXXXXX")
+    chmod 0600 "$temp_key"
+    openssl rand -out "$temp_key" 32
+    mv -T -- "$temp_key" "$config/vault.key"
+fi
+[[ -f $config/vault.key && ! -L $config/vault.key && $(stat -c %u:%a:%s "$config/vault.key") == 0:600:32 ]] ||
+    fail 'Revisa los permisos y el tamaño de vault.key.'
+
+release_id=$(sha256sum "$bundle" | cut -c1-24)
+target="$root/releases/$release_id"
+stage=$(mktemp -d "$root/.install.XXXXXXXX")
+trap '[[ -z ${stage:-} ]] || rm -rf -- "$stage"' EXIT
+tar --extract --gzip --no-same-owner --no-same-permissions --file "$bundle" --directory "$stage"
+for item in api/main.js api/bootstrap.js web/index.html node_modules/express/package.json infrastructure/nginx/nginx.conf.template infrastructure/systemd/private-server-api.service infrastructure/systemd/private-server-nginx.service; do
+    [[ -f $stage/$item ]] || fail "Artefacto incompleto ($item)"
+done
+chmod 0755 "$stage"
+if [[ ! -d $target ]]; then
+    mv -- "$stage" "$target"
+    stage=
+fi
+if [[ ! -e $config/platform.env ]]; then
+    (
+        umask 077
+        printf 'PRIVATE_SERVER_STATE=%s\nPRIVATE_SERVER_ORIGIN=https://%s\n' "$root/testing/state" "$host" > "$config/platform.env"
+    )
+fi
+grep -Fxq "PRIVATE_SERVER_ORIGIN=https://$host" "$config/platform.env" ||
+    fail 'El origen guardado difiere del solicitado.'
+generated=$(mktemp "$config/.nginx.XXXXXXXX")
+sed -e "s|@HOSTNAME@|$host|g" -e "s|@LAN_IP@|$ip|g" -e "s|@LAN_SUBNET@|$lan|g" -e "s|@VPN_SUBNET@|$vpn|g" "$target/infrastructure/nginx/nginx.conf.template" > "$generated"
+nginx -t -q -c "$generated"
+chmod 0644 "$generated"
+if [[ -e $config/nginx.conf ]] && ! cmp -s "$config/nginx.conf" "$generated"; then
+    cp -p "$config/nginx.conf" "$config/nginx.conf.previous"
+fi
+mv -T "$generated" "$config/nginx.conf"
+for unit in private-server-api.service private-server-nginx.service private-server-executor.service; do
+    install -m 0644 "$target/infrastructure/systemd/$unit" "/etc/systemd/system/$unit"
+done
+previous=$(readlink "$root/current" || :)
+next=$(mktemp -d "$root/.switch.XXXXXXXX")
+ln -s "$target" "$next/current"
+mv -Tf "$next/current" "$root/current"
+rmdir "$next"
+systemctl daemon-reload
+systemctl enable private-server-api.service private-server-nginx.service private-server-executor.service
+systemctl restart private-server-api.service private-server-executor.service
+if systemctl is-active --quiet private-server-nginx.service; then
+    systemctl reload private-server-nginx.service
+else
+    systemctl start private-server-nginx.service
+fi
+
+if [[ ! -f $root/testing/state/admin.sqlite ]]; then
+    printf '%s\n' 'HTTPS en modo diagnóstico. Inicializa la primera cuenta desde SSH.'
+else
+    for attempt in {1..10}; do
+        if python3 -c 'from urllib.request import urlopen; assert urlopen("http://127.0.0.1:7400/api/health",timeout=1).status == 200' 2>/dev/null; then
+            printf '%s\n' 'API y proxy iniciados.'
+            exit 0
+        fi
+        sleep 1
+    done
+    if [[ -n $previous && $previous != "$target" && -d $previous ]]; then
+        rollback=$(mktemp -d "$root/.switch.XXXXXXXX")
+        ln -s "$previous" "$rollback/current"
+        mv -Tf "$rollback/current" "$root/current"
+        rmdir "$rollback"
+        systemctl restart private-server-api.service
+    fi
+    fail 'La API no respondió al control de salud. Consulta el diario.'
+fi

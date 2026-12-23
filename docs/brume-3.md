@@ -1,0 +1,83 @@
+# Operar Private Server con el Brume 3
+
+## Acceso actual
+
+El Brume 3 usa `192.168.8.1` como puerta de enlace LAN y `10.1.0.1` dentro del túnel. En Windows, el túnel **Private-Server** usa `10.1.0.4`.
+
+| Acceso al Samsung      | Dirección observada                          | Interfaz y MAC                |
+| ---------------------- | -------------------------------------------- | ----------------------------- |
+| Principal por el Brume | `private-server.lan` → `192.168.8.195`       | `enp6s0`, `00:13:77:B1:FB:E7` |
+| Respaldo por DIGI      | `192.168.1.135`, última concesión comprobada | `wlp2s0`, `00:21:6A:0E:C8:A8` |
+
+El usuario confirmó la reserva de `192.168.8.195` en el Brume. Tras reconectar el cable, se comprobó la misma dirección, DNS y acceso por SSH. Tras reiniciar Debian con Ethernet conectado, el Brume volvió a conceder esa IP y SSH se recuperó por WireGuard sin inicio de sesión físico. Para acceder desde Windows con WireGuard conectado:
+
+```powershell
+$key = "$env:USERPROFILE\.ssh\private-server\id_ed25519"
+ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o HostKeyAlias=private-server maxi@private-server.lan
+```
+
+Si falla el nombre, usa `192.168.8.195` con el mismo alias y verifica la concesión del router si la IP cambia.
+
+## Traslado y reserva DHCP
+
+1. Con el Samsung encendido y el cargador conectado, conecta su Ethernet a un puerto **LAN** del Brume 3. Accede al panel desde Windows con WireGuard si el acceso a la LAN está habilitado. Una conexión directa a la LAN es otra opción cuando el equipo dispone de un adaptador. [Guía del Brume 3](https://docs.gl-inet.com/router/en/4/user_guide/gl-mt5000/)
+2. Abre el panel del Brume en la dirección LAN obtenida. En **Clients**, identifica el Samsung por la MAC Ethernet 00:13:77:b1:fb:e7 y anota la IP que le entregó DHCP. Verifica desde Debian que la MAC activa coincide con la que muestra el router. [Clientes en GL.iNet](https://docs.gl-inet.com/router/en/4/interface_guide/clients/)
+3. En el firmware 4.9.2 de este Brume, activa **IP reservada** en la fila de `private-server` en **Clientes** y confirma que sigue activa al actualizar. En firmware 4.11, abre **Network → LAN → Main Network → Edit → Address Reservation**, pulsa **Add** y añade la MAC con la IP LAN elegida. En firmware 4.10, abre **Network → Subnet → Main Network → Edit → Address Reservation**. En versiones anteriores, sigue el menú **Network → LAN** de la guía correspondiente. Si reservas una IP distinta de la actual, vuelve a conectar Ethernet para solicitar una concesión nueva y confirma la IP en **Clients**. [LAN en firmware 4.11](https://docs.gl-inet.com/router/en/4/interface_guide/lan_4.11/) · [Subnet en firmware anterior](https://docs.gl-inet.com/router/en/4/interface_guide/subnet/)
+4. Desde Windows, abre una sesión nueva con la IP de Ethernet y el alias de confianza preparado para el Samsung. Sustituye el valor de `$ip` por la IP que muestra el Brume.
+
+   ```powershell
+   $ip = '<IP Ethernet asignada por el Brume>'
+   $key = "$env:USERPROFILE\.ssh\private-server\id_ed25519"
+   ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o HostKeyAlias=private-server "maxi@$ip"
+   ```
+
+5. En Debian, confirma el destino local de SSH, la IP de Ethernet, rutas y resolución DNS. `SSH_CONNECTION` muestra IP y puerto del cliente y luego IP y puerto del servidor. Guarda el identificador de arranque y revisa cómo recuperar el acceso antes de pedir autorización para reiniciar.
+
+   ```sh
+   echo "$SSH_CONNECTION"
+   ip -br address
+   ip -4 route
+   ip route get <IP-de-Windows>
+   getent ahostsv4 debian.org
+   cat /proc/sys/kernel/random/boot_id
+   ```
+
+6. Una vez autorizado, desde Debian ejecuta `sudo systemctl reboot`. Desde Windows, espera el retorno del mismo servidor y verifica un identificador de arranque distinto.
+
+   ```powershell
+   .\scripts\Wait-PrivateServer.ps1 -User maxi -HostKeyAlias private-server `
+       -ComputerName $ip -IdentityFile $key -PreviousBootId '<ID de antes del reinicio>'
+   ```
+
+7. Completa las [validaciones pendientes](#validaciones-pendientes). Si después se decide retirar el respaldo Wi-Fi y la sesión activa entra por Ethernet, en este Samsung ejecuta `sudoedit /etc/network/interfaces`, quita `wlp2s0` de `allow-hotplug` y de `auto` si se añadió, y conserva su bloque `iface` y su perfil. Ejecuta `sudo ifdown wlp2s0` y verifica desde una nueva sesión Ethernet. Para recuperar Wi-Fi desde consola, restaura `allow-hotplug wlp2s0` y ejecuta `sudo ifup wlp2s0`. El Brume gestiona el acceso remoto de la arquitectura.
+
+## Alimentación durante el traslado
+
+El Samsung está alimentado por el cargador y Debian informó que la batería interna está ausente. Si se interrumpe la alimentación en el traslado, hará falta un medio de encendido confirmado. SSH administra Debian una vez que el equipo ha arrancado. Wake-on-LAN requiere que el hardware quede alimentado y que se compruebe el estado de arranque compatible. El comportamiento al restablecer la corriente depende del firmware y está pendiente de una prueba específica. [Manual del Samsung NP-X360](https://manualzz.com/doc/4243312/samsung-np-x360-user-guide)
+
+## Diagnóstico por síntoma
+
+| Síntoma                                                                                              | Comprobación y recuperación                                                                                                                                                                                                                                                                      |
+| ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| El Brume muestra cero clientes y el conector Ethernet está sin luces                                 | Confirma alimentación y mira **Red → Puerto Ethernet** para ver el estado de enlace. Prueba otro cable conocido y otro puerto LAN, conservando el cable WAN. Desde Debian, comprueba `cat /sys/class/net/enp6s0/carrier`. El valor `0` indica ausencia de enlace.                                |
+| Hay enlace, pero falta la dirección en **Clientes**                                                  | En Debian, revisa `systemctl status ifup@enp6s0.service`, `ip -br -4 addr` y el diario de la unidad. Debe haber un proceso dhcpcd para Ethernet.                                                                                                                                                 |
+| El DNS del túnel resuelve el Samsung, pero el Brume devuelve destino inaccesible                     | Comprueba **VPN → Servidor WireGuard → Opciones → Permitir el acceso remoto a LAN**. El ajuste permite a los clientes conectados al túnel acceder a la LAN. [Opciones de WireGuard](https://docs.gl-inet.com/router/en/4/interface_guide/wireguard_server/#server-options)                       |
+| El Brume responde por WireGuard y SSH al Samsung agota el tiempo                                     | Desde el acceso de respaldo, ejecuta `ip route get 10.1.0.4`. En este equipo debe mostrar `via 192.168.8.1 dev enp6s0`. La métrica 1000 de Ethernet prevalece sobre la 3003 de Wi-Fi. Si corriges la métrica, conserva acceso independiente por Wi-Fi y vuelve a probar una sesión por el túnel. |
+| Windows carece de Ethernet o devuelve `Permission denied` al intentar la IP DIGI con el túnel activo | Si Windows y el Samsung tienen alcance al DIGI, coordina una pausa breve del túnel **Private-Server** en Windows y deja el Wi-Fi conectado. Identifica la concesión por la MAC Wi-Fi y entra con clave y alias verificados. Reactiva WireGuard después de la corrección.                         |
+| La antigua IP responde con otra MAC o la huella no coincide                                          | Busca la concesión por MAC. En una reinstalación, verifica la nueva huella desde una consola de confianza antes de actualizar la clave conocida.                                                                                                                                                 |
+
+## Validaciones pendientes
+
+En una ventana separada, repite la verificación tras reiniciar el Brume. El reinicio del router interrumpe temporalmente WireGuard. Conserva la vía de respaldo durante las pruebas.
+
+## Recuperar el acceso
+
+- Comprueba alimentación, luces de enlace y que ambos equipos estén en la LAN prevista. Busca la MAC de la interfaz conectada en la tabla DHCP. Usa la IP recién asignada con el alias de confianza.
+- Mientras Wi-Fi esté configurado, vuelve a conectar Windows al DIGI y busca la MAC Wi-Fi del Samsung en el panel de ese router. Si el Brume usa una red LAN que coincide con la de DIGI, comprueba desde Windows qué interfaz y ruta se usan para la IP del Samsung.
+- Si SSH presenta una huella diferente, verifica primero si la IP corresponde a otro equipo. Tras una reinstalación, verifica la nueva huella desde una consola de confianza con `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` antes de actualizar la confianza de Windows.
+- Si ninguna interfaz responde, abre la tapa y comprueba el estado del equipo. Usa un teclado y una pantalla externa por un puerto disponible para acceder a la consola. Desde allí revisa `systemctl status ssh`, `journalctl -b -u ssh`, `ip -br address` y la configuración del gestor de red. Comprueba la salida de vídeo antes de depender de ella para la recuperación.
+## Integración con el panel administrativo
+
+El Brume observado es GL-MT5000 con firmware 4.9.2. Continúa prestando DHCP, DNS y WireGuard. Desde Windows se verificó la resolución dentro del túnel y el acceso a la LAN. El estado actual del panel se limita al diagnóstico. Para habilitar cambios, primero verifica la interfaz administrativa disponible en ese firmware, sus permisos y el comportamiento al reiniciar el router. [Brume 3](https://docs.gl-inet.com/router/en/4/user_guide/gl-mt5000/) · [Opciones de WireGuard](https://docs.gl-inet.com/router/en/4/interface_guide/wireguard_server/#server-options)
+
+La simulación de incorporación usa una clave pública, una invitación caducable y de un solo uso, y un estado solicitado persistente. El administrador debe distinguir solicitud, configuración aplicada y enlace verificado. La clave privada permanece en el dispositivo. Los permisos por aplicación necesitan controles efectivos en router, proxy y aplicación antes de habilitar la incorporación real.

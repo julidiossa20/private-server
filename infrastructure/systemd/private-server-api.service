@@ -1,0 +1,28 @@
+[Unit]
+Description=Private Server administrative API
+After=network.target
+
+[Service]
+Type=simple
+User=private-server
+Group=private-server
+ExecStart=/srv/private-server/runtime/node /srv/private-server/current/api/main.js
+EnvironmentFile=/etc/private-server/platform.env
+LoadCredential=vault.key:/etc/private-server/vault.key
+WorkingDirectory=/srv/private-server/current
+Restart=on-failure
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+ReadWritePaths=/srv/private-server/testing/state
+MemoryMax=360M
+TasksMax=48
+
+[Install]
+WantedBy=multi-user.target

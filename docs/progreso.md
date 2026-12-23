@@ -1,0 +1,58 @@
+# Progreso de implementación
+
+## Fase 01. Auditoría y compatibilidad
+
+- Instalación nueva en `D:\private-server` sobre Debian existente. Se utilizó SSH por WireGuard con identidad de host fijada.
+- Samsung X360 con Debian 13.8 y kernel 6.12.122. Core 2 Duo U9300 de dos núcleos con SSE4.1. Ausentes SSE4.2, AVX y AVX2. 3,8 GiB de RAM visible, 3,4 GiB disponibles durante la auditoría y 99 GiB disponibles en la raíz.
+- Ethernet principal, Wi-Fi de respaldo. TCP 22 era el único servicio en escucha. Docker, Compose, Nginx y Node no estaban instalados. APT ofrecía Docker 26.1.5, Compose 2.26.1 y Nginx 1.26.3 en Trixie.
+- El panel temporal usa piezas acopladas a rutas de Windows, Photos y Portainer. Se reutilizan sus convenciones de UI, separación del proxy, actualizaciones explícitas, rotación y registro de operaciones. No se importó código ni configuración privada.
+- Photos usa Node 24, Express, React, TypeScript estricto, Vite, Biome, Vitest, Zod y Compose. Su Compose de producción requiere varios servicios y volúmenes. Su compatibilidad general en el Samsung está pendiente de homologación.
+- El parque térmico ACPI indicaba 42 °C en reposo. El giro físico del ventilador sigue pendiente. Se prepara el software en Windows para limitar el trabajo en el Samsung.
+
+## Criterios por fase
+
+| Fase               | Criterio observable                                                                    |
+| ------------------ | -------------------------------------------------------------------------------------- |
+| 01. Base           | Binarios probados en el U9300 y proceso SSH operativo durante la instalación.          |
+| 02. Reproducción   | Instalador y configuración levantan una instancia limpia y conservan datos al repetir. |
+| 03. Panel          | Sesión propia, actividad real, inventario de host y diseño adaptable.                  |
+| 04. Despliegues    | Operaciones acotadas del ejecutor y pruebas con servicios ficticios.                   |
+| 05. Configuración  | Variables protegidas, Nginx validado y HTTPS verificado.                               |
+| 06. Almacenamiento | PostgreSQL ficticio con bind mount y bloqueo cuando falta el soporte.                  |
+| 07. Brume          | Proveedor de capacidades verificadas y contratos locales para solicitudes.             |
+| 08. Recuperación   | Exportación y restauración probadas en un destino aislado.                             |
+| 09. Validación     | Pruebas automáticas y verificación en el Samsung de los componentes disponibles.       |
+
+## Primer bloque en funcionamiento
+
+| Parte                      | Resultado                                                                                                                                                                                                                                                                                                                                                                      |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Compatibilidad del Samsung | Se ejecutó el binario oficial de Node 24.24.0 con suma verificada y una consulta a SQLite 3.54.1. La API respondió localmente con sesión ficticia en Debian y leyó el estado real de Docker y SSH. Las zonas ACPI estaban a 41 °C durante esa prueba.                                                                                                                          |
+| Base                       | Docker Engine 26.1.5 y el paquete Compose 2.26.1 están instalados, con Docker activo y habilitado. Debian separa el cliente en docker-cli. La primera llamada a Docker desde la prueba de PostgreSQL falló porque la opción de instalación sin paquetes recomendados excluyó el cliente. El instalador corregido lo incluye explícitamente y instaló el cliente en el Samsung. |
+| Panel                      | Nginx y API están activos en el Samsung. OpenSSL verificó la cadena y el nombre private-server.lan con la CA dedicada mediante TLS 1.3. Desde Windows se verificó la portada y el estado del API con HTTP 200, además de HTTP 401 para la sesión sin autenticar.                                                                                                               |
+| UI de prueba               | Chrome probó inicio de sesión, carga de métricas, cambio de tema persistente, navegación, salida y diseño sin desplazamiento horizontal a 390 px en una instancia Windows aislada.                                                                                                                                                                                             |
+| Pruebas automáticas        | Se comprobaron contratos de autenticación y CSRF, cifrado y omisión de secretos, normalización segura de Compose, rechazo de montajes privilegiados, identificación de montajes externos, restauración SQLite aislada e invitaciones VPN de un solo uso.                                                                                                                       |
+| Estado del producto        | El código del ejecutor local admite perfiles Compose acotados de imágenes de prueba. El ciclo de instalación, parada, inicio y reinicio se verificó en el Samsung por HTTPS. Los módulos de respaldo SQLite, variables y solicitudes VPN se probaron localmente.                                                                                                               |
+
+## Pendientes de integración
+
+- Validar una sustitución de digest y la recuperación ante fallo de actualización. Añadir inspección de orígenes Compose completos y Dockerfile, así como repositorios Git usando una prueba aislada expresamente autorizada.
+- Validar una sesión real en el navegador Windows con la CA dedicada. Integrar la aplicación de variables a contenedores, dominios y certificados por servicio, detalle y registros de despliegues, políticas de arranque declaradas y destinos de respaldo.
+- Verificar una interfaz soportada y autorizada del Brume para peers y ACL. La preparación Android actual es una simulación local. No se aplicaron peers ni DNS en el router.
+- Verificar los servicios nuevos tras un reinicio autorizado. El destino externo, los datos de producción y la comprobación física de ventilación siguen pendientes.
+
+## Validación de despliegues y PostgreSQL
+
+El 23 de diciembre se comprobó en el Samsung la persistencia de PostgreSQL 17 tras recrear el contenedor y la restauración de su copia lógica en una base aislada. El script comparó el dato ficticio de ambas bases y registró la suma SHA-256 del respaldo. Detuvo y retiró los contenedores de la prueba sin eliminar sus datos aislados.
+
+También se inició sesión por HTTPS desde Windows con la CA dedicada. El ejecutor rechazó con HTTP 409 un despliegue que requería el TerraMaster. Instaló Nginx sin puertos publicados, fijó la imagen por digest y completó parada, inicio, reinicio y parada final. Se conservó el registro de esa prueba y se revocó la sesión al finalizar. Las zonas ACPI estaban a 44 °C al comenzar y 43 °C al terminar.
+
+La revisión siguiente incorpora actualización explícita desde la etiqueta registrada, retiro conservando historial y editor de variables en borrador. Pasó Biome, TypeScript, compilación y seis pruebas de Vitest. Las pruebas incluyen rechazo por CSRF, importación de datos ficticios como secretos y omisión del valor en las respuestas. La revisión se instaló en el Samsung después de generar una copia SQLite de la base administrativa. Desde Windows se verificaron por HTTPS el alta de un borrador secreto, su ausencia en el listado, la importación de un .env ficticio, la actualización explícita y el retiro conservando el borrador y el historial. La etiqueta de actualización devolvió el mismo digest. No se verificó un cambio de digest ni un rollback real.
+
+## Origen GitHub
+
+Se añadió un origen separado para inspeccionar repositorios públicos. La interfaz resuelve la rama a un commit, lista los Compose de la raíz y prepara un plan acotado solo para servicios definidos por imágenes. Se validó la lectura de un commit y su blob con un repositorio Git temporal y respuestas simuladas de la API. El motor conserva las restricciones de red interna, ausencia de puertos publicados y lista de imágenes aprobadas. Ocho pruebas, TypeScript, Biome y la compilación pasaron.
+
+La copia local de Photos se revisó sin modificarla. Tanto el Compose base como el de producción requieren compilación y servicios que superan el alcance del motor de prueba, además de PostgreSQL, volúmenes, redes y variables. El acceso autenticado a GitHub y el despliegue de Photos siguen pendientes.
+
+La revisión con el selector de origen se publicó en el Samsung. Se comprobó por HTTPS que el panel sirve la interfaz actualizada y que la API de salud responde con HTTP 200. La prueba Git se limitó al repositorio temporal aislado.
