@@ -19,6 +19,7 @@ import { useEffect, useState } from "react";
 import { Dashboard, Empty } from "./components/Dashboard";
 import { Deployments } from "./components/Deployments";
 import { Login } from "./components/Login";
+import { PhotoDomains } from "./components/PhotosSetup";
 import { ActivityView } from "./components/Sections";
 import { ApiError, api, type Host, type Session } from "./services/api";
 
@@ -244,24 +245,7 @@ export function App() {
           </div>
         )}
         {sectionId === "almacenamiento" && <Dashboard host={host} error={hostError || undefined} />}
-        {sectionId === "dominios" && (
-          <div className="table-box">
-            <table>
-              <thead>
-                <tr>
-                  <th>Panel</th>
-                  <th>Transporte</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td>{window.location.hostname}</td>
-                  <td>{window.location.protocol === "https:" ? "HTTPS" : "Desarrollo local"}</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        )}
+        {sectionId === "dominios" && <PhotoDomains />}
         {sectionId === "configuracion" && (
           <section className="settings">
             <h2>Apariencia</h2>

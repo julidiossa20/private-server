@@ -56,3 +56,11 @@ Se añadió un origen separado para inspeccionar repositorios públicos. La inte
 La copia local de Photos se revisó sin modificarla. Tanto el Compose base como el de producción requieren compilación y servicios que superan el alcance del motor de prueba, además de PostgreSQL, volúmenes, redes y variables. El acceso autenticado a GitHub y el despliegue de Photos siguen pendientes.
 
 La revisión con el selector de origen se publicó en el Samsung. Se comprobó por HTTPS que el panel sirve la interfaz actualizada y que la API de salud responde con HTTP 200. La prueba Git se limitó al repositorio temporal aislado.
+
+## Asistente de Photos Dev y registro DNS
+
+El panel incorpora un formulario para repositorio y rama, PostgreSQL administrado o existente, carpeta de archivos y un dominio privado. Genera variables del entorno Desarrollo, conserva secretos cifrados fuera de respuestas normales y reserva nombres y rutas para evitar conflictos entre borradores. La vista Dominios entrega el registro A que el usuario agrega al Brume. El registro apunta a la dirección LAN configurada en el instalador.
+
+TypeScript, Biome, la compilación y diez pruebas automatizadas pasaron. Se comprobó el rechazo de carpetas duplicadas y de solicitudes sin CSRF y la exclusión de secretos de las respuestas. Sigue pendiente conectar este plan a una ejecución aprobada de Photos con imágenes compatibles, migraciones y almacenamiento, y activar el dominio con un certificado propio.
+
+El asistente se publicó en el Samsung. Desde Windows se comprobó la interfaz servida por HTTPS, el estado de salud y el rechazo de la API de planes sin sesión. Chrome verificó con una base aislada el formulario, el ajuste de las rutas sugeridas, los borradores y el registro en Dominios a 390 px.

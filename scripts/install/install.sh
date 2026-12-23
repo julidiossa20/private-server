@@ -99,6 +99,11 @@ if [[ ! -e $config/platform.env ]]; then
 fi
 grep -Fxq "PRIVATE_SERVER_ORIGIN=https://$host" "$config/platform.env" ||
     fail 'El origen guardado difiere del solicitado.'
+if ! grep -q '^PRIVATE_SERVER_DNS_ADDRESS=' "$config/platform.env"; then
+    printf 'PRIVATE_SERVER_DNS_ADDRESS=%s\n' "$ip" >> "$config/platform.env"
+fi
+grep -Fxq "PRIVATE_SERVER_DNS_ADDRESS=$ip" "$config/platform.env" ||
+    fail 'Revisa la dirección DNS guardada del panel.'
 generated=$(mktemp "$config/.nginx.XXXXXXXX")
 sed -e "s|@HOSTNAME@|$host|g" -e "s|@LAN_IP@|$ip|g" -e "s|@LAN_SUBNET@|$lan|g" -e "s|@VPN_SUBNET@|$vpn|g" "$target/infrastructure/nginx/nginx.conf.template" > "$generated"
 nginx -t -q -c "$generated"

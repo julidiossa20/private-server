@@ -3,6 +3,7 @@ import { type FormEvent, useEffect, useState } from "react";
 import { api } from "../services/api";
 import { Empty } from "./Dashboard";
 import { GithubReview } from "./GithubReview";
+import { PhotosSetup } from "./PhotosSetup";
 import { Variables } from "./Variables";
 
 type Deployment = {
@@ -37,7 +38,7 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [showForm, setShowForm] = useState(false);
-  const [tab, setTab] = useState<"image" | "repository">("image");
+  const [tab, setTab] = useState<"image" | "repository" | "photos">("image");
   const [rows, setRows] = useState(1);
   const [sample, setSample] = useState("");
   const [variables, setVariables] = useState<string>();
@@ -153,8 +154,20 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
           >
             Repositorio GitHub
           </button>
+          <button
+            type="button"
+            className={tab === "photos" ? "primary" : "secondary"}
+            aria-pressed={tab === "photos"}
+            onClick={() => {
+              setTab("photos");
+              setError("");
+            }}
+          >
+            Photos Dev
+          </button>
         </div>
       )}
+      {showForm && tab === "photos" && <PhotosSetup csrf={csrf} />}
       {showForm && tab === "repository" && (
         <GithubReview
           csrf={csrf}

@@ -9,12 +9,14 @@ export function Variables({
   deployment,
   csrf,
   close,
+  initialEnvironment = "test",
 }: {
   deployment: string;
   csrf: string;
   close: () => void;
+  initialEnvironment?: "test" | "development" | "production";
 }) {
-  const [environment, setEnvironment] = useState("test");
+  const [environment, setEnvironment] = useState<string>(initialEnvironment);
   const [drafts, setDrafts] = useState<Draft[]>();
   const [examples, setExamples] = useState<string[]>([]);
   const [selected, setSelected] = useState<Draft>();

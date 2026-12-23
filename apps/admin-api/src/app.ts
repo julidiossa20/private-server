@@ -11,6 +11,7 @@ import {
   sessionLifetime,
 } from "./auth.js";
 import { record } from "./database.js";
+import { registerPhotosPlans } from "./deployments/photos-plan.js";
 import { runnerProxy } from "./deployments/proxy.js";
 import { registerRepositoryRoutes } from "./deployments/repository-routes.js";
 import { getMetrics } from "./metrics.js";
@@ -20,7 +21,12 @@ import { registerVariableRoutes } from "./variables.js";
 
 const cookieOptions = { httpOnly: true, secure: true, sameSite: "strict", path: "/" } as const;
 
-export function createApp(database: DatabaseSync, origin: string, vaultKey?: Buffer) {
+export function createApp(
+  database: DatabaseSync,
+  origin: string,
+  vaultKey?: Buffer,
+  dnsAddress?: string,
+) {
   const app = express();
   const guard = loginGuard();
   app.disable("x-powered-by");
@@ -114,7 +120,9 @@ export function createApp(database: DatabaseSync, origin: string, vaultKey?: Buf
   app.get("/api/storage", async (_request, response) => {
     response.json(await inspectExternalStorage());
   });
-  registerVariableRoutes(app, database, vaultKey ? createVault(database, vaultKey) : undefined);
+  const vault = vaultKey ? createVault(database, vaultKey) : undefined;
+  registerVariableRoutes(app, database, vault);
+  registerPhotosPlans(app, database, origin, vault, dnsAddress);
   registerRepositoryRoutes(app, database);
   app.use("/api/deployments", runnerProxy(database));
   app.use("/api", (_request, response) => {

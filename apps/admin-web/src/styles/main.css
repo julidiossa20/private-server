@@ -575,3 +575,31 @@ td {
 .deployment-table {
   margin-top: 15px;
 }
+
+.dns-card {
+  margin-block: 14px;
+  max-width: 720px;
+}
+.dns-card h2 {
+  margin: 0;
+}
+.dns-card p {
+  margin-block: 10px;
+}
+.dns-card dl {
+  display: grid;
+  gap: 7px;
+}
+.dns-card dl div {
+  display: grid;
+  grid-template-columns: minmax(100px, 1fr) 2fr;
+}
+.dns-card dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.dns-card .secondary {
+  display: inline-flex;
+  gap: 7px;
+  align-items: center;
+}
