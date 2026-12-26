@@ -16,6 +16,28 @@ http {
     sendfile on;
 
     server {
+        listen @LAN_IP@:9443 ssl;
+        server_name @LAN_IP@;
+        if ($host != @LAN_IP@) { return 421; }
+        allow @LAN_SUBNET@;
+        allow @VPN_SUBNET@;
+        deny all;
+        ssl_certificate /etc/private-server/tls/server.crt;
+        ssl_certificate_key /etc/private-server/tls/server.key;
+        ssl_protocols TLSv1.2 TLSv1.3;
+        client_max_body_size 2g;
+        location / {
+            proxy_set_header Host $http_host;
+            proxy_set_header X-Forwarded-Proto https;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $remote_addr;
+            proxy_request_buffering off;
+            proxy_buffering off;
+            proxy_pass http://127.0.0.1:19801;
+        }
+    }
+
+    server {
         listen @LAN_IP@:8443 ssl;
         server_name @HOSTNAME@;
         allow @LAN_SUBNET@;

@@ -1,4 +1,4 @@
-import { access, chown, constants, lstat, mkdir, open, realpath } from "node:fs/promises";
+﻿import { access, chown, constants, lstat, mkdir, open, realpath } from "node:fs/promises";
 import { posix } from "node:path";
 
 import { inspectExternalStorage } from "../storage.js";
@@ -52,7 +52,7 @@ export async function checkWriteAccess() {
     }
     const current = await inspectExternalStorage();
     if (current.uuid !== disk.uuid || current.state !== "operativo") throw Error(storageError);
-    return { state: current.state, write: true };
+    return { state: current.state, uuid: disk.uuid, write: true };
   } finally {
     await root.close();
   }

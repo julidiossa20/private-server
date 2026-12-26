@@ -19,6 +19,7 @@ import {
   serviceName,
 } from "./contracts.js";
 import { checkWriteAccess, ensureData, storageError, volumeOptions } from "./mounts.js";
+import { nativeRequest, projectOperation, saveProject } from "./project.js";
 
 const exec = promisify(execFile);
 const state = "/srv/private-server/testing/executor";
@@ -36,6 +37,9 @@ const storedSchema = z.strictObject({
   name: deploymentName,
   created: z.string(),
   status: z.enum(["installing", "running", "stopped", "failed", "interrupted", "retired", "degraded"]),
+  native: z
+    .object({ folder: deploymentName, uuid: z.string().uuid(), port: z.number().optional() })
+    .optional(),
   sources: z.array(service).optional(),
   source: repositorySource.optional(),
   data: dataPlan.optional(),
@@ -249,6 +253,10 @@ export async function restorePersistent() {
   const names = await readdir(state);
   for (const name of names.filter((n) => deploymentName.safeParse(n).success)) {
     const item = await load(name).catch(() => undefined);
+    if (item?.native && item.status === "running") {
+      await runOperation(item, () => projectOperation(directory(name), "start"), "running");
+      continue;
+    }
     if (!item?.data || item.status !== "running" || !Object.keys(item.images).length) continue;
     if (
       !item.sources?.length ||
@@ -308,12 +316,64 @@ export function createRunner() {
       response.status(409).json({ error: storageError });
     }
   });
+  app.post("/deployments/compose", async (req, res) => {
+    const input = nativeRequest.safeParse(req.body);
+    if (!input.success)
+      return res.status(400).json({ error: "Revisa los valores y el disco seleccionado." });
+    if (working.size || accepting) return res.status(409).json({ error: "Hay una operación en curso." });
+    accepting = true;
+    try {
+      const spec = input.data;
+      if ((await readdir(state)).includes(spec.name))
+        return res.status(409).json({ error: "El nombre ya existe." });
+      const policy = await saveProject(directory(spec.name), spec);
+      const item: Deployment = {
+        name: spec.name,
+        created: new Date().toISOString(),
+        operation: "install",
+        status: "installing",
+        durationMs: null,
+        images: {},
+        source: spec.source,
+        native: { folder: spec.folder, uuid: spec.expectedUuid, port: policy.port },
+      };
+      void runOperation(item, () => projectOperation(directory(item.name), "install"), "running");
+      return res.status(202).json({ name: item.name, status: "installing" });
+    } catch {
+      return res
+        .status(409)
+        .json({ error: "Verifica el UUID y la aprobación administrativa de la revisión Compose." });
+    } finally {
+      accepting = false;
+    }
+  });
   app.get("/deployments", async (_request, response) => {
     const names = (await readdir(state)).filter((name) => deploymentName.safeParse(name).success);
     const entries = await Promise.all(
       names.map(async (name) => {
         try {
           const item = await load(name);
+          if (item.native) {
+            if (working.has(name)) return item;
+            if (item.status === "installing") item.status = "interrupted";
+            const disk = await inspectExternalStorage();
+            const images:Record<string,string>={};
+            if(item.status!=="retired"){
+              const output=await docker(["ps","--all","--filter","label=com.docker.compose.project=ps-"+item.name,
+                "--format",'{{.Label "com.docker.compose.service"}}\t{{.Image}}\t{{.Status}}']);
+              const running=await docker(["ps","--filter","label=com.docker.compose.project=ps-"+item.name,"--quiet"]);
+              for(const line of output.trim().split("\n")){
+                const [key,image,status]=line.split("\t");
+                if(key&&image&&status&&serviceName.safeParse(key).success)images[key]=image+" · "+status;
+              }
+              if(item.status==="running"&&!running.trim())item.status="stopped";
+            }
+            return {
+              ...item,
+              images,
+              storageBlocked: disk.uuid !== item.native.uuid || disk.state !== "operativo",
+            };
+          }
           if (item.status === "installing" && !working.has(name)) item.status = "interrupted";
           if (item.status === "running" && !working.has(name) && !accepting) {
             try {
@@ -575,6 +635,19 @@ export function createRunner() {
     accepting = true;
     try {
       const item = await load(name.data).catch(() => undefined);
+      if (item?.native) {
+        const op = action.data.operation;
+        if (op === "update" || item.status === "retired")
+          return response.status(409).json({ error: "Se necesita una nueva revisión aprobada." });
+        item.operation = op;
+        void runOperation(
+          item,
+          () => projectOperation(directory(item.name), op),
+          op === "retire" ? "retired" : op === "stop" ? "stopped" : "running",
+        );
+        response.status(202).json({ status: "installing" });
+        return;
+      }
       if (!item || Object.keys(item.images).length === 0) {
         response.status(404).json({ error: "Despliegue sin revisión instalada." });
         return;

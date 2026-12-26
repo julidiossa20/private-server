@@ -73,7 +73,7 @@ Windows obtuvo 192.168.8.244/24 por DHCP en el GL-MT3600BE (192.168.8.1). El Bru
 
 Tras el reinicio manual se recuperó SSH por DIGI en 192.168.1.132. Se verificó la clave SSH del Samsung y se confirmó por SSH la asociación a GL-MT3600BE-cbb en 2447 MHz. La MAC de wlp2s0 es 00:21:6A:0E:C8:A8. DHCP concedió 192.168.8.131/24, puerta de enlace y DNS 192.168.8.1. Windows resolvió private-server.lan a esa IP. El Samsung recibió respuesta ICMP de 10.1.0.1. SSH, Docker y private-server-api estaban activos. Se guardó la configuración de Wi-Fi con DIGI como respaldo. Nginx intenta escuchar en 192.168.8.195:443 y quedó en reintento. Falta validar HTTPS, persistencia y acceso desde otro cliente del túnel.
 
-El operador confirmó en el GL-MT3600BE la reserva Wi-Fi 00:21:6A:0E:C8:A8 → 192.168.8.195. Tras renovar DHCP con dhcpcd, SSH verificó la identidad del Samsung en .195. Nginx se recuperó automáticamente. Windows obtuvo HTTP 200 para / y /api/health con la CA privada explícita. Schannel devolvió SEC_E_UNTRUSTED_ROOT sin esa CA. El DNS de oficina resolvió private-server.lan a .195 y 10.1.0.1 devolvió NXDOMAIN. Tras la prueba de ifdown e ifup, SSH dejó de responder en .195 y en la última IP de DIGI. Recuperación pendiente.
+El operador confirmó en el GL-MT3600BE la reserva Wi-Fi 00:21:6A:0E:C8:A8 → 192.168.8.195. Tras renovar DHCP con dhcpcd, SSH verificó la identidad del Samsung en .195. Nginx se recuperó automáticamente. Windows obtuvo HTTP 200 para / y /api/health con la CA privada explícita. Schannel devolvió SEC_E_UNTRUSTED_ROOT sin esa CA. El DNS de oficina resolvió private-server.lan a la IP reservada y 10.1.0.1 devolvió NXDOMAIN. Tras la prueba de ifdown e ifup, SSH dejó de responder en .195 y en la última IP de DIGI. Recuperación pendiente.
 
 ### Oficina por Wi-Fi y recuperación (26 de diciembre de 2026)
 
@@ -108,3 +108,16 @@ Se verificó en el Samsung la revisión instalada con API, ejecutor y Nginx acti
 Photos develop, docker-compose.prod.yml, declara seis servicios y supera el límite de cuatro del ejecutor. Compose en el Samsung resolvió db, api y web por defecto. La migración requiere el perfil maintenance y PROD_MIGRATION_DATABASE_URL. El análisis local bloqueó el proyecto antes de compilar.
 ### 2026-12-26 · Despliegues
 Se retiró el acceso al asistente Photos en Despliegues y el límite de cuatro servicios del contrato, análisis y formulario. Typecheck y build locales correctos. SSH con clave conocida en .195, almacenamiento montado, HTTPS 200 con panel-root.crt explícito. Brume devuelve .131 y Windows rechaza la raíz por defecto. sudo requiere contraseña. Pendientes motor Compose nativo, integración completa, instalación, Photos y persistencia.
+
+### Red de oficina · MT3600BE
+Corrección del registro anterior. El DNS consultado en 192.168.8.1 es el MT3600BE de oficina. Devuelve .131 para private-server.lan. SSH con huella conocida confirmó private-server en .195 y wlp2s0 con MAC 00:21:6A:0E:C8:A8, coincidente con la reserva. El Samsung enruta hacia 10.1.0.4 por .1 y hacia .244 directamente. El DNS 10.1.0.1 contestó NXDOMAIN. Falta validar desde otro par.
+
+HTTPS /api/health en .195 con nombre private-server.lan y CA explícita devolvió 200 con TLS validado. El operador confirmó nginx -t y UUID coincidente. DNS duplicado pendiente. TerraMaster local incorpora modelo y capacidad desde sysfs tras comprobar montaje, con TypeScript correcto. Pendiente instalar y validar en el Samsung.
+
+Photos develop c9a523d07421b88f97a0ced821f57b726c6c9529. En el Samsung, docker compose config con valores ficticios y perfiles maintenance y processing resolvió api, db, document-renderer, migrate, web y worker. La opción --no-interpolate falló al procesar el puerto de web. Compiló el módulo local de inspección nativa. Pendiente integrarlo al ejecutor y desplegar.
+
+### 2026-12-26 · Panel y Compose
+Instalado el primer paquete Compose. API, ejecutor y proxy activos. La CA del panel se verificó contra el Samsung y se incorporó con autorización a CurrentUser/Root. Edge abrió el panel. El router de oficina sigue devolviendo dos direcciones, por lo que la prueba de Edge usó una resolución puntual a .195.
+La revisión de develop se verificó por SHA-256 y se preparó en el WD. La API autenticada del panel detectó los seis servicios en docker-compose.prod.yml y aceptó photos-dev. PostgreSQL 18 inició con los datos del disco registrado. Primera instalación incompleta por imágenes auxiliares, TTY y permisos de archivos dentro de la imagen. Se corrigieron los dos primeros en el código local. Nueva compilación en curso con fuentes legibles para el usuario del contenedor. Pruebas locales anteriores al empaquetado: 24 correctas en 13 archivos y typecheck correcto.
+
+El panel aceptó Photos develop. Se completaron la migración y la inicialización desde la terminal administrativa. El ejecutor arrancó Compose. Tras la parada y el inicio, Edge abrió el formulario de Photos por HTTPS en 9443 y /api/v1/ready devolvió 200.

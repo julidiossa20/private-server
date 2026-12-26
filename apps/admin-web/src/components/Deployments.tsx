@@ -19,6 +19,7 @@ type Deployment = {
   storageBlocked?: boolean;
   operation: string;
   history?: { at: string; operation: string; status: string }[];
+  native?: { folder: string; port?: number };
   source?: { repository: string; reference: string; commit: string; file: string };
   sources?: { name: string; image: string }[];
 };
@@ -146,6 +147,7 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
       {showForm && (
         <GithubReview
           key={upgrade?.name ?? "new"}
+          onImages={submit}
           installed={upgrade?.source ? { ...upgrade.source, name: upgrade.name } : undefined}
           csrf={csrf}
           onDeploy={() => {
@@ -153,65 +155,55 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
             setShowForm(false);
             void refresh();
           }}
-        />
-      )}
-      {showForm && (
-          <details>
-            <summary>Usar im?genes Docker</summary>
-            <form className="settings deployment-form" onSubmit={submit}>
+        >
+          <label>
+            Nombre del despliegue
+            <input
+              name="name"
+              required
+              pattern="[a-z][a-z0-9-]{1,30}[a-z0-9]"
+              placeholder="mi-aplicacion"
+            />
+          </label>
+          {Array.from({ length: rows }, (_, index) => (
+            <fieldset key={`service-${index}`}>
+              <legend>Servicio {index + 1}</legend>
               <label>
-                Nombre del despliegue
+                Nombre
+                <input name={`service-${index}`} required pattern="[a-z][a-z0-9-]{1,30}[a-z0-9]" />
+              </label>
+              <label>
+                Imagen Docker con etiqueta
                 <input
-                  name="name"
+                  name={`image-${index}`}
                   required
-                  pattern="[a-z][a-z0-9-]{1,30}[a-z0-9]"
-                  placeholder="mi-aplicacion"
+                  placeholder="docker.io/nginxinc/nginx-unprivileged:stable-alpine"
                 />
               </label>
-              {Array.from({ length: rows }, (_, index) => (
-                <fieldset key={`service-${index}`}>
-                  <legend>Servicio {index + 1}</legend>
-                  <label>
-                    Nombre
-                    <input
-                      name={`service-${index}`}
-                      required
-                      pattern="[a-z][a-z0-9-]{1,30}[a-z0-9]"
-                    />
-                  </label>
-                  <label>
-                    Imagen Docker con etiqueta
-                    <input
-                      name={`image-${index}`}
-                      required
-                      placeholder="docker.io/nginxinc/nginx-unprivileged:stable-alpine"
-                    />
-                  </label>
-                </fieldset>
-              ))}
-              <label>
-                Almacenamiento
-                <select name="storage">
-                  <option value="ephemeral">Pruebas sin datos persistentes</option>
-                  <option value="external">Almacenamiento externo requerido</option>
-                </select>
-              </label>
-                <button type="button" className="secondary" onClick={() => setRows(rows + 1)}>
-                  Añadir otro servicio
-                </button>
-              <label className="confirmation">
-                <input type="checkbox" name="confirm" required /> Confirmo estas imágenes para una prueba
-                en red Docker interna, sin puertos publicados.
-              </label>
-              <button type="submit" className="primary" disabled={busy}>
-                {busy ? "Enviando…" : "Crear despliegue"}
-              </button>
-            </form>
-          </details>
+            </fieldset>
+          ))}
+          <label>
+            Almacenamiento
+            <select name="storage">
+              <option value="ephemeral">Pruebas sin datos persistentes</option>
+              <option value="external">Almacenamiento externo requerido</option>
+            </select>
+          </label>
+          <button type="button" className="secondary" onClick={() => setRows(rows + 1)}>
+            Añadir otro servicio
+          </button>
+          <label className="confirmation">
+            <input type="checkbox" name="confirm" required /> Confirmo estas imágenes para una prueba en
+            red Docker interna, sin puertos publicados.
+          </label>
+          <button type="submit" className="primary" disabled={busy}>
+            {busy ? "Enviando…" : "Crear despliegue"}
+          </button>
+        </GithubReview>
       )}
       {!items && !error && <p role="status">Consultando despliegues…</p>}
       {items?.length === 0 && (
-        <Empty title="Sin despliegues">Los despliegues de prueba aparecerán aquí al registrarlos.</Empty>
+        <Empty title="Sin despliegues">Selecciona Nuevo despliegue para instalar una aplicación.</Empty>
       )}
       {items?.length ? (
         <div className="table-box deployment-table">
@@ -220,7 +212,7 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
               <tr>
                 <th>Despliegue</th>
                 <th>Estado</th>
-                <th>Imágenes fijadas</th>
+                <th>Configuración</th>
                 <th>Acciones</th>
               </tr>
             </thead>
@@ -229,6 +221,15 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
                 <tr key={item.name}>
                   <td>
                     {item.name}
+                    {item.native?.port && item.status === "running" && (
+                      <a
+                        href={`https://192.168.8.195:${item.native.port}/`}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        Abrir aplicación
+                      </a>
+                    )}
                     {item.name === "portal-web" &&
                       item.status === "running" &&
                       item.sources?.some(
@@ -243,8 +244,8 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
                       )}
                     <div>
                       <small>
-                        {new Date(item.history?.at(-1)?.at ?? item.created).toLocaleString("es")} · Red
-                        interna
+                        {new Date(item.history?.at(-1)?.at ?? item.created).toLocaleString("es")} ·{" "}
+                        {item.native ? "Almacenamiento externo" : "Red interna"}
                       </small>
                     </div>
                     <details>
@@ -286,6 +287,13 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
                       : (statusNames[item.status] ?? item.status)}
                   </td>
                   <td>
+                    {item.native && (
+                      <>
+                        <strong>Docker Compose</strong>
+                        <p>{item.source?.file}</p>
+                        <small>/mnt/private-storage/deployments/{item.native.folder}</small>
+                      </>
+                    )}
                     {Object.entries(item.images).map(([name, reference]) => (
                       <div key={name}>
                         <strong>{name}</strong> ·{" "}
@@ -295,7 +303,7 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
                   </td>
                   <td>
                     <div className="toolbar">
-                      {allowCreate && (
+                      {allowCreate && !item.native && (
                         <button
                           type="button"
                           className="icon-button"
@@ -312,7 +320,8 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
                             (a) =>
                               !(
                                 a.id === "update" &&
-                                (item.data ||
+                                (item.native ||
+                                  item.data ||
                                   (item.source && !["running", "stopped"].includes(item.status)))
                               ) &&
                               (!item.storageBlocked || ["stop", "retire"].includes(a.id)),

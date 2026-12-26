@@ -1,4 +1,4 @@
-import { access, constants, readFile, realpath, statfs } from "node:fs/promises";
+import { access, constants, lstat, readFile, realpath, statfs } from "node:fs/promises";
 import { request } from "node:http";
 import { posix } from "node:path";
 
@@ -32,6 +32,9 @@ export type DiskStatus = {
   uuid?: string;
   fs?: string;
   state: string;
+  model?: string;
+  folders?: string[];
+  capacity?: number;
   total?: number;
   free?: number;
 };
@@ -70,12 +73,23 @@ export async function inspectExternalStorage(): Promise<DiskStatus> {
     if (!meta.includes("E:ID_FS_UUID=" + uuid) || !meta.includes("E:ID_FS_TYPE=ext4"))
       return unavailable;
     await access(path, constants.R_OK | constants.X_OK);
+    const parent = "/sys/dev/block/" + device + "/..";
+    const model = await readFile(parent + "/device/model", "utf8").catch(() => "");
+    const sectors = await readFile(parent + "/size", "utf8").catch(() => "");
     const stats = await statfs(path);
+    const folders: string[] = [];
+    for (const name of ["deployments", "backups", "exports"]) {
+      const entry = await lstat(posix.join(path, name)).catch(() => undefined);
+      if (entry?.isDirectory() && entry.dev === (await lstat(path)).dev) folders.push(name);
+    }
     const free = stats.bavail * stats.bsize;
     return {
       ...unavailable,
       uuid,
       device: devname,
+      folders,
+      model: model.trim() || undefined,
+      capacity: Number(sectors) > 0 ? Number(sectors) * 512 : undefined,
       total: stats.blocks * stats.bsize,
       free,
       state: free > 1024 ** 3 ? "operativo" : "espacio insuficiente",

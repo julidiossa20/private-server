@@ -1,9 +1,14 @@
-import { request } from "node:http";
+﻿import { request } from "node:http";
 import type { DatabaseSync } from "node:sqlite";
 import type { Request, Response } from "express";
 import { record } from "../database.js";
 
-export function runnerProxy(database: DatabaseSync, verifiedRepository = false, checkStorage = false) {
+export function runnerProxy(
+  database: DatabaseSync,
+  verifiedRepository = false,
+  checkStorage = false,
+  native = false,
+) {
   return (req: Request, response: Response) => {
     if (
       !verifiedRepository &&
@@ -20,9 +25,11 @@ export function runnerProxy(database: DatabaseSync, verifiedRepository = false, 
     const body = req.method === "POST" ? JSON.stringify(req.body ?? {}) : "";
     const call = request({
       socketPath: "/run/private-server-executor/control.sock",
-      path: checkStorage
-        ? "/storage/check"
-        : `/deployments${verifiedRepository || req.path === "/" ? "" : req.path}`,
+      path: native
+        ? "/deployments/compose"
+        : checkStorage
+          ? "/storage/check"
+          : `/deployments${verifiedRepository || req.path === "/" ? "" : req.path}`,
       method: req.method,
       headers: { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) },
       timeout: 5000,

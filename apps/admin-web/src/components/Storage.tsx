@@ -7,6 +7,9 @@ type Disk = {
   uuid?: string;
   fs?: string;
   state: string;
+  model?: string;
+  folders?: string[];
+  capacity?: number;
   total?: number;
   free?: number;
 };
@@ -29,16 +32,23 @@ export function Storage({ csrf }: { csrf: string }) {
   }, [attempt]);
   return (
     <section className="settings deployment-form">
-      <h2>Almacenamiento externo</h2>
+      <h2>TerraMaster D4-320</h2>
       <p role="status">{disk?.state ?? "Comprobando montaje…"}</p>
       {disk?.path ? (
         <dl>
           {Object.entries({
+            Modelo: disk.model,
+            "Capacidad nominal": disk.capacity
+              ? (disk.capacity / 1e12).toLocaleString("es", { maximumFractionDigits: 2 }) + " TB"
+              : undefined,
             Disco: disk.device,
             UUID: disk.uuid,
             Formato: disk.fs,
             Montaje: disk.path,
-            Capacidad: size(disk.total),
+            "Capacidad útil": size(disk.total),
+            "Ocupado y reservado": size(
+              disk.total !== undefined && disk.free !== undefined ? disk.total - disk.free : undefined,
+            ),
             Libre: size(disk.free),
           }).map(([label, value]) => (
             <div key={label}>
@@ -50,6 +60,19 @@ export function Storage({ csrf }: { csrf: string }) {
       ) : (
         <p>Conecta el disco y registra el montaje con el administrador del sistema.</p>
       )}
+      {disk?.folders?.length ? (
+        <section>
+          <h3>Carpetas</h3>
+          {disk.folders.map((folder) => (
+            <details key={folder}>
+              <summary>{folder}</summary>
+              <code>
+                {disk.path}/{folder}
+              </code>
+            </details>
+          ))}
+        </section>
+      ) : null}
       <p>
         {disk?.state === "operativo"
           ? "La escritura se verifica en el ejecutor antes de iniciar."

@@ -1,10 +1,11 @@
-import { randomBytes, randomUUID } from "node:crypto";
+﻿import { randomBytes, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { Express } from "express";
 import { z } from "zod";
 import type { createVault } from "../secrets.js";
 import { registeredStorage } from "../storage.js";
 import { deploymentName, runtimeKey, runtimeValues, serviceName } from "./contracts.js";
+import { approvedProject } from "./project.js";
 import { runnerProxy } from "./proxy.js";
 import { inspectRepository, repositoryInput } from "./repository.js";
 
@@ -56,6 +57,22 @@ export function registerRepositoryRoutes(
       const inspection = await inspectRepository(input.data);
       collect();
       let plan: string | undefined;
+      const native =
+        inspection.file && inspection.review
+          ? await approvedProject({ ...inspection, file: inspection.file })
+          : undefined;
+      if (native && inspection.review) {
+        inspection.review.blockers = [];
+        inspection.review.variables = inspection.review.variables.filter((v) =>
+          native.generated.includes(v.name),
+        );
+        for (const v of inspection.review.variables) {
+          if (Object.hasOwn(native.defaults, v.name)) {
+            v.required = false;
+            if (!v.secret) v.fallback = native.defaults[v.name];
+          }
+        }
+      }
       if (inspection.review && !inspection.review.blockers.length && inspection.file) {
         if (plans.size >= 24) {
           response.status(429).json({ error: "Hay demasiadas revisiones pendientes." });
@@ -70,6 +87,7 @@ export function registerRepositoryRoutes(
       }
       response.json({
         ...inspection,
+        native: native ? { name: native.name, profiles: native.profiles } : undefined,
         review: inspection.review
           ? {
               variables: inspection.review.variables,
@@ -118,6 +136,36 @@ export function registerRepositoryRoutes(
     if (inspection.review.blockers.length) {
       response.status(409).json({ error: "Esta revisión necesita revisión manual." });
       return;
+    }
+    const source = {
+      repository: inspection.repository,
+      reference: inspection.reference,
+      commit: inspection.commit,
+      file: inspection.file,
+    };
+    const policy = source.file ? await approvedProject({ ...source, file: source.file }) : undefined;
+    if (policy) {
+      if (
+        !input.data.expectedUuid ||
+        !input.data.folder ||
+        policy.name !== input.data.name ||
+        Object.keys(input.data.values).some((key) => !policy.generated.includes(key))
+      ) {
+        response
+          .status(400)
+          .json({ error: "Comprueba el nombre aprobado, las variables y el almacenamiento." });
+        return;
+      }
+      plans.delete(input.data.plan);
+      request.body = {
+        name: policy.name,
+        folder: input.data.folder,
+        expectedUuid: input.data.expectedUuid,
+        source,
+        values: input.data.values,
+        confirmed: true,
+      };
+      return runnerProxy(database, true, false, true)(request, response);
     }
     const values = input.data.values;
     const runtime: Record<string, Record<string, string>> = {};

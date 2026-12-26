@@ -47,7 +47,7 @@ const sections = [
   { id: "dominios", title: "Dominios", icon: Globe2, detail: "Entrada web y nombres privados." },
   {
     id: "almacenamiento",
-    title: "Almacenamiento",
+    title: "TerraMaster",
     icon: Database,
     detail: "Capacidad y soporte persistente.",
   },
