@@ -3,7 +3,6 @@ import { type FormEvent, useEffect, useState } from "react";
 import { api } from "../services/api";
 import { Empty } from "./Dashboard";
 import { GithubReview } from "./GithubReview";
-import { PhotosSetup } from "./PhotosSetup";
 import { Variables } from "./Variables";
 
 type Deployment = {
@@ -48,7 +47,6 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
   const [upgrade, setUpgrade] = useState<Deployment>();
   const [showForm, setShowForm] = useState(false);
   const [rows, setRows] = useState(1);
-  const [sample, setSample] = useState("");
   const [variables, setVariables] = useState<string>();
   const refresh = async (signal?: AbortSignal) => {
     try {
@@ -158,47 +156,16 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
         />
       )}
       {showForm && (
-        <details className="settings">
-          <summary>Configuración avanzada</summary>
           <details>
-            <summary>Preparar un plan de Photos Dev</summary>
-            <PhotosSetup csrf={csrf} />
-          </details>
-          <details>
-            <summary>Probar una imagen Docker</summary>
-            <form key={sample} className="settings deployment-form" onSubmit={submit}>
-              <h2>Despliegue de prueba</h2>
-              <div className="toolbar">
-                <button
-                  type="button"
-                  className="secondary"
-                  disabled={busy}
-                  onClick={() => {
-                    setRows(1);
-                    setSample(`prueba-nginx-${crypto.randomUUID().slice(0, 6)}`);
-                  }}
-                >
-                  Rellenar ejemplo de Nginx
-                </button>
-                {sample && (
-                  <button
-                    type="button"
-                    className="secondary"
-                    disabled={busy}
-                    onClick={() => setSample("")}
-                  >
-                    Limpiar ejemplo
-                  </button>
-                )}
-              </div>
+            <summary>Usar im?genes Docker</summary>
+            <form className="settings deployment-form" onSubmit={submit}>
               <label>
                 Nombre del despliegue
                 <input
                   name="name"
                   required
                   pattern="[a-z][a-z0-9-]{1,30}[a-z0-9]"
-                  placeholder="laboratorio-web"
-                  defaultValue={sample}
+                  placeholder="mi-aplicacion"
                 />
               </label>
               {Array.from({ length: rows }, (_, index) => (
@@ -210,7 +177,6 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
                       name={`service-${index}`}
                       required
                       pattern="[a-z][a-z0-9-]{1,30}[a-z0-9]"
-                      defaultValue={sample && index === 0 ? "web-lab" : undefined}
                     />
                   </label>
                   <label>
@@ -219,11 +185,6 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
                       name={`image-${index}`}
                       required
                       placeholder="docker.io/nginxinc/nginx-unprivileged:stable-alpine"
-                      defaultValue={
-                        sample && index === 0
-                          ? "docker.io/nginxinc/nginx-unprivileged:stable-alpine"
-                          : undefined
-                      }
                     />
                   </label>
                 </fieldset>
@@ -235,11 +196,9 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
                   <option value="external">Almacenamiento externo requerido</option>
                 </select>
               </label>
-              {rows < 4 && (
                 <button type="button" className="secondary" onClick={() => setRows(rows + 1)}>
                   Añadir otro servicio
                 </button>
-              )}
               <label className="confirmation">
                 <input type="checkbox" name="confirm" required /> Confirmo estas imágenes para una prueba
                 en red Docker interna, sin puertos publicados.
@@ -249,7 +208,6 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
               </button>
             </form>
           </details>
-        </details>
       )}
       {!items && !error && <p role="status">Consultando despliegues…</p>}
       {items?.length === 0 && (

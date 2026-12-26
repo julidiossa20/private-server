@@ -55,7 +55,6 @@ export const dataPlan = z.strictObject({
       }),
     )
     .min(1)
-    .max(4)
     .refine(
       (rows) =>
         new Set(rows.map((v) => v.service)).size === rows.length &&
@@ -68,7 +67,6 @@ export const newDeployment = z.strictObject({
   services: z
     .array(service)
     .min(1)
-    .max(4)
     .refine(
       (items) => new Set(items.map((item) => item.name)).size === items.length,
       "Los servicios deben tener nombres distintos.",

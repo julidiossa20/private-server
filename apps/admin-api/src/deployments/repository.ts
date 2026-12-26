@@ -117,7 +117,6 @@ export function reviewCompose(text: string): Review {
     review.blockers.push("Hay valores obligatorios sin asignación segura.");
   if (review.variables.some((v) => v.secret && v.uses.some((u) => u.includes("compilación"))))
     review.blockers.push("Se requiere revisar los secretos de compilación.");
-  if (definitions.length > 4) review.blockers.push("El motor de prueba admite hasta cuatro servicios.");
   for (const [name, definition] of definitions.slice(0, 40)) {
     const image =
       typeof definition.image === "string" && /^[a-z0-9._/:@-]{1,180}$/i.test(definition.image)
