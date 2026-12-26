@@ -106,6 +106,7 @@ export function composeDocument(
   images: Deployment["images"],
   runtime: NewDeployment["runtime"] = {},
   data?: DataPlan,
+  project?: string,
 ) {
   return {
     services: Object.fromEntries(
@@ -116,6 +117,11 @@ export function composeDocument(
           name,
           {
             image: reference,
+            ...(project === "portal-web" &&
+            name === "web" &&
+            /^(?:docker\.io\/)?nginxinc\/nginx-unprivileged@sha256:[a-f0-9]{64}$/.test(reference)
+              ? { ports: ["127.0.0.1:981:8080"], networks: ["edge"] }
+              : { networks: ["lab"] }),
             ...(data?.volumes.some((v) => v.service === name && v.target !== "/data")
               ? {
                   user: `${uid}:${uid}`,
@@ -146,7 +152,7 @@ export function composeDocument(
               : {}),
             pull_policy: "never",
             restart: "no",
-            networks: ["lab"],
+
             read_only: true,
             ...(data?.volumes.some((v) => v.service === name && v.target !== "/data")
               ? {}
@@ -163,7 +169,7 @@ export function composeDocument(
         ];
       }),
     ),
-    networks: { lab: { internal: true } },
+    networks: { lab: { internal: true }, ...(project === "portal-web" ? { edge: {} } : {}) },
   };
 }
 
@@ -259,7 +265,11 @@ export async function restorePersistent() {
         item,
         async () => {
           const runtime = await installedRuntime(item.name);
-          await publish(item.name, "compose.json", composeDocument(item.images, runtime, item.data));
+          await publish(
+            item.name,
+            "compose.json",
+            composeDocument(item.images, runtime, item.data, item.name),
+          );
           await ensureData(persistent);
           await compose(item.name, [
             "up",
@@ -463,10 +473,18 @@ export function createRunner() {
             ];
             try {
               if (!running) await compose(previous.name, ["down", "--timeout", "8"]);
-              await publish(previous.name, "compose.json", composeDocument(proposed, value.runtime));
+              await publish(
+                previous.name,
+                "compose.json",
+                composeDocument(proposed, value.runtime, undefined, previous.name),
+              );
               if (running) await compose(previous.name, start);
             } catch (cause) {
-              await publish(previous.name, "compose.json", composeDocument(previous.images, original));
+              await publish(
+                previous.name,
+                "compose.json",
+                composeDocument(previous.images, original, undefined, previous.name),
+              );
               if (running) await compose(previous.name, start);
               throw cause;
             }
@@ -521,7 +539,7 @@ export function createRunner() {
           await publish(
             item.name,
             "compose.json",
-            composeDocument(item.images, value.runtime, item.data),
+            composeDocument(item.images, value.runtime, item.data, item.name),
           );
           if (item.data) await ensureData(item.data);
           await compose(item.name, [
@@ -635,7 +653,11 @@ export function createRunner() {
         async () => {
           if (operation !== "update") {
             if (["start", "restart"].includes(operation))
-              await publish(item.name, "compose.json", composeDocument(item.images, runtime, item.data));
+              await publish(
+                item.name,
+                "compose.json",
+                composeDocument(item.images, runtime, item.data, item.name),
+              );
             if (item.data && ["restart", "start"].includes(operation)) await ensureData(item.data);
             await compose(item.name, commands[operation]);
             return;
@@ -646,7 +668,11 @@ export function createRunner() {
             ([name, reference]) => item.images[name] !== reference,
           );
           if (!changed) return;
-          await publish(item.name, "compose.json", composeDocument(proposed, runtime, item.data));
+          await publish(
+            item.name,
+            "compose.json",
+            composeDocument(proposed, runtime, item.data, item.name),
+          );
           if (wasRunning) {
             try {
               await compose(item.name, [
@@ -659,7 +685,11 @@ export function createRunner() {
                 "45",
               ]);
             } catch (error) {
-              await publish(item.name, "compose.json", composeDocument(item.images, runtime, item.data));
+              await publish(
+                item.name,
+                "compose.json",
+                composeDocument(item.images, runtime, item.data, item.name),
+              );
               await compose(item.name, [
                 "up",
                 "--detach",

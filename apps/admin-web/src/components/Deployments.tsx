@@ -271,6 +271,18 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
                 <tr key={item.name}>
                   <td>
                     {item.name}
+                    {item.name === "portal-web" &&
+                      item.status === "running" &&
+                      item.sources?.some(
+                        (s) =>
+                          s.name === "web" &&
+                          s.image.startsWith("docker.io/nginxinc/nginx-unprivileged:"),
+                      ) && (
+                        <a href="https://private-server.lan:8443/" target="_blank" rel="noreferrer">
+                          {" "}
+                          Abrir aplicación
+                        </a>
+                      )}
                     <div>
                       <small>
                         {new Date(item.history?.at(-1)?.at ?? item.created).toLocaleString("es")} · Red

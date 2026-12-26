@@ -100,3 +100,9 @@ Se leyeron los cuatro archivos Compose del proyecto local Photos. La definición
 ### PostgreSQL 18 Alpine
 
 En el Samsung, Docker ejecutó PostgreSQL 18.7 aislado, sin puertos publicados. Con el UUID del WD verificado, se montó /mnt/private-storage/deployments/pg18checke2351175 en /var/lib/postgresql. Tras recrear el contenedor se recuperó el valor 1809 desde /var/lib/postgresql/18/docker. Los contenedores de prueba se retiraron. El panel local admite el montaje padre para postgres:18-alpine. Falta validar el flujo completo en el panel activo.
+
+### Panel de oficina y prueba web
+
+Se verificó en el Samsung la revisión instalada con API, ejecutor y Nginx activos. HTTPS del panel en 192.168.8.195 con SNI private-server.lan y CA local devolvió estado operativo. Windows resolvió el nombre a 192.168.8.131. El puerto 8443 respondió 502 antes de crear portal-web. La plantilla usa el puerto local 981 para el servicio web de nginxinc/nginx-unprivileged de ese proyecto. El WD estaba montado en /mnt/private-storage. La prueba autenticada creó portal-web con almacenamiento efímero, detuvo y arrancó el servicio. Se verificó la bienvenida de Nginx por HTTPS con la CA local y HTTP 200 tras el arranque.
+
+Photos develop, docker-compose.prod.yml, declara seis servicios y supera el límite de cuatro del ejecutor. Compose en el Samsung resolvió db, api y web por defecto. La migración requiere el perfil maintenance y PROD_MIGRATION_DATABASE_URL. El análisis local bloqueó el proyecto antes de compilar.
