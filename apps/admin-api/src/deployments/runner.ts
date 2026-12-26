@@ -19,7 +19,7 @@ import {
   serviceName,
 } from "./contracts.js";
 import { checkWriteAccess, ensureData, storageError, volumeOptions } from "./mounts.js";
-import { nativeRequest, projectOperation, saveProject } from "./project.js";
+import { nativeRequest, projectOperation, saveProject, stageSource } from "./project.js";
 
 const exec = promisify(execFile);
 const state = "/srv/private-server/testing/executor";
@@ -211,7 +211,10 @@ async function runOperation(
       status: resulting,
       durationMs: Date.now() - started,
     });
-  } catch {
+  } catch (reason) {
+    const details=reason as {stderr?:string;message?:string;code?:string|number};
+    const safeLines=(details.stderr??"").split("\n").filter(l=>/permission denied|not found|unknown flag|cannot connect|invalid compose|operation not permitted|missing file|not a tty|unhealthy|error response|failed to solve/i.test(l)).slice(-2).map(l=>l.replace(/[^\s]+@[^\s]+|[a-f0-9]{28,}|\S+(_PASSWORD|SECRET|TOKEN|URL)\S*/gi,"[privado]").slice(0,200));
+    console.error("Compose",item.name,details.code,details.message?.split("\n")[0]?.split(" ").slice(0,7).join(" "),safeLines);
     item.history = appendEvent(item, "failed");
     await publish(item.name, "state.json", {
       ...item,
@@ -316,6 +319,13 @@ export function createRunner() {
       response.status(409).json({ error: storageError });
     }
   });
+  app.post("/projects/:commit",express.raw({type:"application/octet-stream",limit:"40mb"}),async(req,res)=>{
+    if(working.size||accepting||!Buffer.isBuffer(req.body))return res.sendStatus(409);
+    accepting=true;
+    try{await stageSource(req.params.commit,req.body);return res.sendStatus(204);}
+    catch{return res.sendStatus(422);}
+    finally{accepting=false;}
+  });
   app.post("/deployments/compose", async (req, res) => {
     const input = nativeRequest.safeParse(req.body);
     if (!input.success)
@@ -324,6 +334,17 @@ export function createRunner() {
     accepting = true;
     try {
       const spec = input.data;
+      if(spec.replaceCommit){
+        const previous=await load(spec.name);
+        if(!previous.native || !["running","failed"].includes(previous.status) || previous.native.folder!==spec.folder ||
+          previous.native.uuid!==spec.expectedUuid || previous.source?.commit!==spec.replaceCommit ||
+          previous.source.commit!==spec.source.commit || previous.source.file!==spec.source.file ||
+          previous.source.repository!==spec.source.repository || Object.keys(spec.values).length)
+          return res.status(409).json({error:"Comprueba la revisión, el montaje y las variables guardadas."});
+        previous.operation="update";
+        void runOperation(previous,()=>projectOperation(directory(spec.name),"update"),"running");
+        return res.status(202).json({name:spec.name,status:"installing"});
+      }
       if ((await readdir(state)).includes(spec.name))
         return res.status(409).json({ error: "El nombre ya existe." });
       const policy = await saveProject(directory(spec.name), spec);
@@ -637,7 +658,7 @@ export function createRunner() {
       const item = await load(name.data).catch(() => undefined);
       if (item?.native) {
         const op = action.data.operation;
-        if (op === "update" || item.status === "retired")
+        if (op === "update" || (item.status === "retired" && op !== "start"))
           return response.status(409).json({ error: "Se necesita una nueva revisión aprobada." });
         item.operation = op;
         void runOperation(

@@ -1,4 +1,4 @@
-﻿import { randomBytes, randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { Express } from "express";
 import { z } from "zod";
@@ -6,8 +6,8 @@ import type { createVault } from "../secrets.js";
 import { registeredStorage } from "../storage.js";
 import { deploymentName, runtimeKey, runtimeValues, serviceName } from "./contracts.js";
 import { approvedProject } from "./project.js";
-import { runnerProxy } from "./proxy.js";
-import { inspectRepository, repositoryInput } from "./repository.js";
+import { runnerProxy, transferSource } from "./proxy.js";
+import { inspectRepository, repositoryInput, parseRepository, reviewCompose } from "./repository.js";
 
 const acceptPlan = z.strictObject({
   plan: z.string().regex(/^[a-f\d]{48}$/),
@@ -27,6 +27,24 @@ const acceptPlan = z.strictObject({
   values: runtimeValues.default({}),
 });
 
+async function inspectApproved(input:z.infer<typeof repositoryInput>){
+ const parsed=parseRepository(input)
+ const ref=parsed.revision
+ if(!ref)return
+ const slug=parsed.owner+"/"+parsed.repository
+ const options={signal:AbortSignal.timeout(20000),redirect:"error" as const}
+ const atom=await fetch("https://github.com/"+slug+"/commits/"+ref.split("/").map(encodeURIComponent).join("/")+".atom",options)
+ if(!atom.ok)return
+ const commit=/<id>tag:github.com,2008:Grit::Commit\/([0-9a-f]{40})<\/id>/.exec(await atom.text())?.[1]
+ if(!commit)return
+ const repository="https://github.com/"+slug
+ const file=input.file??"docker-compose.prod.yml"
+ const policy=await approvedProject({repository,reference:ref,commit,file})
+ if(!policy?.archive)return
+ const yml=await fetch("https://raw.githubusercontent.com/"+slug+"/"+commit+"/"+file,options)
+ if(!yml.ok)throw Error("Falta el documento de la revisión aprobada.")
+ return {repository,reference:ref,commit,files:[file],file,review:reviewCompose(await yml.text()),documentation:[] as string[],dockerfiles:[] as string[],examples:[] as string[]}
+}
 export function registerRepositoryRoutes(
   app: Express,
   database: DatabaseSync,
@@ -54,7 +72,12 @@ export function registerRepositoryRoutes(
     }
     inspecting = true;
     try {
-      const inspection = await inspectRepository(input.data);
+      let inspection = await inspectApproved(input.data).catch(()=>undefined) ?? await inspectRepository(input.data);
+      if(!input.data.file){
+        const approved=inspection.files.find(f=>/^(?:docker-)?compose\.prod\.ya?ml$/i.test(f));
+        if(approved&&approved!==inspection.file&&await approvedProject({...inspection,file:approved}))
+          inspection=await inspectRepository({...input.data,file:approved,revision:inspection.commit}).then(result=>({...result,reference:inspection.reference}));
+      }
       collect();
       let plan: string | undefined;
       const native =
@@ -156,8 +179,13 @@ export function registerRepositoryRoutes(
           .json({ error: "Comprueba el nombre aprobado, las variables y el almacenamiento." });
         return;
       }
+      if(policy.archive&&!input.data.replaceCommit){
+        try{await transferSource(source.repository,source.commit);}
+        catch{response.status(409).json({error:"No se pudo verificar el archivo de la revisión en el disco externo."});return;}
+      }
       plans.delete(input.data.plan);
       request.body = {
+        replaceCommit:input.data.replaceCommit,
         name: policy.name,
         folder: input.data.folder,
         expectedUuid: input.data.expectedUuid,

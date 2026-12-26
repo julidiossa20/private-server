@@ -40,7 +40,7 @@ export function GithubReview({
   children?: React.ReactNode;
   onImages?: (event: FormEvent<HTMLFormElement>) => void;
   onDeploy: () => void;
-  installed?: { name: string; repository: string; reference: string; file: string; commit: string };
+  installed?: { folder?:string; name: string; repository: string; reference: string; file: string; commit: string };
 }) {
   const [imageMode, setImageMode] = useState(false);
   const [url, setUrl] = useState(installed?.repository ?? "");
@@ -81,11 +81,12 @@ export function GithubReview({
         setScope("");
         setFolder("");
       }
-      if (installed && next.commit === installed.commit)
+      if(installed?.folder && (!next.native||next.commit!==installed.commit))throw Error("La nueva revisión requiere aprobación.");
+      if (installed && !next.native && next.commit === installed.commit)
         throw Error("La revisión propuesta ya está instalada.");
       if (installed && next.file !== installed.file)
         throw Error("La nueva revisión requiere otro archivo Compose.");
-      if (installed && (next.repository !== installed.repository || next.review?.volumes.length))
+      if (installed && (next.repository !== installed.repository || (!next.native && next.review?.volumes.length)))
         throw Error("La actualización requiere el mismo repositorio y datos temporales.");
       setInspection(next);
       setDisk(undefined);
@@ -107,6 +108,7 @@ export function GithubReview({
         );
       }
       if (next.native) setName(next.native.name);
+      if(installed?.folder)setFolder(installed.folder);
       setStep(1);
     } catch (e) {
       setError(e instanceof Error ? e.message : "No se pudo analizar el proyecto.");
@@ -300,7 +302,7 @@ export function GithubReview({
                   </small>
                 </label>
               )}
-              {review?.variables.map((v) => {
+              {installed?.folder?<p>Se conservarán las variables y los datos. Compose volverá a crear los servicios de la revisión instalada.</p>:review?.variables.map((v) => {
                 const bound =
                   Boolean(inspection.native) ||
                   Object.values(review.bindings).some((b) => Object.hasOwn(b, v.name));
@@ -489,7 +491,7 @@ export function GithubReview({
                         Carpeta de este proyecto
                         <input
                           pattern="[a-z](?:[a-z0-9]|-){1,30}[a-z0-9]"
-                          value={folder || name}
+                          readOnly={Boolean(installed?.folder)} value={folder || name}
                           onChange={(e) => setFolder(e.target.value)}
                         />
                       </label>

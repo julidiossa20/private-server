@@ -148,7 +148,7 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
         <GithubReview
           key={upgrade?.name ?? "new"}
           onImages={submit}
-          installed={upgrade?.source ? { ...upgrade.source, name: upgrade.name } : undefined}
+          installed={upgrade?.source ? { ...upgrade.source, name: upgrade.name, folder:upgrade.native?.folder } : undefined}
           csrf={csrf}
           onDeploy={() => {
             setUpgrade(undefined);
@@ -320,9 +320,9 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
                             (a) =>
                               !(
                                 a.id === "update" &&
-                                (item.native ||
+                                ((item.native && !["running","failed"].includes(item.status)) ||
                                   item.data ||
-                                  (item.source && !["running", "stopped"].includes(item.status)))
+                                  (!item.native && item.source && !["running", "stopped"].includes(item.status)))
                               ) &&
                               (!item.storageBlocked || ["stop", "retire"].includes(a.id)),
                           )
@@ -334,11 +334,11 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
                               disabled={
                                 busy ||
                                 item.status === "installing" ||
-                                item.status === "retired" ||
-                                (id === "update" && !item.sources?.length)
+                                (item.status === "retired" && !(item.native && id === "start")) ||
+                                (id === "update" && !item.native && !item.sources?.length)
                               }
                               aria-label={`${label} ${item.name}`}
-                              title={label}
+                              title={item.native && item.status==="retired" && id==="start"?"Recuperar instalación con sus datos":label}
                               onClick={() => {
                                 if (id === "update" && item.source) {
                                   setUpgrade(item);

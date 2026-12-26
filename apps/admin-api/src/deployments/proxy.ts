@@ -1,8 +1,30 @@
-﻿import { request } from "node:http";
+import { request } from "node:http";
 import type { DatabaseSync } from "node:sqlite";
 import type { Request, Response } from "express";
 import { record } from "../database.js";
 
+export async function transferSource(repository:string,commit:string){
+ const slug=repository.slice("https://github.com/".length);
+ const r=await fetch("https://codeload.github.com/"+slug+"/tar.gz/"+commit,{redirect:"error",signal:AbortSignal.timeout(90000)});
+ if(!r.ok||!r.body)throw Error("No se pudo descargar la revisión.");
+ const chunks:Buffer[]=[];
+ let size=0;
+ for await(const part of r.body){
+   size+=part.length;
+   if(size>40*1024*1024)throw Error("El archivo comprimido supera los 40 MiB.");
+   chunks.push(Buffer.from(part));
+ }
+ await new Promise<void>((resolve,reject)=>{
+    const call=request({socketPath:"/run/private-server-executor/control.sock",path:"/projects/"+commit,method:"POST",
+     headers:{"Content-Type":"application/octet-stream","Content-Length":size},timeout:120000},res=>{
+      res.resume();
+      if(res.statusCode===204)resolve();else reject(Error("Comprueba la firma de la revisión y el almacenamiento."));
+     });
+    call.on("timeout",()=>call.destroy(Error("Tiempo agotado.")));
+    call.on("error",reject);
+    call.end(Buffer.concat(chunks));
+ });
+}
 export function runnerProxy(
   database: DatabaseSync,
   verifiedRepository = false,

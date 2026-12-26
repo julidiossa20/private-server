@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { chown, lstat, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -22,6 +22,7 @@ const approval = z.strictObject({
 
   file: repositorySource.shape.file,
   name: deploymentName,
+  archive:z.string().regex(/^[a-f0-9]{64}$/).optional(),
   profiles: z.array(serviceName),
   owners: z.record(serviceName, z.number().int().positive()),
   database: serviceName.optional(),
@@ -33,7 +34,14 @@ const approval = z.strictObject({
   init: z.object({ service: serviceName, args: z.array(z.string()) }).optional(),
   port: z.number().int().min(1024).max(65535).optional(),
 });
-export async function approvedProject(source: z.infer<typeof repositorySource>) {
+export async function approvedProject(source: z.infer<typeof repositorySource>,instance?:string) {
+  if(instance){
+    const pinned=await readFile(join("/etc/private-server/projects",source.commit+"-"+deploymentName.parse(instance)+".json"),"utf8").catch(()=>undefined);
+    if(pinned){
+      const p=approval.parse(JSON.parse(pinned));
+      if(p.repository===source.repository&&p.file===source.file&&p.name===instance)return p;
+    }
+  }
   const path = join("/etc/private-server/projects", source.commit + ".json");
   const data = await readFile(path, "utf8").catch(() => undefined);
   if (!data) return;
@@ -46,6 +54,7 @@ export const nativeRequest = z.strictObject({
   folder: deploymentName,
   expectedUuid: z.string().uuid(),
   values: runtimeValues,
+  replaceCommit:repositorySource.shape.commit.optional(),
   confirmed: z.literal(true),
 });
 type Spec = z.infer<typeof nativeRequest>;
@@ -53,13 +62,14 @@ const root = "/mnt/private-storage";
 async function verify(spec: Spec) {
   const disk = await checkWriteAccess();
   if (disk.uuid !== spec.expectedUuid) throw Error(storageError);
-  const revision = join(root, ".projects", spec.source.commit);
+  const approved=await approvedProject(spec.source,spec.name);
+  const revision = join(root, ".projects", spec.source.commit+(approved?.archive?"-"+spec.name:""));
   for (const dir of [join(root, ".projects"), revision, join(revision, "source")]) {
     const info = await lstat(dir);
     if (!info.isDirectory() || info.uid !== 0 || info.mode & 0o022)
       throw Error("Revisión sin proteger.");
   }
-  const policy = await approvedProject(spec.source);
+  const policy = await approvedProject(spec.source,spec.name);
   if (!policy) throw Error("Falta aprobación.");
   if (
     policy.repository !== spec.source.repository ||
@@ -92,7 +102,7 @@ export async function projectOperation(
     await verify(spec);
     const child = execute("/usr/bin/docker", [...args, ...command], {
       cwd: source,
-      env: { PATH: "/usr/bin:/bin", ...spec.values, COMPOSE_PARALLEL_LIMIT: "1" },
+      env: { PATH: "/usr/bin:/bin", HOME: dir, ...spec.values, COMPOSE_PARALLEL_LIMIT: "1" },
       timeout: 3600000,
       maxBuffer: 4194304,
     });
@@ -101,6 +111,25 @@ export async function projectOperation(
   }
   if (operation === "stop" || operation === "retire") {
     await compose(["stop"]);
+    return;
+  }
+  if(operation!=="install"){
+    const metadata=JSON.parse(await readFile(override,"utf8"));
+    for(const [name,v] of Object.entries(metadata.volumes)){
+      const path=join(root,"deployments",spec.folder,serviceName.parse(name));
+      const info=await lstat(path);
+      const volume=z.object({driver_opts:z.object({device:z.literal(path)})}).parse(v);
+      if(!info.isDirectory()||info.dev!==(await lstat(root)).dev||volume.driver_opts.device!==path)throw Error(storageError);
+      const mount=await execute("/usr/bin/docker",["volume","inspect","--format","{{.Options.device}}","ps-"+spec.name+"_"+name]);
+      if(mount.stdout.trim()!==path)throw Error(storageError);
+    }
+  }
+  if(operation==="update"){
+    const services=await inspectNativeCompose(source,spec.source.file,spec.values);
+    // The pinned revision already owns these images. Rebuild only missing artifacts.
+    const active=services.filter(s=>s.build&&(!s.profiles.length||s.profiles.some(p=>policy.profiles.includes(p)))).map(s=>s.name);
+    if(!active.length)throw Error("La revisión no contiene servicios activos para recompilar.");
+    await compose(["up","-d","--wait","--wait-timeout","240","--no-deps","--force-recreate",...active]);
     return;
   }
   if (operation === "restart") await compose(["stop"]);
@@ -116,13 +145,14 @@ export async function projectOperation(
 
     const services = await inspectNativeCompose(source, spec.source.file, spec.values);
     const builds = services.filter((s) => s.build).map((s) => s.name);
-    if (builds.length) await compose(["--parallel", "1", "--profile", "*", "build", ...builds]);
+
     const base = join(root, "deployments", spec.folder);
     await mkdir(base, { mode: 0o700 });
     const mounts: Record<string, unknown> = {};
     for (const { volumes } of services) {
       for (const volume of volumes) {
         if (volume.type === "bind" && volume.read_only && volume.source?.startsWith(source + "/")) {
+          if(policy.archive && !(await lstat(volume.source).catch(()=>undefined)))await mkdir(volume.source,{mode:0o755});
           const info = await lstat(volume.source);
           if (!info.isDirectory() || info.uid !== 0 || info.mode & 0o022)
             throw Error("Origen de solo lectura sin verificar.");
@@ -144,6 +174,7 @@ export async function projectOperation(
       mode: 0o600,
     });
     await compose(["--profile", "*", "config", "--quiet"]);
+    if(builds.length)await compose(["--parallel","1","--profile","*","build","--no-cache",...builds]);
     if (policy.database) {
       const db = policy.database;
       await compose(["up", "-d", "--wait", db]);
@@ -175,6 +206,35 @@ export async function projectOperation(
   }
   await compose(["up", "-d", "--wait", "--wait-timeout", "180", "--no-build"]);
 }
+export async function stageSource(commit:string,archive:Buffer){
+  const revision=repositorySource.shape.commit.parse(commit);
+  const policy=approval.parse(JSON.parse(await readFile(join("/etc/private-server/projects",revision+".json"),"utf8")));
+  if(!policy.archive||createHash("sha256").update(archive).digest("hex")!==policy.archive)throw Error("La descarga no coincide con la revisión aprobada.");
+  const disk=await checkWriteAccess();
+  const base=join(root,".projects");
+  const info=await lstat(base);
+  if(!info.isDirectory()||info.uid!==0||info.mode&0o022)throw Error(storageError);
+  const dir=join(base,revision+"-"+policy.name);
+  if((await readFile(join(dir,"verified"),"utf8").catch(()=>""))===policy.archive)return;
+  await mkdir(dir,{mode:0o700});
+  const source=join(dir,"source");
+  await mkdir(source,{mode:0o755});
+  const file=join(dir,"archive.tar.gz");
+  await writeFile(file,archive,{flag:"wx",mode:0o600});
+  await execute("/usr/bin/tar",["--no-same-owner","--no-same-permissions","--strip-components=1","-xzf",file,"-C",source]);
+  await execute("/usr/bin/find",[source,"-type","d","-exec","chmod","755","{}","+"]);
+  await execute("/usr/bin/find",[source,"-type","f","-exec","chmod","644","{}","+"]);
+  const def=join(source,policy.file);
+  const document=await readFile(def,"utf8");
+  const subnets=Array.from(new Set(document.match(/\b172\.\d+\.\d+(?=\.\d+\/24)/g)??[]));
+  let rendered=document;
+  for(const [index,network] of subnets.entries()){
+    rendered=rendered.replaceAll(network+".","172.29."+(120+index)+".");
+  }
+  await writeFile(def,rendered);
+  if((await checkWriteAccess()).uuid!==disk.uuid)throw Error(storageError);
+  await writeFile(join(dir,"verified"),policy.archive,{flag:"wx"});
+}
 export async function saveProject(dir: string, spec: Spec) {
   const { policy } = await verify(spec);
 
@@ -188,6 +248,8 @@ export async function saveProject(dir: string, spec: Spec) {
   for (const [key, val] of Object.entries(values)) {
     values[key] = val.replace(/@secret:([a-z0-9_]+)@/g, (_, label: string) => {
       if (!secrets.has(label)) secrets.set(label, randomBytes(32).toString("hex"));
+      const provided=Object.entries(policy.defaults).find(([key,template])=>template==="@secret:"+label+"@" && spec.values[key]);
+      if(provided)return encodeURIComponent(spec.values[provided[0]] as string);
       return secrets.get(label) as string;
     });
   }
