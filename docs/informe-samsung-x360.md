@@ -92,3 +92,6 @@ El operador conectó el WD de 2 TB y autorizó su preparación y un reinicio de 
 Consulta el [procedimiento del WD](almacenamiento-wd.md) para distinguir la partición por UUID y recuperar el acceso. Quedan pendientes el arranque sin la unidad, la restauración de una copia independiente y la validación del segundo disco de 1 TB.
 
 La instalación en el Samsung usó la revisión aprobada de Photos y el WD verificado por UUID. Se corrigieron los permisos de lectura del ?rbol de compilaci?n y se ejecutaron los dos perfiles. Photos abrió en Edge por HTTPS después de detener e iniciar.
+
+### 2026-12-26 ? Despliegue independiente por formulario y registros
+Desde Edge se pulsó Nuevo despliegue (GitHub, develop, docker-compose.prod.yml). Se introdujeron en el formulario las cuatro variables compatibles de D:/photos/.env y se verificó la ruta /mnt/private-storage/deployments/photos-nuevo antes de confirmar. El panel recibió 202. La descarga verificada, compilación sin cach?, PostgreSQL 18, migración, permisos y medios se ejecutaron desde el panel. El repositorio está autorizado por revisión. La red de la nueva instalación es independiente. El proxy interno necesitó ajustar su puerta de enlace de confianza mediante una actualización desde el formulario.

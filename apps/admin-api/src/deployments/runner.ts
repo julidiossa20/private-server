@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+﻿import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { chmod, lstat, mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -53,6 +53,15 @@ const storedSchema = z.strictObject({
 });
 type Deployment = z.infer<typeof storedSchema>;
 const working = new Set<string>();
+async function reportEvent(name: string, message: string) {
+  const rows = await readFile(join(directory(name), "events.json"), "utf8")
+    .then((s) => z.array(z.object({ time: z.string(), message: z.string() })).parse(JSON.parse(s)))
+    .catch(() => []);
+  await publish(name, "events.json", [...rows, { time: new Date().toISOString(), message }].slice(-150));
+}
+function nativeAction(name: string, operation: Parameters<typeof projectOperation>[1]) {
+  return projectOperation(directory(name), operation, (line) => reportEvent(name, line));
+}
 let accepting = false;
 
 function directory(name: string) {
@@ -204,7 +213,9 @@ async function runOperation(
   working.add(item.name);
   try {
     await publish(item.name, "state.json", { ...item, status: "installing", durationMs: null });
+    await reportEvent(item.name, "Inicio · " + item.operation);
     await action();
+    await reportEvent(item.name, "Operación completada");
     item.history = appendEvent(item, resulting);
     await publish(item.name, "state.json", {
       ...item,
@@ -212,9 +223,28 @@ async function runOperation(
       durationMs: Date.now() - started,
     });
   } catch (reason) {
-    const details=reason as {stderr?:string;message?:string;code?:string|number};
-    const safeLines=(details.stderr??"").split("\n").filter(l=>/permission denied|not found|unknown flag|cannot connect|invalid compose|operation not permitted|missing file|not a tty|unhealthy|error response|failed to solve/i.test(l)).slice(-2).map(l=>l.replace(/[^\s]+@[^\s]+|[a-f0-9]{28,}|\S+(_PASSWORD|SECRET|TOKEN|URL)\S*/gi,"[privado]").slice(0,200));
-    console.error("Compose",item.name,details.code,details.message?.split("\n")[0]?.split(" ").slice(0,7).join(" "),safeLines);
+    const details = reason as { stderr?: string; message?: string; code?: string | number };
+    const safeLines = (details.stderr ?? "")
+      .split("\n")
+      .filter((l) =>
+        /permission denied|not found|unknown flag|cannot connect|invalid compose|operation not permitted|missing file|not a tty|unhealthy|error response|failed to solve/i.test(
+          l,
+        ),
+      )
+      .slice(-2)
+      .map((l) =>
+        l
+          .replace(/[^\s]+@[^\s]+|[a-f0-9]{28,}|\S+(_PASSWORD|SECRET|TOKEN|URL)\S*/gi, "[privado]")
+          .slice(0, 200),
+      );
+    console.error(
+      "Compose",
+      item.name,
+      details.code,
+      details.message?.split("\n")[0]?.split(" ").slice(0, 7).join(" "),
+      safeLines,
+    );
+    await reportEvent(item.name, "Error · " + item.operation).catch(() => undefined);
     item.history = appendEvent(item, "failed");
     await publish(item.name, "state.json", {
       ...item,
@@ -319,13 +349,22 @@ export function createRunner() {
       response.status(409).json({ error: storageError });
     }
   });
-  app.post("/projects/:commit",express.raw({type:"application/octet-stream",limit:"40mb"}),async(req,res)=>{
-    if(working.size||accepting||!Buffer.isBuffer(req.body))return res.sendStatus(409);
-    accepting=true;
-    try{await stageSource(req.params.commit,req.body);return res.sendStatus(204);}
-    catch{return res.sendStatus(422);}
-    finally{accepting=false;}
-  });
+  app.post(
+    "/projects/:commit",
+    express.raw({ type: "application/octet-stream", limit: "40mb" }),
+    async (req, res) => {
+      if (working.size || accepting || !Buffer.isBuffer(req.body)) return res.sendStatus(409);
+      accepting = true;
+      try {
+        await stageSource(req.params.commit, req.body);
+        return res.sendStatus(204);
+      } catch {
+        return res.sendStatus(422);
+      } finally {
+        accepting = false;
+      }
+    },
+  );
   app.post("/deployments/compose", async (req, res) => {
     const input = nativeRequest.safeParse(req.body);
     if (!input.success)
@@ -334,16 +373,25 @@ export function createRunner() {
     accepting = true;
     try {
       const spec = input.data;
-      if(spec.replaceCommit){
-        const previous=await load(spec.name);
-        if(!previous.native || !["running","failed"].includes(previous.status) || previous.native.folder!==spec.folder ||
-          previous.native.uuid!==spec.expectedUuid || previous.source?.commit!==spec.replaceCommit ||
-          previous.source.commit!==spec.source.commit || previous.source.file!==spec.source.file ||
-          previous.source.repository!==spec.source.repository || Object.keys(spec.values).length)
-          return res.status(409).json({error:"Comprueba la revisión, el montaje y las variables guardadas."});
-        previous.operation="update";
-        void runOperation(previous,()=>projectOperation(directory(spec.name),"update"),"running");
-        return res.status(202).json({name:spec.name,status:"installing"});
+      if (spec.replaceCommit) {
+        const previous = await load(spec.name);
+        if (
+          !previous.native ||
+          !["running", "failed"].includes(previous.status) ||
+          previous.native.folder !== spec.folder ||
+          previous.native.uuid !== spec.expectedUuid ||
+          previous.source?.commit !== spec.replaceCommit ||
+          previous.source.commit !== spec.source.commit ||
+          previous.source.file !== spec.source.file ||
+          previous.source.repository !== spec.source.repository ||
+          Object.keys(spec.values).length
+        )
+          return res
+            .status(409)
+            .json({ error: "Comprueba la revisión, el montaje y las variables guardadas." });
+        previous.operation = "update";
+        void runOperation(previous, () => nativeAction(spec.name, "update"), "running");
+        return res.status(202).json({ name: spec.name, status: "installing" });
       }
       if ((await readdir(state)).includes(spec.name))
         return res.status(409).json({ error: "El nombre ya existe." });
@@ -358,7 +406,7 @@ export function createRunner() {
         source: spec.source,
         native: { folder: spec.folder, uuid: spec.expectedUuid, port: policy.port },
       };
-      void runOperation(item, () => projectOperation(directory(item.name), "install"), "running");
+      void runOperation(item, () => nativeAction(item.name, "install"), "running");
       return res.status(202).json({ name: item.name, status: "installing" });
     } catch {
       return res
@@ -378,16 +426,28 @@ export function createRunner() {
             if (working.has(name)) return item;
             if (item.status === "installing") item.status = "interrupted";
             const disk = await inspectExternalStorage();
-            const images:Record<string,string>={};
-            if(item.status!=="retired"){
-              const output=await docker(["ps","--all","--filter","label=com.docker.compose.project=ps-"+item.name,
-                "--format",'{{.Label "com.docker.compose.service"}}\t{{.Image}}\t{{.Status}}']);
-              const running=await docker(["ps","--filter","label=com.docker.compose.project=ps-"+item.name,"--quiet"]);
-              for(const line of output.trim().split("\n")){
-                const [key,image,status]=line.split("\t");
-                if(key&&image&&status&&serviceName.safeParse(key).success)images[key]=image+" · "+status;
+            const images: Record<string, string> = {};
+            if (item.status !== "retired") {
+              const output = await docker([
+                "ps",
+                "--all",
+                "--filter",
+                "label=com.docker.compose.project=ps-" + item.name,
+                "--format",
+                '{{.Label "com.docker.compose.service"}}\t{{.Image}}\t{{.Status}}',
+              ]);
+              const running = await docker([
+                "ps",
+                "--filter",
+                "label=com.docker.compose.project=ps-" + item.name,
+                "--quiet",
+              ]);
+              for (const line of output.trim().split("\n")) {
+                const [key, image, status] = line.split("\t");
+                if (key && image && status && serviceName.safeParse(key).success)
+                  images[key] = image + " · " + status;
               }
-              if(item.status==="running"&&!running.trim())item.status="stopped";
+              if (item.status === "running" && !running.trim()) item.status = "stopped";
             }
             return {
               ...item,
@@ -642,7 +702,39 @@ export function createRunner() {
       accepting = false;
     }
   });
+  app.get("/deployments/:name/events", async (req, res) => {
+    const name = deploymentName.safeParse(req.params.name);
+    if (!name.success || !(await load(name.data).catch(() => undefined))) return res.sendStatus(404);
+    const raw = await readFile(join(directory(name.data), "events.json"), "utf8").catch(() => "[]");
+    return res.json(JSON.parse(raw));
+  });
   app.post("/deployments/:name", async (request, response) => {
+    const remove = z
+      .strictObject({ operation: z.literal("delete"), confirmed: z.literal(true), name: deploymentName })
+      .safeParse(request.body);
+    if (remove.success && remove.data.name === request.params.name) {
+      if (working.size || accepting)
+        return response.status(409).json({ error: "Espera a que termine la operación." });
+      accepting = true;
+      try {
+        const id = remove.data.name;
+        const entry = await load(id);
+        if (entry.status !== "retired")
+          return response.status(409).json({ error: "Retira el despliegue primero." });
+        if (entry.native) await projectOperation(directory(id), "retire");
+        const projectName = entry.native ? "ps-" + id : project(id);
+        if (
+          (
+            await docker(["ps", "-aq", "--filter", "label=com.docker.compose.project=" + projectName])
+          ).trim()
+        )
+          return response.status(409).json({ error: "Hay contenedores pendientes." });
+        await rename(directory(id), join(state, ".removed-" + randomUUID()));
+        return response.status(200).json({ removed: id });
+      } finally {
+        accepting = false;
+      }
+    }
     const action = lifecycle.safeParse(request.body);
     const name = deploymentName.safeParse(request.params.name);
     if (!action.success || !name.success) {
@@ -663,7 +755,7 @@ export function createRunner() {
         item.operation = op;
         void runOperation(
           item,
-          () => projectOperation(directory(item.name), op),
+          () => nativeAction(item.name, op),
           op === "retire" ? "retired" : op === "stop" ? "stopped" : "running",
         );
         response.status(202).json({ status: "installing" });

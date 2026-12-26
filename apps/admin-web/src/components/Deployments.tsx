@@ -1,4 +1,14 @@
-import { Archive, Download, KeyRound, Layers3, Play, RotateCw, Square } from "lucide-react";
+import {
+  Archive,
+  Download,
+  KeyRound,
+  Layers3,
+  Play,
+  RotateCw,
+  ScrollText,
+  Square,
+  Trash2,
+} from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { api } from "../services/api";
 import { Empty } from "./Dashboard";
@@ -48,6 +58,28 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
   const [upgrade, setUpgrade] = useState<Deployment>();
   const [showForm, setShowForm] = useState(false);
   const [rows, setRows] = useState(1);
+  const [selectedLog, setSelectedLog] = useState<string>();
+  const [entries, setEntries] = useState<{ time: string; message: string }[]>([]);
+  useEffect(() => {
+    if (!selectedLog) return;
+    const controller = new AbortController();
+    const update = () =>
+      api<{ time: string; message: string }[]>("/deployments/" + selectedLog + "/events", {
+        signal: controller.signal,
+      })
+        .then((data) => {
+          if (!controller.signal.aborted) setEntries(data);
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setError("No se pudieron leer los registros.");
+        });
+    void update();
+    const timer = setInterval(update, 4000);
+    return () => {
+      controller.abort();
+      clearInterval(timer);
+    };
+  }, [selectedLog]);
   const [variables, setVariables] = useState<string>();
   const refresh = async (signal?: AbortSignal) => {
     try {
@@ -148,7 +180,11 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
         <GithubReview
           key={upgrade?.name ?? "new"}
           onImages={submit}
-          installed={upgrade?.source ? { ...upgrade.source, name: upgrade.name, folder:upgrade.native?.folder } : undefined}
+          installed={
+            upgrade?.source
+              ? { ...upgrade.source, name: upgrade.name, folder: upgrade.native?.folder }
+              : undefined
+          }
           csrf={csrf}
           onDeploy={() => {
             setUpgrade(undefined);
@@ -253,7 +289,9 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
                       <p>
                         {item.data
                           ? item.data.root + "/deployments/" + item.data.folder + "/"
-                          : "Datos temporales"}
+                          : item.native
+                            ? "/mnt/private-storage/deployments/" + item.native.folder + "/"
+                            : "Datos temporales"}
                       </p>
                       {item.data?.volumes.map((v) => (
                         <div key={v.service}>
@@ -303,6 +341,45 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
                   </td>
                   <td>
                     <div className="toolbar">
+                      <button
+                        type="button"
+                        className="icon-button"
+                        title="Registros"
+                        aria-label={"Registros de " + item.name}
+                        onClick={() => {
+                          setEntries([]);
+                          setSelectedLog(item.name);
+                        }}
+                      >
+                        <ScrollText size={16} />
+                      </button>
+                      {allowCreate && item.status === "retired" && (
+                        <button
+                          type="button"
+                          className="icon-button"
+                          disabled={busy}
+                          title="Eliminar del panel"
+                          aria-label={"Eliminar " + item.name}
+                          onClick={async () => {
+                            const name = window.prompt(
+                              "Eliminar del panel y liberar los contenedores retirados. Se conservan los volúmenes y datos externos. Escribe " +
+                                item.name +
+                                " para confirmar.",
+                            );
+                            if (
+                              name === item.name &&
+                              (await send("/deployments/" + item.name, {
+                                name,
+                                operation: "delete",
+                                confirmed: true,
+                              }))
+                            )
+                              setSelectedLog(undefined);
+                          }}
+                        >
+                          <Trash2 size={16} />
+                        </button>
+                      )}
                       {allowCreate && !item.native && (
                         <button
                           type="button"
@@ -320,9 +397,11 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
                             (a) =>
                               !(
                                 a.id === "update" &&
-                                ((item.native && !["running","failed"].includes(item.status)) ||
+                                ((item.native && !["running", "failed"].includes(item.status)) ||
                                   item.data ||
-                                  (!item.native && item.source && !["running", "stopped"].includes(item.status)))
+                                  (!item.native &&
+                                    item.source &&
+                                    !["running", "stopped"].includes(item.status)))
                               ) &&
                               (!item.storageBlocked || ["stop", "retire"].includes(a.id)),
                           )
@@ -338,7 +417,11 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
                                 (id === "update" && !item.native && !item.sources?.length)
                               }
                               aria-label={`${label} ${item.name}`}
-                              title={item.native && item.status==="retired" && id==="start"?"Recuperar instalación con sus datos":label}
+                              title={
+                                item.native && item.status === "retired" && id === "start"
+                                  ? "Recuperar instalación con sus datos"
+                                  : label
+                              }
                               onClick={() => {
                                 if (id === "update" && item.source) {
                                   setUpgrade(item);
@@ -364,6 +447,50 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
           </table>
         </div>
       ) : null}
+      {selectedLog && (
+        <dialog
+          onKeyDown={(event) => {
+            if (event.key === "Escape") setSelectedLog(undefined);
+          }}
+          open
+          aria-label="Registros de despliegue"
+          className="settings deployment-form"
+          style={{
+            position: "fixed",
+            top: "15vh",
+            maxHeight: "70vh",
+            overflowY: "auto",
+            width: "min(680px,92vw)",
+            zIndex: 12,
+            background: "Canvas",
+            color: "CanvasText",
+          }}
+        >
+          <button className="secondary" type="button" onClick={() => setSelectedLog(undefined)}>
+            Cerrar
+          </button>
+          <h2>Registros · {selectedLog}</h2>
+          <div role="log">
+            {items
+              ?.find((i) => i.name === selectedLog)
+              ?.history?.map((h) => (
+                <p key={h.at}>
+                  <time>{new Date(h.at).toLocaleString("es")}</time> ·{" "}
+                  {actions.find((a) => a.id === h.operation)?.label ??
+                    (h.operation === "boot" ? "Inicio automático" : "Despliegue")}{" "}
+                  · {statusNames[h.status] ?? h.status}
+                </p>
+              ))}
+            <h3>Pasos del ejecutor</h3>
+            {!entries.length && <p>Sin pasos registrados para esta revisión.</p>}
+            {entries.map((entry, i) => (
+              <p key={entry.time + i}>
+                <time>{new Date(entry.time).toLocaleString("es")}</time> · {entry.message}
+              </p>
+            ))}
+          </div>
+        </dialog>
+      )}
       {variables && (
         <Variables
           key={variables}
