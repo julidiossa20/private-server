@@ -67,3 +67,13 @@ Para usar el navegador, verifica la huella de la CA pública antes de decidir in
 ## Actualizar y recuperar
 
 Conserva una copia SQLite antes de cambiar de versión. Genera un artefacto nuevo, conserva la PKI y aplica el mismo instalador. Verifica los servicios y la sesión HTTPS. Revisa `journalctl -u private-server-api -u private-server-nginx -u private-server-executor` desde SSH. Una base existente que falta o cuyo esquema difiere deja la API en diagnóstico. Comprueba la raíz de estado antes de una restauración.
+
+## Disco de proyectos
+
+En el Samsung se registró el WD conectado por USB en [la ficha de almacenamiento](almacenamiento-wd.md). La comprobación previa de un dispositivo nuevo es de solo lectura: `lsblk -o NAME,SIZE,MODEL,TRAN,FSTYPE,UUID,MOUNTPOINTS`, `findmnt -rn -M /mnt/private-storage -o UUID,FSTYPE,OPTIONS` y `df -h /mnt/private-storage`. Contrasta el número de serie y UUID con el inventario del propietario. La configuración actual exige una partición ext4. No adoptes automáticamente el primer disco USB, ni montes encima de una carpeta con archivos.
+
+El registro administrativo del Samsung se encuentra en `/etc/private-server/storage.uuid`, propietario root, grupo private-server y permisos 0640. Debe contener exclusivamente el UUID revisado. El montaje persistente de `/etc/fstab` tiene que corresponder a esa identidad y usar nofail, nodev, nosuid y noexec. El administrador debe preparar `/mnt/private-storage/deployments` en la unidad montada y confirmada con propietario root y modo 0700. Los ensayos se limitan a carpetas aisladas. Sin disco registrado se conserva el diagnóstico del sistema.
+
+El ejecutor nuevo consulta `/proc/self/mountinfo`, `/sys/dev/block` y la base de udev en `/run/udev/data`. Se requiere acceso a estos metadatos en el espacio de nombres del servicio. Revisa la unidad systemd que acompaña al código. La lista de imágenes para pruebas se controla en ambos procesos con PRIVATE_SERVER_TEST_IMAGES. Usa la lista original o aprueba explícitamente cada repositorio y versión. No habilites PostgreSQL 18 copiando la configuración de 17.
+
+El cambio requiere la API, web y ejecutor de la misma compilación. Antes de activar, guarda el SQLite y la configuración, comprueba los permisos, valida las unidades, la sesión administrativa y el diagnóstico. Ante un fallo recupera juntos los tres componentes de la instalación anterior. La activación privada y las operaciones de Git son independientes.

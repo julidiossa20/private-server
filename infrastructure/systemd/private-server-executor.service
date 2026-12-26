@@ -1,6 +1,6 @@
 [Unit]
 Description=Private Server restricted development executor
-After=docker.service
+After=docker.service mnt-private\x2dstorage.mount
 Requires=docker.service
 
 [Service]
@@ -19,6 +19,7 @@ PrivateDevices=yes
 ProtectSystem=strict
 ProtectHome=yes
 ReadWritePaths=/srv/private-server/testing/executor
+ReadWritePaths=-/mnt/private-storage
 ProtectKernelTunables=yes
 ProtectControlGroups=yes
 RestrictAddressFamilies=AF_UNIX

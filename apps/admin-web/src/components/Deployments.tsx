@@ -12,6 +12,14 @@ type Deployment = {
   status: string;
   images: Record<string, string>;
   durationMs: number | null;
+  data?: {
+    root: string;
+    folder: string;
+    volumes: { service: string; folder: string; target: string }[];
+  };
+  storageBlocked?: boolean;
+  operation: string;
+  history?: { at: string; operation: string; status: string }[];
   source?: { repository: string; reference: string; commit: string; file: string };
   sources?: { name: string; image: string }[];
 };
@@ -37,8 +45,8 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
   const [items, setItems] = useState<Deployment[]>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [upgrade, setUpgrade] = useState<Deployment>();
   const [showForm, setShowForm] = useState(false);
-  const [tab, setTab] = useState<"image" | "repository" | "photos">("image");
   const [rows, setRows] = useState(1);
   const [sample, setSample] = useState("");
   const [variables, setVariables] = useState<string>();
@@ -90,7 +98,7 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
     }));
     if (services.some(({ image }) => typeof image === "string" && /^https?:\/\//i.test(image))) {
       setError(
-        "Las URLs de GitHub se inspeccionan en Repositorio GitHub. Este formulario usa una imagen Docker con etiqueta.",
+        "Las URLs de GitHub se inspeccionan en URL del repositorio. Este formulario usa una imagen Docker con etiqueta.",
       );
       return;
     }
@@ -125,136 +133,123 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
         </p>
       )}
       {allowCreate && items && (
-        <button className="primary" type="button" onClick={() => setShowForm(!showForm)}>
+        <button
+          className="primary"
+          type="button"
+          onClick={() => {
+            setUpgrade(undefined);
+            setShowForm(!showForm);
+          }}
+        >
           <Layers3 size={17} />
           {showForm ? "Cerrar formulario" : "Nuevo despliegue"}
         </button>
       )}
       {showForm && (
-        <div className="toolbar deployment-table">
-          <button
-            type="button"
-            className={tab === "image" ? "primary" : "secondary"}
-            aria-pressed={tab === "image"}
-            onClick={() => {
-              setTab("image");
-              setError("");
-            }}
-          >
-            Imagen Docker
-          </button>
-          <button
-            type="button"
-            className={tab === "repository" ? "primary" : "secondary"}
-            aria-pressed={tab === "repository"}
-            onClick={() => {
-              setTab("repository");
-              setError("");
-            }}
-          >
-            Repositorio GitHub
-          </button>
-          <button
-            type="button"
-            className={tab === "photos" ? "primary" : "secondary"}
-            aria-pressed={tab === "photos"}
-            onClick={() => {
-              setTab("photos");
-              setError("");
-            }}
-          >
-            Photos Dev
-          </button>
-        </div>
-      )}
-      {showForm && tab === "photos" && <PhotosSetup csrf={csrf} />}
-      {showForm && tab === "repository" && (
         <GithubReview
+          key={upgrade?.name ?? "new"}
+          installed={upgrade?.source ? { ...upgrade.source, name: upgrade.name } : undefined}
           csrf={csrf}
           onDeploy={() => {
+            setUpgrade(undefined);
             setShowForm(false);
             void refresh();
           }}
         />
       )}
-      {showForm && tab === "image" && (
-        <form key={sample} className="settings deployment-form" onSubmit={submit}>
-          <h2>Despliegue de prueba</h2>
-          <div className="toolbar">
-            <button
-              type="button"
-              className="secondary"
-              disabled={busy}
-              onClick={() => {
-                setRows(1);
-                setSample(`prueba-nginx-${crypto.randomUUID().slice(0, 6)}`);
-              }}
-            >
-              Rellenar ejemplo de Nginx
-            </button>
-            {sample && (
-              <button type="button" className="secondary" disabled={busy} onClick={() => setSample("")}>
-                Limpiar ejemplo
-              </button>
-            )}
-          </div>
-          <label>
-            Nombre del despliegue
-            <input
-              name="name"
-              required
-              pattern="[a-z][a-z0-9-]{1,30}[a-z0-9]"
-              placeholder="laboratorio-web"
-              defaultValue={sample}
-            />
-          </label>
-          {Array.from({ length: rows }, (_, index) => (
-            <fieldset key={`service-${index}`}>
-              <legend>Servicio {index + 1}</legend>
+      {showForm && (
+        <details className="settings">
+          <summary>Configuración avanzada</summary>
+          <details>
+            <summary>Preparar un plan de Photos Dev</summary>
+            <PhotosSetup csrf={csrf} />
+          </details>
+          <details>
+            <summary>Probar una imagen Docker</summary>
+            <form key={sample} className="settings deployment-form" onSubmit={submit}>
+              <h2>Despliegue de prueba</h2>
+              <div className="toolbar">
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={busy}
+                  onClick={() => {
+                    setRows(1);
+                    setSample(`prueba-nginx-${crypto.randomUUID().slice(0, 6)}`);
+                  }}
+                >
+                  Rellenar ejemplo de Nginx
+                </button>
+                {sample && (
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={busy}
+                    onClick={() => setSample("")}
+                  >
+                    Limpiar ejemplo
+                  </button>
+                )}
+              </div>
               <label>
-                Nombre
+                Nombre del despliegue
                 <input
-                  name={`service-${index}`}
+                  name="name"
                   required
                   pattern="[a-z][a-z0-9-]{1,30}[a-z0-9]"
-                  defaultValue={sample && index === 0 ? "web-lab" : undefined}
+                  placeholder="laboratorio-web"
+                  defaultValue={sample}
                 />
               </label>
+              {Array.from({ length: rows }, (_, index) => (
+                <fieldset key={`service-${index}`}>
+                  <legend>Servicio {index + 1}</legend>
+                  <label>
+                    Nombre
+                    <input
+                      name={`service-${index}`}
+                      required
+                      pattern="[a-z][a-z0-9-]{1,30}[a-z0-9]"
+                      defaultValue={sample && index === 0 ? "web-lab" : undefined}
+                    />
+                  </label>
+                  <label>
+                    Imagen Docker con etiqueta
+                    <input
+                      name={`image-${index}`}
+                      required
+                      placeholder="docker.io/nginxinc/nginx-unprivileged:stable-alpine"
+                      defaultValue={
+                        sample && index === 0
+                          ? "docker.io/nginxinc/nginx-unprivileged:stable-alpine"
+                          : undefined
+                      }
+                    />
+                  </label>
+                </fieldset>
+              ))}
               <label>
-                Imagen Docker con etiqueta
-                <input
-                  name={`image-${index}`}
-                  required
-                  placeholder="docker.io/nginxinc/nginx-unprivileged:stable-alpine"
-                  defaultValue={
-                    sample && index === 0
-                      ? "docker.io/nginxinc/nginx-unprivileged:stable-alpine"
-                      : undefined
-                  }
-                />
+                Almacenamiento
+                <select name="storage">
+                  <option value="ephemeral">Pruebas sin datos persistentes</option>
+                  <option value="external">Almacenamiento externo requerido</option>
+                </select>
               </label>
-            </fieldset>
-          ))}
-          <label>
-            Almacenamiento
-            <select name="storage">
-              <option value="ephemeral">Pruebas sin datos persistentes</option>
-              <option value="external">Almacenamiento externo requerido</option>
-            </select>
-          </label>
-          {rows < 4 && (
-            <button type="button" className="secondary" onClick={() => setRows(rows + 1)}>
-              Añadir otro servicio
-            </button>
-          )}
-          <label className="confirmation">
-            <input type="checkbox" name="confirm" required /> Confirmo estas imágenes para una prueba en
-            red Docker interna, sin puertos publicados.
-          </label>
-          <button type="submit" className="primary" disabled={busy}>
-            {busy ? "Enviando…" : "Crear despliegue"}
-          </button>
-        </form>
+              {rows < 4 && (
+                <button type="button" className="secondary" onClick={() => setRows(rows + 1)}>
+                  Añadir otro servicio
+                </button>
+              )}
+              <label className="confirmation">
+                <input type="checkbox" name="confirm" required /> Confirmo estas imágenes para una prueba
+                en red Docker interna, sin puertos publicados.
+              </label>
+              <button type="submit" className="primary" disabled={busy}>
+                {busy ? "Enviando…" : "Crear despliegue"}
+              </button>
+            </form>
+          </details>
+        </details>
       )}
       {!items && !error && <p role="status">Consultando despliegues…</p>}
       {items?.length === 0 && (
@@ -276,6 +271,37 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
                 <tr key={item.name}>
                   <td>
                     {item.name}
+                    <div>
+                      <small>
+                        {new Date(item.history?.at(-1)?.at ?? item.created).toLocaleString("es")} · Red
+                        interna
+                      </small>
+                    </div>
+                    <details>
+                      <summary>Detalles</summary>
+                      <p>
+                        {item.data
+                          ? item.data.root + "/deployments/" + item.data.folder + "/"
+                          : "Datos temporales"}
+                      </p>
+                      {item.data?.volumes.map((v) => (
+                        <div key={v.service}>
+                          {v.service} · {v.folder} → {v.target}
+                        </div>
+                      ))}
+                      {item.history?.map((event) => (
+                        <div key={event.at}>
+                          {new Date(event.at).toLocaleString("es")} ·{" "}
+                          {event.operation === "revision"
+                            ? "Cambiar revisión"
+                            : event.operation === "boot"
+                              ? "Inicio automático"
+                              : (actions.find((a) => a.id === event.operation)?.label ??
+                                "Instalar")}{" "}
+                          · {statusNames[event.status] ?? event.status}
+                        </div>
+                      ))}
+                    </details>
                     {item.source && (
                       <div>
                         <small title={item.source.commit}>
@@ -284,7 +310,11 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
                       </div>
                     )}
                   </td>
-                  <td>{statusNames[item.status] ?? item.status}</td>
+                  <td>
+                    {item.storageBlocked
+                      ? "Almacenamiento no disponible. El despliegue no se ha iniciado para proteger sus datos."
+                      : (statusNames[item.status] ?? item.status)}
+                  </td>
                   <td>
                     {Object.entries(item.images).map(([name, reference]) => (
                       <div key={name}>
@@ -307,26 +337,46 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
                         </button>
                       )}
                       {allowCreate &&
-                        actions.map(({ id, label, icon: Icon }) => (
-                          <button
-                            type="button"
-                            key={id}
-                            className="icon-button"
-                            disabled={
-                              busy ||
-                              item.status === "installing" ||
-                              item.status === "retired" ||
-                              (id === "update" && !item.sources?.length)
-                            }
-                            aria-label={`${label} ${item.name}`}
-                            title={label}
-                            onClick={() => {
-                              void change(item.name, id, label);
-                            }}
-                          >
-                            <Icon size={16} />
-                          </button>
-                        ))}
+                        actions
+                          .filter(
+                            (a) =>
+                              !(
+                                a.id === "update" &&
+                                (item.data ||
+                                  (item.source && !["running", "stopped"].includes(item.status)))
+                              ) &&
+                              (!item.storageBlocked || ["stop", "retire"].includes(a.id)),
+                          )
+                          .map(({ id, label, icon: Icon }) => (
+                            <button
+                              type="button"
+                              key={id}
+                              className="icon-button"
+                              disabled={
+                                busy ||
+                                item.status === "installing" ||
+                                item.status === "retired" ||
+                                (id === "update" && !item.sources?.length)
+                              }
+                              aria-label={`${label} ${item.name}`}
+                              title={label}
+                              onClick={() => {
+                                if (id === "update" && item.source) {
+                                  setUpgrade(item);
+                                  setShowForm(true);
+                                  requestAnimationFrame(() =>
+                                    document
+                                      .querySelector(".project-wizard")
+                                      ?.scrollIntoView({ block: "start" }),
+                                  );
+                                  return;
+                                }
+                                void change(item.name, id, label);
+                              }}
+                            >
+                              <Icon size={16} />
+                            </button>
+                          ))}
                     </div>
                   </td>
                 </tr>

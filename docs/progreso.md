@@ -64,3 +64,39 @@ El panel incorpora un formulario para repositorio y rama, PostgreSQL administrad
 TypeScript, Biome, la compilación y diez pruebas automatizadas pasaron. Se comprobó el rechazo de carpetas duplicadas y de solicitudes sin CSRF y la exclusión de secretos de las respuestas. Sigue pendiente conectar este plan a una ejecución aprobada de Photos con imágenes compatibles, migraciones y almacenamiento, y activar el dominio con un certificado propio.
 
 El asistente se publicó en el Samsung. Desde Windows se comprobó la interfaz servida por HTTPS, el estado de salud y el rechazo de la API de planes sin sesión. Chrome verificó con una base aislada el formulario, el ajuste de las rutas sugeridas, los borradores y el registro en Dominios a 390 px.
+
+### Traslado a la oficina — diagnóstico inicial
+
+Windows obtuvo 192.168.8.244/24 por DHCP en el GL-MT3600BE (192.168.8.1). El Brume también anuncia 192.168.8.1 para gl-mt5000.lan desde 10.1.0.1. Desde Windows respondió 10.1.0.1 por ICMP y DNS (server.home.arpa → 10.1.0.4). El servidor temporal usa además entradas locales en hosts para sus dominios. Ambos DNS devolvieron NXDOMAIN para private-server.lan. La comprobación de vecinos IPv4 de oficina encontró el router y dos móviles, sin coincidencia con la MAC Ethernet del Samsung. Para recuperar acceso, comprobar en Clientes el enlace LAN y la concesión de 00:13:77:B1:FB:E7 y seguir docs/brume-3.md con el alias SSH private-server.
+
+### Oficina por Wi-Fi — 26 de diciembre de 2026
+
+Tras el reinicio manual se recuperó SSH por DIGI en 192.168.1.132. Se verificó la clave SSH del Samsung y se confirmó por SSH la asociación a GL-MT3600BE-cbb en 2447 MHz. La MAC de wlp2s0 es 00:21:6A:0E:C8:A8. DHCP concedió 192.168.8.131/24, puerta de enlace y DNS 192.168.8.1. Windows resolvió private-server.lan a esa IP. El Samsung recibió respuesta ICMP de 10.1.0.1. SSH, Docker y private-server-api estaban activos. Se guardó la configuración de Wi-Fi con DIGI como respaldo. Nginx intenta escuchar en 192.168.8.195:443 y quedó en reintento. Falta validar HTTPS, persistencia y acceso desde otro cliente del túnel.
+
+El operador confirmó en el GL-MT3600BE la reserva Wi-Fi 00:21:6A:0E:C8:A8 → 192.168.8.195. Tras renovar DHCP con dhcpcd, SSH verificó la identidad del Samsung en .195. Nginx se recuperó automáticamente. Windows obtuvo HTTP 200 para / y /api/health con la CA privada explícita. Schannel devolvió SEC_E_UNTRUSTED_ROOT sin esa CA. El DNS de oficina resolvió private-server.lan a .195 y 10.1.0.1 devolvió NXDOMAIN. Tras la prueba de ifdown e ifup, SSH dejó de responder en .195 y en la última IP de DIGI. Recuperación pendiente.
+
+### Oficina por Wi-Fi y recuperación (26 de diciembre de 2026)
+
+En el GL-MT3600BE, la reserva de wlp2s0 (00:21:6A:0E:C8:A8) es 192.168.8.195/24. Puerta de enlace y DNS de oficina 192.168.8.1. La reserva Ethernet del Brume pertenece a otra MAC. Ambas LAN usan la misma subred. Para probar el traslado hay que coordinar el cambio físico y evitar que ambas interfaces usen .195 simultáneamente.
+
+La prueba remota con ifdown dejó wlp2s0 en DOWN sin socket de control. La IP seguía visible. Desde la consola local se recuperó con `sudo ifup --force wlp2s0`. Comprobar con `ip -br -4 addr show wlp2s0` y `sudo wpa_cli -i wlp2s0 status`. El proceso cargó /etc/wpa_supplicant/office.conf. DIGI concedió anteriormente 192.168.1.132. Consultar sus clientes por MAC si la IP cambia.
+
+Al desconectar y reconectar con wpa_cli, carrier_changes pasó de 8 a 10. Se verificaron otra vez SSH con clave conocida y HTTPS desde Windows con la CA privada antes de la recuperación de respaldo. Docker, SSH, API, ejecutor y Nginx activos. El Brume respondió en 10.1.0.1. Su DNS devolvió NXDOMAIN para private-server.lan mientras el DNS de oficina devolvió .195. Pendientes el arranque en oficina y la entrada desde un par WireGuard externo.
+
+### Arranque en oficina por Wi-Fi (26 de diciembre de 2026)
+
+Reinicio autorizado y ejecutado por SSH con systemctl reboot. Wait-PrivateServer confirmó cambio de identificador de arranque y autenticación con la clave conocida. Sin sesión local registrada, wlp2s0 recuperó 192.168.8.195/24 por DHCP, con puerta de enlace y DNS 192.168.8.1. Windows resolvió private-server.lan a .195. SSH, Docker, API, ejecutor y Nginx activos. Portal y /api/health devolvieron HTTP 200 con la CA privada explícita. El Samsung recibió respuesta de 10.1.0.1. Esta prueba cubre la oficina desde Windows local. Queda pendiente el acceso entrante desde otro cliente WireGuard.
+
+### Revisión del WD y despliegues
+
+El WD USB de 2 TB está reservado para producción. Solo se usaron datos sintéticos. Se verificaron montaje por UUID después del reinicio, recreación de contenedores, consulta de la fila de prueba en PostgreSQL 17 y bloqueo por identidad distinta. Véase [almacenamiento WD](almacenamiento-wd.md). Sigue pendiente el segundo disco. La copia de producción requiere otro destino.
+
+Referencia de solo lectura 5687e28401aee61f3070f6ca722dbacfc7d51de9. Se compararon objetos locales de la referencia y el trabajo local. Se mantuvo la separación de procesos y se integraron los borradores en la confirmación. Guías de [despliegues](despliegues.md) y [recuperación](recuperacion-almacenamiento.md).
+
+Las comprobaciones de compilación y tipos pasaron. Biome terminó sin errores con indicaciones de estilo. Vitest pasó 23 pruebas. Se excluyó una que crea un repositorio y ejecuta Git en un directorio temporal. La inspección por SHA se probó con respuestas controladas. Chromium completó los cuatro pasos a 390 y 1440 píxeles con datos simulados sin desbordamiento de página. En el Samsung, ensayo aislado de análisis y bloqueo HTTP 409 sin montar un sustituto en el SSD.
+
+Se leyeron los cuatro archivos Compose del proyecto local Photos. La definición de producción tiene seis servicios, PostgreSQL 18 Alpine con montaje padre, compilaciones, migraciones y datos compartidos. Se bloqueó su ejecución. El panel activo mantiene la instalación anterior. Siguen pendientes los repositorios privados, la construcción controlada y la publicación de proyectos por HTTPS.
+
+### PostgreSQL 18 Alpine
+
+En el Samsung, Docker ejecutó PostgreSQL 18.7 aislado, sin puertos publicados. Con el UUID del WD verificado, se montó /mnt/private-storage/deployments/pg18checke2351175 en /var/lib/postgresql. Tras recrear el contenedor se recuperó el valor 1809 desde /var/lib/postgresql/18/docker. Los contenedores de prueba se retiraron. El panel local admite el montaje padre para postgres:18-alpine. Falta validar el flujo completo en el panel activo.

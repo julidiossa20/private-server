@@ -59,3 +59,15 @@ El usuario agrega este registro en el DNS del Brume. El dominio se marca como pr
 ## Siguiente validación de Photos Dev
 
 Usa una revisión exacta y prepara imágenes de Photos fuera del Samsung. Comprueba los binarios en el U9300, los roles PostgreSQL y las migraciones, y el marcador del volumen de archivos requerido por Photos. Cuando el frontend responda, genera el certificado, valida la configuración Nginx, activa el dominio y comprueba la resolución y HTTPS desde WireGuard. Conserva los datos y la operación del servidor temporal de Windows durante esas pruebas.
+
+## Flujo integrado · desarrollo local
+
+[Despliegues y variables](despliegues.md) describe el recorrido vigente del formulario local. La referencia previa por imagen, GitHub y Photos sigue siendo útil para reconocer instalaciones anteriores. El asistente principal comienza por el repositorio. La imagen de prueba y el plan histórico de Photos quedan bajo opciones avanzadas.
+
+Las credenciales de los borradores permanecen en la bóveda de SQLite por proyecto y entorno. Para un proyecto nuevo se puede escribir cada valor solo para esa instalación. La selección de un borrador utiliza la clave de su entorno y nombre sin devolver el secreto al navegador. Los campos que se escriben tienen prioridad. Los valores propuestos y la existencia del borrador se vuelven a revisar en la API. Cambiar de revisión o archivo descarta valores provisionales. Solo las variables compatibles con el servicio pasan al entorno del contenedor. No se inyectan en compilaciones. El registro y la confirmación no incluyen valores privados.
+
+Para cambios de revisión en proyectos sin persistencia selecciona **Actualizar**, revisa el repositorio y vuelve a confirmar. Se exige el SHA instalado para evitar un cambio sobre otra operación. Si se rechaza la revisión, el proyecto conserva sus imágenes. Al fallar el inicio se intenta restaurar la definición previa. Verifica el resultado y la salud. El historial conserva 25 operaciones. Los proyectos persistentes requieren un procedimiento de copia y migración antes de cambiar de versión.
+
+Los secretos de la instalación se materializan en el Compose privado del ejecutor y en el entorno de los contenedores. Limita el acceso a root y al socket Docker. No adjuntes ese archivo, resultados de inspección de contenedores, bases de datos del panel ni credenciales al repositorio. No hay acceso público a la red de pruebas.
+
+Consulta [estado del disco WD](almacenamiento-wd.md) y [recuperación segura](recuperacion-almacenamiento.md). En caso de montaje incorrecto, detén los servicios de datos, revisa el motivo y valida la unidad antes de un nuevo inicio.

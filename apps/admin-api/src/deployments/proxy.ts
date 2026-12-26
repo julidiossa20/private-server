@@ -3,16 +3,26 @@ import type { DatabaseSync } from "node:sqlite";
 import type { Request, Response } from "express";
 import { record } from "../database.js";
 
-export function runnerProxy(database: DatabaseSync, verifiedRepository = false) {
+export function runnerProxy(database: DatabaseSync, verifiedRepository = false, checkStorage = false) {
   return (req: Request, response: Response) => {
-    if (!verifiedRepository && req.method === "POST" && req.body && Object.hasOwn(req.body, "source")) {
+    if (
+      !verifiedRepository &&
+      req.method === "POST" &&
+      req.body &&
+      (Object.hasOwn(req.body, "source") ||
+        Object.hasOwn(req.body, "replaceCommit") ||
+        Object.hasOwn(req.body, "runtime") ||
+        Object.hasOwn(req.body, "data"))
+    ) {
       response.status(400).json({ error: "Primero inspecciona el repositorio en el panel." });
       return;
     }
     const body = req.method === "POST" ? JSON.stringify(req.body ?? {}) : "";
     const call = request({
       socketPath: "/run/private-server-executor/control.sock",
-      path: `/deployments${verifiedRepository || req.path === "/" ? "" : req.path}`,
+      path: checkStorage
+        ? "/storage/check"
+        : `/deployments${verifiedRepository || req.path === "/" ? "" : req.path}`,
       method: req.method,
       headers: { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) },
       timeout: 5000,
@@ -22,6 +32,12 @@ export function runnerProxy(database: DatabaseSync, verifiedRepository = false) 
       if (req.method === "POST" && status === 202) {
         record(database, "Operación de despliegue aceptada", response.locals.session.username);
       }
+      if (checkStorage)
+        record(
+          database,
+          status === 200 ? "Almacenamiento verificado" : "Escritura bloqueada",
+          response.locals.session.username,
+        );
       response.status(status).type("application/json");
       reply.pipe(response);
     });

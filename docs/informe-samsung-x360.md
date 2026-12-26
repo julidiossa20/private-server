@@ -72,3 +72,21 @@ La siguiente comprobación es observar el giro o flujo de aire. Si el rotor sigu
 - [Espera del retorno SSH desde Windows](../scripts/Wait-PrivateServer.ps1)
 - [Configuración de tapa reutilizada](../config/systemd/logind.conf.d/99-private-server.conf)
 - [Brume 3 y recuperación](brume-3.md)
+
+### Oficina por Wi-Fi y recuperación (26 de diciembre de 2026)
+
+En el GL-MT3600BE, la reserva de wlp2s0 (00:21:6A:0E:C8:A8) es 192.168.8.195/24. Puerta de enlace y DNS de oficina 192.168.8.1. La reserva Ethernet del Brume pertenece a otra MAC. Ambas LAN usan la misma subred. Para probar el traslado hay que coordinar el cambio físico y evitar que ambas interfaces usen .195 simultáneamente.
+
+La prueba remota con ifdown dejó wlp2s0 en DOWN sin socket de control. La IP seguía visible. Desde la consola local se recuperó con `sudo ifup --force wlp2s0`. Comprobar con `ip -br -4 addr show wlp2s0` y `sudo wpa_cli -i wlp2s0 status`. El proceso cargó /etc/wpa_supplicant/office.conf. DIGI concedió anteriormente 192.168.1.132. Consultar sus clientes por MAC si la IP cambia.
+
+Al desconectar y reconectar con wpa_cli, carrier_changes pasó de 8 a 10. Se verificaron otra vez SSH con clave conocida y HTTPS desde Windows con la CA privada antes de la recuperación de respaldo. Docker, SSH, API, ejecutor y Nginx activos. El Brume respondió en 10.1.0.1. Su DNS devolvió NXDOMAIN para private-server.lan mientras el DNS de oficina devolvió .195. Pendientes el arranque en oficina y la entrada desde un par WireGuard externo.
+
+### Arranque en oficina por Wi-Fi (26 de diciembre de 2026)
+
+Reinicio autorizado y ejecutado por SSH con systemctl reboot. Wait-PrivateServer confirmó cambio de identificador de arranque y autenticación con la clave conocida. Sin sesión local registrada, wlp2s0 recuperó 192.168.8.195/24 por DHCP, con puerta de enlace y DNS 192.168.8.1. Windows resolvió private-server.lan a .195. SSH, Docker, API, ejecutor y Nginx activos. Portal y /api/health devolvieron HTTP 200 con la CA privada explícita. El Samsung recibió respuesta de 10.1.0.1. Esta prueba cubre la oficina desde Windows local. Queda pendiente el acceso entrante desde otro cliente WireGuard.
+
+## WD externo y persistencia (26 de diciembre de 2026)
+
+El operador conectó el WD de 2 TB y autorizó su preparación y un reinicio de prueba. Se configuró una partición GPT con ext4 en `/mnt/private-storage` y montaje persistente por UUID. Tras el reinicio, desde Windows por Wi-Fi y SSH con el alias conocido, se verificó la coincidencia entre el UUID montado y el de `/etc/fstab`, con las opciones `rw,nosuid,nodev,noexec`. Docker, API, ejecutor y Nginx estaban activos. El registro del ensayo confirmó la guardia de identidad y la recuperación del valor ficticio `438` en PostgreSQL 17 tras reiniciar. Dos consultas SSH agotaron el tiempo de espera entre lecturas correctas. Al reintentar se recuperó la misma MAC y el mismo identificador de arranque.
+
+Consulta el [procedimiento del WD](almacenamiento-wd.md) para distinguir la partición por UUID y recuperar el acceso. Quedan pendientes el arranque sin la unidad, la restauración de una copia independiente y la validación del segundo disco de 1 TB.

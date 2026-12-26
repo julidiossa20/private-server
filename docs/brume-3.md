@@ -81,3 +81,15 @@ En una ventana separada, repite la verificación tras reiniciar el Brume. El rei
 El Brume observado es GL-MT5000 con firmware 4.9.2. Continúa prestando DHCP, DNS y WireGuard. Desde Windows se verificó la resolución dentro del túnel y el acceso a la LAN. El estado actual del panel se limita al diagnóstico. Para habilitar cambios, primero verifica la interfaz administrativa disponible en ese firmware, sus permisos y el comportamiento al reiniciar el router. [Brume 3](https://docs.gl-inet.com/router/en/4/user_guide/gl-mt5000/) · [Opciones de WireGuard](https://docs.gl-inet.com/router/en/4/interface_guide/wireguard_server/#server-options)
 
 La simulación de incorporación usa una clave pública, una invitación caducable y de un solo uso, y un estado solicitado persistente. El administrador debe distinguir solicitud, configuración aplicada y enlace verificado. La clave privada permanece en el dispositivo. Los permisos por aplicación necesitan controles efectivos en router, proxy y aplicación antes de habilitar la incorporación real.
+
+### Oficina por Wi-Fi y recuperación (26 de diciembre de 2026)
+
+En el GL-MT3600BE, la reserva de wlp2s0 (00:21:6A:0E:C8:A8) es 192.168.8.195/24. Puerta de enlace y DNS de oficina 192.168.8.1. La reserva Ethernet del Brume pertenece a otra MAC. Ambas LAN usan la misma subred. Para probar el traslado hay que coordinar el cambio físico y evitar que ambas interfaces usen .195 simultáneamente.
+
+La prueba remota con ifdown dejó wlp2s0 en DOWN sin socket de control. La IP seguía visible. Desde la consola local se recuperó con `sudo ifup --force wlp2s0`. Comprobar con `ip -br -4 addr show wlp2s0` y `sudo wpa_cli -i wlp2s0 status`. El proceso cargó /etc/wpa_supplicant/office.conf. DIGI concedió anteriormente 192.168.1.132. Consultar sus clientes por MAC si la IP cambia.
+
+Al desconectar y reconectar con wpa_cli, carrier_changes pasó de 8 a 10. Se verificaron otra vez SSH con clave conocida y HTTPS desde Windows con la CA privada antes de la recuperación de respaldo. Docker, SSH, API, ejecutor y Nginx activos. El Brume respondió en 10.1.0.1. Su DNS devolvió NXDOMAIN para private-server.lan mientras el DNS de oficina devolvió .195. Pendientes el arranque en oficina y la entrada desde un par WireGuard externo.
+
+### Arranque en oficina por Wi-Fi (26 de diciembre de 2026)
+
+Reinicio autorizado y ejecutado por SSH con systemctl reboot. Wait-PrivateServer confirmó cambio de identificador de arranque y autenticación con la clave conocida. Sin sesión local registrada, wlp2s0 recuperó 192.168.8.195/24 por DHCP, con puerta de enlace y DNS 192.168.8.1. Windows resolvió private-server.lan a .195. SSH, Docker, API, ejecutor y Nginx activos. Portal y /api/health devolvieron HTTP 200 con la CA privada explícita. El Samsung recibió respuesta de 10.1.0.1. Esta prueba cubre la oficina desde Windows local. Queda pendiente el acceso entrante desde otro cliente WireGuard.

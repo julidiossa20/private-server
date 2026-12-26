@@ -5,14 +5,20 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import express, { type ErrorRequestHandler } from "express";
 import { z } from "zod";
+import { inspectExternalStorage } from "../storage.js";
 import {
+  type DataPlan,
+  dataPlan,
   deploymentName,
   lifecycle,
   type NewDeployment,
   newDeployment,
   repositorySource,
+  runtimeValues,
   service,
+  serviceName,
 } from "./contracts.js";
+import { checkWriteAccess, ensureData, storageError, volumeOptions } from "./mounts.js";
 
 const exec = promisify(execFile);
 const state = "/srv/private-server/testing/executor";
@@ -32,8 +38,13 @@ const storedSchema = z.strictObject({
   status: z.enum(["installing", "running", "stopped", "failed", "interrupted", "retired", "degraded"]),
   sources: z.array(service).optional(),
   source: repositorySource.optional(),
-  images: z.record(deploymentName, digest),
+  data: dataPlan.optional(),
+  images: z.record(serviceName, digest),
   operation: z.string(),
+  history: z
+    .array(z.object({ at: z.string(), operation: z.string(), status: z.string() }))
+    .max(25)
+    .optional(),
   durationMs: z.number().nullable(),
 });
 type Deployment = z.infer<typeof storedSchema>;
@@ -68,26 +79,89 @@ async function load(name: string) {
   return storedSchema.parse(JSON.parse(await readFile(join(directory(name), "state.json"), "utf8")));
 }
 
-export function composeDocument(images: Deployment["images"]) {
+const runtimeSchema = z.record(serviceName, runtimeValues);
+async function installedRuntime(name: string) {
+  const spec = z.object({
+    services: z.record(
+      serviceName,
+      z.object({ environment: z.record(z.string(), z.string()).optional() }),
+    ),
+  });
+  const parsed = spec.parse(JSON.parse(await readFile(join(directory(name), "compose.json"), "utf8")));
+  return runtimeSchema.parse(
+    Object.fromEntries(
+      Object.entries(parsed.services).map(([service, settings]) => [
+        service,
+        Object.fromEntries(
+          Object.entries(settings.environment ?? {}).map(([k, v]) => [
+            k,
+            v.replaceAll(/\$\$/g, () => "$"),
+          ]),
+        ),
+      ]),
+    ),
+  );
+}
+export function composeDocument(
+  images: Deployment["images"],
+  runtime: NewDeployment["runtime"] = {},
+  data?: DataPlan,
+) {
   return {
     services: Object.fromEntries(
-      Object.entries(images).map(([name, reference]) => [
-        name,
-        {
-          image: reference,
-          pull_policy: "never",
-          restart: "no",
-          networks: ["lab"],
-          read_only: true,
-          tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=16m"],
-          cap_drop: ["ALL"],
-          security_opt: ["no-new-privileges:true"],
-          mem_limit: "96m",
-          cpus: 0.35,
-          pids_limit: 48,
-          logging: { driver: "local", options: { "max-size": "2m", "max-file": "2" } },
-        },
-      ]),
+      Object.entries(images).map(([name, reference]) => {
+        const target = data?.volumes.find((v) => v.service === name)?.target;
+        const uid = target === "/var/lib/postgresql" ? 70 : 999;
+        return [
+          name,
+          {
+            image: reference,
+            ...(data?.volumes.some((v) => v.service === name && v.target !== "/data")
+              ? {
+                  user: `${uid}:${uid}`,
+                  tmpfs: [
+                    "/tmp:rw,noexec,nosuid,nodev,size=16m",
+                    `/var/run/postgresql:rw,noexec,nosuid,nodev,uid=${uid},gid=${uid},mode=0700`,
+                  ],
+                  healthcheck: {
+                    test: ["CMD", "pg_isready", "-U", "postgres"],
+                    interval: "3s",
+                    timeout: "3s",
+                    retries: 14,
+                  },
+                }
+              : {}),
+            ...(data?.volumes.some((v) => v.service === name)
+              ? { volumes: volumeOptions(data).filter((_, i) => data.volumes[i]?.service === name) }
+              : {}),
+            ...(runtime[name]
+              ? {
+                  environment: Object.fromEntries(
+                    Object.entries(runtime[name]).map(([key, v]) => [
+                      key,
+                      v.replaceAll("$", () => "$$"),
+                    ]),
+                  ),
+                }
+              : {}),
+            pull_policy: "never",
+            restart: "no",
+            networks: ["lab"],
+            read_only: true,
+            ...(data?.volumes.some((v) => v.service === name && v.target !== "/data")
+              ? {}
+              : { tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=16m"] }),
+            cap_drop: ["ALL"],
+            security_opt: ["no-new-privileges:true"],
+            mem_limit: data?.volumes.some((v) => v.service === name && v.target !== "/data")
+              ? "256m"
+              : "96m",
+            cpus: 0.35,
+            pids_limit: 48,
+            logging: { driver: "local", options: { "max-size": "2m", "max-file": "2" } },
+          },
+        ];
+      }),
     ),
     networks: { lab: { internal: true } },
   };
@@ -104,6 +178,13 @@ function compose(name: string, args: string[]) {
   ]);
 }
 
+function appendEvent(item: Deployment, status: Deployment["status"]) {
+  return [
+    ...(item.history ?? []),
+    { at: new Date().toISOString(), operation: item.operation, status },
+  ].slice(-25);
+}
+
 async function runOperation(
   item: Deployment,
   action: () => Promise<void>,
@@ -114,12 +195,14 @@ async function runOperation(
   try {
     await publish(item.name, "state.json", { ...item, status: "installing", durationMs: null });
     await action();
+    item.history = appendEvent(item, resulting);
     await publish(item.name, "state.json", {
       ...item,
       status: resulting,
       durationMs: Date.now() - started,
     });
   } catch {
+    item.history = appendEvent(item, "failed");
     await publish(item.name, "state.json", {
       ...item,
       status: "failed",
@@ -141,19 +224,80 @@ async function pullImages(services: NewDeployment["services"]) {
     const repo = service.image.split(":")[0];
     const records = z.array(digest).parse(values);
     // Docker commonly omits the Docker Hub hostname in RepoDigests.
-    const reference = records.find(
-      (item) => item.startsWith(`${repo}@`) || item.startsWith(`${repo?.replace(/^docker\.io\//, "")}@`),
-    );
+    const reference = records.find((item) => {
+      const ref = item.split("@")[0];
+      const repository = ref?.startsWith("docker.io/")
+        ? ref
+        : ref?.includes("/")
+          ? "docker.io/" + ref
+          : "docker.io/library/" + ref;
+      return repository === repo;
+    });
     if (!reference) throw new Error("Missing verified digest");
     images[service.name] = reference;
   }
   return images;
 }
 
+export async function restorePersistent() {
+  const names = await readdir(state);
+  for (const name of names.filter((n) => deploymentName.safeParse(n).success)) {
+    const item = await load(name).catch(() => undefined);
+    if (!item?.data || item.status !== "running" || !Object.keys(item.images).length) continue;
+    if (
+      !item.sources?.length ||
+      item.sources.some((s) => !imageAllowlist.has(s.image.split(":")[0] ?? ""))
+    )
+      continue;
+    const persistent = item.data;
+    try {
+      await ensureData(item.data);
+      const instances = await compose(item.name, ["ps", "--status", "running", "--quiet"]);
+      if (instances.trim()) continue;
+      item.operation = "boot";
+      await runOperation(
+        item,
+        async () => {
+          const runtime = await installedRuntime(item.name);
+          await publish(item.name, "compose.json", composeDocument(item.images, runtime, item.data));
+          await ensureData(persistent);
+          await compose(item.name, [
+            "up",
+            "--detach",
+            "--no-build",
+            "--pull",
+            "never",
+            "--wait",
+            "--wait-timeout",
+            "45",
+          ]);
+        },
+        "running",
+      );
+    } catch {
+      console.error("Inicio preventivo bloqueado", item.name);
+    }
+  }
+}
+
 export function createRunner() {
   const app = express();
   app.disable("x-powered-by");
   app.use(express.json({ limit: "16kb" }));
+  app.get("/storage/status", async (_request, response) => {
+    response.json(await inspectExternalStorage());
+  });
+  app.post("/storage/check", async (request, response) => {
+    if (!z.strictObject({ confirmed: z.literal(true) }).safeParse(request.body).success) {
+      response.status(400).json({ error: "Confirma la comprobación." });
+      return;
+    }
+    try {
+      response.json(await checkWriteAccess());
+    } catch {
+      response.status(409).json({ error: storageError });
+    }
+  });
   app.get("/deployments", async (_request, response) => {
     const names = (await readdir(state)).filter((name) => deploymentName.safeParse(name).success);
     const entries = await Promise.all(
@@ -161,7 +305,7 @@ export function createRunner() {
         try {
           const item = await load(name);
           if (item.status === "installing" && !working.has(name)) item.status = "interrupted";
-          if (item.status === "running" && !working.has(name)) {
+          if (item.status === "running" && !working.has(name) && !accepting) {
             try {
               const ids = await compose(name, ["ps", "--status", "running", "--quiet"]);
               const count = ids.trim().split(/\s+/).filter(Boolean).length;
@@ -169,6 +313,17 @@ export function createRunner() {
               else if (count < Object.keys(item.images).length) item.status = "degraded";
             } catch {
               item.status = "interrupted";
+            }
+          }
+          if (item.data && item.status !== "retired") {
+            try {
+              await ensureData(item.data);
+            } catch {
+              return {
+                ...item,
+                storageBlocked: true,
+                status: item.status === "running" ? "degraded" : item.status,
+              };
             }
           }
           return item;
@@ -191,12 +346,74 @@ export function createRunner() {
       return;
     }
     const value = input.data;
-    if (value.storage === "external") {
-      response.status(409).json({ error: "El almacenamiento externo requerido no está disponible." });
+    if (value.runtime && value.services.some((row) => !Object.hasOwn(value.runtime ?? {}, row.name))) {
+      response.status(400).json({ error: "Entorno de servicios incompleto." });
+      return;
+    }
+
+    const runtimeSize = Buffer.byteLength(JSON.stringify(value.runtime ?? {}));
+    if (runtimeSize > 12000) {
+      response.status(400).json({ error: "El conjunto de variables es demasiado grande." });
+      return;
+    }
+    if (
+      value.services.some((s) => ["constructor", "prototype"].includes(s.name)) ||
+      value.data?.volumes.some((v) => !value.services.some((s) => s.name === v.service))
+    ) {
+      response.status(400).json({ error: "Servicio no permitido." });
+      return;
+    }
+    if (
+      value.runtime &&
+      (!value.source ||
+        Object.keys(value.runtime).some((k) => !value.services.some((s) => s.name === k)))
+    ) {
+      response.status(400).json({ error: "Configuración sin servicio aprobado." });
+      return;
+    }
+    if (
+      (value.storage === "external") !== Boolean(value.data) ||
+      (value.data &&
+        (!value.source ||
+          value.data.volumes.some((v) => {
+            const image = value.services.find((s) => s.name === v.service)?.image;
+            if (
+              v.target !== "/data" &&
+              (!value.runtime?.[v.service]?.POSTGRES_PASSWORD ||
+                Object.keys(value.runtime[v.service] ?? {}).some(
+                  (k) => !["POSTGRES_USER", "POSTGRES_DB", "POSTGRES_PASSWORD"].includes(k),
+                ))
+            )
+              return true;
+            return (
+              !image ||
+              (v.target === "/var/lib/postgresql"
+                ? image !== "docker.io/library/postgres:18-alpine"
+                : v.target === "/var/lib/postgresql/data"
+                  ? !/^docker\.io\/library\/postgres:17[-.]/.test(image)
+                  : !image.startsWith("docker.io/nginxinc/nginx-unprivileged:"))
+            );
+          })))
+    ) {
+      response.status(409).json({ error: storageError });
       return;
     }
     if (value.services.some(({ image }) => !imageAllowlist.has(image.split(":")[0] ?? ""))) {
       response.status(403).json({ error: "Imagen fuera de la lista de pruebas autorizada." });
+      return;
+    }
+    if (value.data?.volumes.some((v) => !value.services.some((s) => s.name === v.service))) {
+      response.status(400).json({ error: storageError });
+      return;
+    }
+    if (
+      value.services.some(
+        (s) =>
+          s.image.startsWith("docker.io/library/postgres:") &&
+          !value.data?.volumes.some((v) => v.service === s.name && v.target !== "/data"),
+      )
+    ) {
+      response.status(409).json({ error: storageError });
       return;
     }
     if (working.size || accepting) {
@@ -205,6 +422,63 @@ export function createRunner() {
     }
     accepting = true;
     try {
+      if (value.replaceCommit) {
+        const previous = await load(value.name).catch(() => undefined);
+        if (
+          !previous?.source ||
+          !value.source ||
+          previous.source.repository !== value.source.repository ||
+          previous.source.file !== value.source.file ||
+          previous.source.commit !== value.replaceCommit ||
+          value.data ||
+          previous.data ||
+          !["running", "stopped"].includes(previous.status) ||
+          !Object.keys(previous.images).length ||
+          previous.source.commit === value.source.commit
+        ) {
+          response.status(409).json({
+            error: "Revisa el proyecto, su estado y el cambio de revisión antes de reemplazarlo.",
+          });
+          return;
+        }
+        const ids = await compose(previous.name, ["ps", "--status", "running", "--quiet"]);
+        const running = Boolean(ids.trim());
+        const original = await installedRuntime(previous.name);
+        const source = value.source;
+        previous.operation = "revision";
+        void runOperation(
+          previous,
+          async () => {
+            const proposed = await pullImages(value.services);
+            const start = [
+              "up",
+              "--detach",
+              "--no-build",
+              "--remove-orphans",
+              "--pull",
+              "never",
+              "--wait",
+              "--wait-timeout",
+              "45",
+            ];
+            try {
+              if (!running) await compose(previous.name, ["down", "--timeout", "8"]);
+              await publish(previous.name, "compose.json", composeDocument(proposed, value.runtime));
+              if (running) await compose(previous.name, start);
+            } catch (cause) {
+              await publish(previous.name, "compose.json", composeDocument(previous.images, original));
+              if (running) await compose(previous.name, start);
+              throw cause;
+            }
+            previous.sources = value.services;
+            previous.source = source;
+            previous.images = proposed;
+          },
+          running ? "running" : "stopped",
+        );
+        response.status(202).json({ status: "installing" });
+        return;
+      }
       if ((await readdir(state)).length >= 24) {
         response.status(409).json({ error: "Se alcanzó el límite de proyectos de prueba." });
         return;
@@ -218,12 +492,21 @@ export function createRunner() {
         response.status(409).json({ error: "El nombre de despliegue ya existe." });
         return;
       }
+      if (value.data)
+        try {
+          await ensureData(value.data, true);
+        } catch {
+          response.status(409).json({ error: storageError });
+          return;
+        }
       await mkdir(directory(value.name), { mode: 0o700 });
+
       const item: Deployment = {
         name: value.name,
         created: new Date().toISOString(),
         sources: value.services,
         source: value.source,
+        data: value.data,
         status: "installing",
         images: {},
         operation: "install",
@@ -235,12 +518,27 @@ export function createRunner() {
         async () => {
           item.images = await pullImages(value.services);
           await publish(item.name, "state.json", item);
-          await publish(item.name, "compose.json", composeDocument(item.images));
-          await compose(item.name, ["up", "--detach", "--pull", "never"]);
+          await publish(
+            item.name,
+            "compose.json",
+            composeDocument(item.images, value.runtime, item.data),
+          );
+          if (item.data) await ensureData(item.data);
+          await compose(item.name, [
+            "up",
+            "--detach",
+            "--pull",
+            "never",
+            "--wait",
+            "--wait-timeout",
+            "45",
+          ]);
         },
         "running",
       );
-      response.status(202).json(item);
+      response
+        .status(202)
+        .json({ name: item.name, status: "installing", operation: "install", source: item.source });
     } finally {
       accepting = false;
     }
@@ -264,10 +562,38 @@ export function createRunner() {
         return;
       }
       const operation = action.data.operation;
+      if (
+        ["start", "restart", "update"].includes(operation) &&
+        item.sources?.some((s) => !imageAllowlist.has(s.image.split(":")[0] ?? ""))
+      ) {
+        response.status(403).json({ error: "Una imagen ha perdido la autorización de ejecución." });
+        return;
+      }
       if (item.status === "retired") {
         response.status(409).json({ error: "El despliegue fue retirado." });
         return;
       }
+      if (operation === "update" && item.source) {
+        response
+          .status(409)
+          .json({ error: "Analiza una nueva revisión del repositorio antes de actualizar." });
+        return;
+      }
+      if (item.data && !["stop", "retire"].includes(operation)) {
+        if (operation === "update") {
+          response
+            .status(409)
+            .json({ error: "Los datos persistentes requieren una revisión de migración." });
+          return;
+        }
+        try {
+          await ensureData(item.data);
+        } catch {
+          response.status(409).json({ error: storageError });
+          return;
+        }
+      }
+      const runtime = ["stop", "retire"].includes(operation) ? {} : await installedRuntime(item.name);
       const sources = item.sources;
       if (
         operation === "update" &&
@@ -283,9 +609,19 @@ export function createRunner() {
       const wasRunning = Boolean(currentIds.trim());
       item.operation = operation;
       const commands = {
-        start: ["up", "--detach", "--pull", "never"],
+        start: ["up", "--detach", "--pull", "never", "--wait", "--wait-timeout", "45"],
         stop: ["stop", "--timeout", "8"],
-        restart: ["restart", "--timeout", "8"],
+        restart: [
+          "up",
+          "--detach",
+          "--force-recreate",
+          "--no-build",
+          "--pull",
+          "never",
+          "--wait",
+          "--wait-timeout",
+          "45",
+        ],
         retire: ["down", "--timeout", "8"],
       };
       const resulting =
@@ -298,7 +634,9 @@ export function createRunner() {
         item,
         async () => {
           if (operation !== "update") {
-            await publish(item.name, "compose.json", composeDocument(item.images));
+            if (["start", "restart"].includes(operation))
+              await publish(item.name, "compose.json", composeDocument(item.images, runtime, item.data));
+            if (item.data && ["restart", "start"].includes(operation)) await ensureData(item.data);
             await compose(item.name, commands[operation]);
             return;
           }
@@ -308,7 +646,7 @@ export function createRunner() {
             ([name, reference]) => item.images[name] !== reference,
           );
           if (!changed) return;
-          await publish(item.name, "compose.json", composeDocument(proposed));
+          await publish(item.name, "compose.json", composeDocument(proposed, runtime, item.data));
           if (wasRunning) {
             try {
               await compose(item.name, [
@@ -321,7 +659,7 @@ export function createRunner() {
                 "45",
               ]);
             } catch (error) {
-              await publish(item.name, "compose.json", composeDocument(item.images));
+              await publish(item.name, "compose.json", composeDocument(item.images, runtime, item.data));
               await compose(item.name, [
                 "up",
                 "--detach",
@@ -352,7 +690,13 @@ export function createRunner() {
 
 if (process.argv[1]?.endsWith("/deployments/runner.js")) {
   process.umask(0o077);
+  accepting = true;
   const server = createRunner().listen(socket, () => {
+    void restorePersistent()
+      .catch(() => console.error("No se pudo revisar el estado de arranque."))
+      .finally(() => {
+        accepting = false;
+      });
     void chmod(socket, 0o660).catch(() => server.close());
   });
   process.on("SIGTERM", () => server.close());

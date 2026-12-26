@@ -1,12 +1,13 @@
 import { parseDocument } from "yaml";
 import { z } from "zod";
-import { type NewDeployment, service } from "./contracts.js";
+import { analyzeServices, inventory } from "./analysis.js";
+import { composePath, type NewDeployment, service, serviceName } from "./contracts.js";
 
 const ownerName = /^[a-z\d](?:[a-z\d-]{0,37}[a-z\d])?$/i;
 const repositoryName = /^[a-z\d_.-]{1,100}$/i;
 const revisionName = /^[a-z\d][a-z\d._/-]{0,127}$/i;
 const sha = z.string().regex(/^[a-f\d]{40}$/i);
-const composeFile = /^(?:docker-)?compose(?:[.-][\da-z_-]+)*\.ya?ml$/i;
+const composeFile = composePath;
 const maxFileSize = 96 * 1024;
 type Fetch = typeof fetch;
 
@@ -24,7 +25,7 @@ function validRevision(value: string) {
 export const repositoryInput = z.strictObject({
   url: z.string().max(512),
   revision: z.string().max(128).optional(),
-  file: z.string().regex(composeFile).optional(),
+  file: composePath.optional(),
 });
 
 export function parseRepository(input: z.infer<typeof repositoryInput>) {
@@ -71,14 +72,14 @@ export function parseRepository(input: z.infer<typeof repositoryInput>) {
   return { owner, repository, revision, file: input.file };
 }
 
-type Review = {
+type Review = ReturnType<typeof analyzeServices> & {
   services: { name: string; image: string | null; build: boolean }[];
   blockers: string[];
   deployableServices: NewDeployment["services"];
 };
 
 export function reviewCompose(text: string): Review {
-  const review: Review = { services: [], blockers: [], deployableServices: [] };
+  const review: Review = { ...analyzeServices([]), services: [], blockers: [], deployableServices: [] };
   if (Buffer.byteLength(text) > maxFileSize)
     throw new Error("El archivo Compose supera el tamaño permitido.");
   const document = parseDocument(text, { strict: true, uniqueKeys: true, merge: true });
@@ -96,28 +97,172 @@ export function reviewCompose(text: string): Review {
   if (!top.success || !entries.success || !Object.keys(entries.data).length) {
     throw new Error("El archivo no contiene un mapa de servicios Compose.");
   }
-  if (Object.keys(top.data).some((name) => name !== "services" && name !== "name")) {
+  const declared = z.record(z.string(), z.strictObject({}).nullable()).safeParse(top.data.volumes ?? {});
+  if (
+    Object.keys(top.data).some(
+      (name) => name !== "services" && name !== "name" && !(name === "volumes" && declared.success),
+    )
+  ) {
     review.blockers.push("El archivo define opciones globales que requieren revisión manual.");
   }
   const definitions = Object.entries(entries.data);
+  Object.assign(review, analyzeServices(definitions.slice(0, 40)));
+  if (definitions.some(([name]) => ["constructor", "prototype", "__proto__"].includes(name)))
+    throw new Error("Nombre de servicio reservado.");
+  if (
+    review.variables.some(
+      (v) => v.required && !Object.values(review.bindings).some((b) => Object.hasOwn(b, v.name)),
+    )
+  )
+    review.blockers.push("Hay valores obligatorios sin asignación segura.");
+  if (review.variables.some((v) => v.secret && v.uses.some((u) => u.includes("compilación"))))
+    review.blockers.push("Se requiere revisar los secretos de compilación.");
   if (definitions.length > 4) review.blockers.push("El motor de prueba admite hasta cuatro servicios.");
   for (const [name, definition] of definitions.slice(0, 40)) {
-    const image = typeof definition.image === "string" ? definition.image : null;
+    const image =
+      typeof definition.image === "string" && /^[a-z0-9._/:@-]{1,180}$/i.test(definition.image)
+        ? definition.image
+        : null;
     const build = Object.hasOwn(definition, "build");
+    if (image?.includes("postgres:")) {
+      const match = /postgres:([0-9]+)/.exec(image);
+      const major = Number(match?.[1]);
+      const expected = major >= 18 ? "/var/lib/postgresql" : "/var/lib/postgresql/data";
+      const mounts = review.volumes.filter((v) => v.service === name);
+      if (!major || !mounts.some((v) => v.target === expected))
+        review.blockers.push(
+          name + ": confirma el directorio de datos de PostgreSQL para esta versión.",
+        );
+      if (major >= 18 && !/^(?:docker\.io\/library\/)?postgres:18-alpine$/.test(image))
+        review.blockers.push(
+          name +
+            ": PostgreSQL " +
+            major +
+            " requiere revisar la inicialización, la identidad de usuario y el montaje en " +
+            expected +
+            ".",
+        );
+    }
+    if (definition.volumes !== undefined && !Array.isArray(definition.volumes))
+      review.blockers.push(name + ": formato de almacenamiento no compatible.");
+    if (
+      definition.environment &&
+      Object.keys(review.bindings[name] ?? {}).some((k) =>
+        /^(?:LD_|NODE_OPTIONS|BASH_ENV|ENV$|PATH$|PGDATA|POSTGRES_HOST_AUTH_METHOD|DOCKER_)/.test(k),
+      )
+    )
+      review.blockers.push(name + ": variables reservadas del entorno.");
+    if (definition.environment && typeof definition.environment === "object") {
+      for (const v of Object.values(definition.environment)) {
+        if (
+          typeof v === "string" &&
+          v.includes("$") &&
+          !/^\$\{[A-Z_][A-Z0-9_]*(?::?[-?][^{}]*)?\}$/.test(v)
+        )
+          review.blockers.push(name + ": interpolación compleja pendiente.");
+      }
+    }
     review.services.push({ name, image, build });
+    if (!serviceName.safeParse(name).success)
+      review.blockers.push(
+        "Revisa el identificador de servicio. Usa letras minúsculas, números o guiones.",
+      );
+    if (definition.env_file)
+      review.blockers.push(
+        name +
+          ": necesita un archivo de entorno. Importa solo un ejemplo sin valores reales para revisar los nombres.",
+      );
     if (build) review.blockers.push(`${name}: requiere construir una imagen.`);
-    const special = Object.keys(definition).filter((key) => key !== "image" && key !== "build");
+    const mounts = review.volumes.filter((v) => v.service === name);
+    const supported =
+      mounts.length === 1 &&
+      Array.isArray(definition.volumes) &&
+      definition.volumes.length === 1 &&
+      mounts.every(
+        (v) =>
+          v.kind === "volume" &&
+          /^[a-z](?:[a-z0-9-]{0,30}[a-z0-9])?$/.test(v.source) &&
+          Array.isArray(definition.volumes) &&
+          definition.volumes[0] === v.source + ":" + v.target &&
+          review.volumes.filter((x) => x.source === v.source).length === 1 &&
+          ((v.target === "/data" &&
+            /^(?:docker.io\/)?nginxinc\/nginx-unprivileged:/.test(image ?? "")) ||
+            (v.target === "/var/lib/postgresql" &&
+              /^(?:docker\.io\/library\/)?postgres:18-alpine$/.test(image ?? "")) ||
+            (v.target === "/var/lib/postgresql/data" &&
+              /^(?:docker.io\/library\/)?postgres:17[-.]/.test(image ?? ""))),
+      );
+    if (
+      definition.privileged ||
+      definition.devices ||
+      definition.network_mode === "host" ||
+      definition.pid === "host" ||
+      definition.cap_add ||
+      definition.userns_mode ||
+      definition.volumes_from ||
+      mounts.some((m) => m.kind === "bind" || m.source.includes("docker.sock"))
+    )
+      review.blockers.push(
+        name + ": solicita acceso especial al equipo. No se concederán permisos automáticamente.",
+      );
+    const special = Object.keys(definition).filter(
+      (key) =>
+        key !== "image" &&
+        key !== "build" &&
+        !(key === "volumes" && supported) &&
+        !(
+          key === "environment" &&
+          Object.keys(review.bindings[name] ?? {}).length > 0 &&
+          !Array.isArray(definition.environment) &&
+          Object.keys(definition.environment ?? {}).every((k) =>
+            Object.hasOwn(review.bindings[name] ?? {}, k),
+          )
+        ),
+    );
     if (special.length)
       review.blockers.push(
         `${name}: opciones que requieren revisión: ${special.slice(0, 12).join(", ")}.`,
       );
     const normalized =
       image && /^[a-z\d._-]+\/[a-z\d._-]+:[a-z\d._-]+$/i.test(image) ? `docker.io/${image}` : image;
-    const candidate = service.safeParse({ name, image: normalized });
-    if (candidate.success) review.deployableServices.push(candidate.data);
-    else if (!build)
+    const candidate = service.safeParse({
+      name,
+      image:
+        normalized && /^[a-z0-9._-]+:[a-z0-9._-]+$/i.test(normalized)
+          ? "docker.io/library/" + normalized
+          : normalized,
+    });
+    if (candidate.success) {
+      review.deployableServices.push(candidate.data);
+      if (
+        candidate.data.image.startsWith("docker.io/library/postgres:") &&
+        (!review.bindings[name]?.POSTGRES_PASSWORD ||
+          Object.keys(review.bindings[name] ?? {}).some(
+            (k) => !["POSTGRES_USER", "POSTGRES_DB", "POSTGRES_PASSWORD"].includes(k),
+          ))
+      )
+        review.blockers.push(name + ": revisa las credenciales de inicialización.");
+      const allowed = (
+        process.env.PRIVATE_SERVER_TEST_IMAGES ??
+        "docker.io/nginxinc/nginx-unprivileged,docker.io/library/busybox"
+      )
+        .split(",")
+        .map((x) => x.trim());
+      if (!allowed.includes(candidate.data.image.split(":")[0] ?? ""))
+        review.blockers.push(name + ": imagen pendiente de autorización.");
+    } else if (!build)
       review.blockers.push(`${name}: indica una imagen Docker Hub con repositorio y etiqueta válidos.`);
   }
+  if (review.volumes.some((v) => !declared.success || !Object.hasOwn(declared.data, v.source)))
+    review.blockers.push("Falta una declaración de volumen segura.");
+  if (
+    review.services.some(
+      (s) =>
+        s.image?.includes("postgres:") &&
+        !review.volumes.some((v) => v.service === s.name && v.target !== "/data"),
+    )
+  )
+    review.blockers.push("PostgreSQL requiere un directorio de datos externo compatible.");
   return review;
 }
 
@@ -159,44 +304,71 @@ async function github(path: string, fetcher: Fetch) {
 
 export async function inspectRepository(input: z.infer<typeof repositoryInput>, fetcher: Fetch = fetch) {
   const source = parseRepository(input);
+  const overall = AbortSignal.timeout(24000);
+  const bounded: Fetch = (url, options) =>
+    fetcher(url, {
+      ...options,
+      signal: AbortSignal.any([overall, ...(options?.signal ? [options.signal] : [])]),
+    });
+  const request = (path: string) => github(path, bounded);
+
   const base = `/repos/${source.owner}/${source.repository}`;
   const ref =
     source.revision ??
-    z.object({ default_branch: z.string().refine(validRevision) }).parse(await github(base, fetcher))
+    z.object({ default_branch: z.string().refine(validRevision) }).parse(await request(base))
       .default_branch;
   const branch = ref.split("/").map(encodeURIComponent).join("/");
   const revision = sha.safeParse(ref).success
     ? ref
-    : z
-        .object({ object: z.object({ sha }) })
-        .parse(await github(`${base}/git/ref/heads/${branch}`, fetcher)).object.sha;
+    : z.object({ object: z.object({ sha }) }).parse(await request(`${base}/git/ref/heads/${branch}`))
+        .object.sha;
   const commit = z
     .object({ tree: z.object({ sha }) })
-    .parse(await github(`${base}/git/commits/${revision}`, fetcher));
-  const result = z
-    .object({
-      truncated: z.boolean().optional(),
-      tree: z.array(
-        z.object({
-          path: z.string(),
-          mode: z.string(),
-          type: z.string(),
-          size: z.number().optional(),
-          sha,
-        }),
-      ),
-    })
-    .parse(await github(`${base}/git/trees/${commit.tree.sha}`, fetcher));
+    .parse(await request(`${base}/git/commits/${revision}`));
+  const treeSchema = z.object({
+    truncated: z.boolean().optional(),
+    tree: z.array(
+      z.object({
+        path: z.string(),
+        mode: z.string(),
+        type: z.string(),
+        size: z.number().optional(),
+        sha,
+      }),
+    ),
+  });
+  const treeUrl = base + "/git/trees/" + commit.tree.sha;
+  let result = treeSchema.parse(await request(treeUrl));
+  if (result.tree.some((e) => e.type === "tree"))
+    result = treeSchema.parse(await request(treeUrl + "?recursive=1"));
+  if (result.tree.length > 6000) throw new Error("Demasiados archivos para analizar esta revisión.");
   if (result.truncated) throw new Error("El árbol de GitHub está incompleto. La revisión se detuvo.");
   const files = result.tree.filter(
-    (item) => item.type === "blob" && /^100(?:644|755)$/.test(item.mode) && composeFile.test(item.path),
+    (item) =>
+      item.type === "blob" &&
+      /^100(?:644|755)$/.test(item.mode) &&
+      composeFile.safeParse(item.path).success,
   );
+  files.sort(
+    (a, b) => a.path.split("/").length - b.path.split("/").length || a.path.localeCompare(b.path),
+  );
+  const regular = result.tree.filter((i) => i.type === "blob" && /^100(?:644|755)$/.test(i.mode));
+  const rank = (path: string) => {
+    const filename = path.split("/").at(-1) ?? "";
+    if (/^(?:docker-)?compose\.ya?ml$/i.test(filename)) return 0;
+    if (/[.-](prod|production)\./i.test(filename)) return 1;
+    if (/[.-](?:override|dev|local|test)\./i.test(filename)) return 3;
+    return 2;
+  };
+  files.sort((a, b) => rank(a.path) - rank(b.path));
   const selected = source.file
     ? files.find((item) => item.path === source.file)
     : (files.find((item) =>
         ["compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"].includes(item.path),
       ) ?? files[0]);
+  if (source.file && !selected) throw new Error("El archivo elegido no pertenece a esta revisión.");
   const info = {
+    ...inventory(regular.map((i) => i.path)),
     repository: `https://github.com/${source.owner}/${source.repository}`,
     reference: ref,
     commit: revision,
@@ -209,6 +381,55 @@ export async function inspectRepository(input: z.infer<typeof repositoryInput>, 
   }
   const blob = z
     .object({ encoding: z.literal("base64"), content: z.string() })
-    .parse(await github(`${base}/git/blobs/${selected.sha}`, fetcher));
-  return { ...info, review: reviewCompose(Buffer.from(blob.content, "base64").toString("utf8")) };
+    .parse(await request(`${base}/git/blobs/${selected.sha}`));
+  const raw = Buffer.from(blob.content, "base64");
+  if (raw.length !== selected.size) throw Error("El tamaño del archivo no corresponde a la revisión.");
+  const review = reviewCompose(raw.toString("utf8"));
+  if (review.volumes.some((v) => !serviceName.safeParse(v.source).success))
+    review.blockers.push("Los nombres de volumen necesitan una ruta administrada compatible.");
+  if (
+    regular.some((entry) => /^(?:docker-)?compose[.-]override\.ya?ml$/i.test(entry.path)) &&
+    /^(?:docker-)?compose\.ya?ml$/i.test(selected.path)
+  )
+    review.blockers.push(
+      "Hay una sobreescritura automática de Compose. Revisa las diferencias antes de combinar archivos.",
+    );
+  if (review.variables.length > 100) throw Error("La revisión excede el límite de variables.");
+  if (review.services.some((s) => s.name.length > 48))
+    throw Error("El nombre de servicio supera el límite de revisión.");
+  if (!source.file && /(?:\.|-)(?:override|local|dev|test)\./i.test(selected.path))
+    review.blockers.push("Es una variante. Comprueba qué definición base necesita.");
+  const inputs = [
+    ...info.examples.slice(0, 2),
+    ...info.dockerfiles.slice(0, 3),
+    ...info.documentation.slice(0, 2),
+  ]
+    .map((path) => regular.find((entry) => entry.path === path))
+    .filter((entry) => entry !== undefined);
+  for (const example of inputs) {
+    if (!example.size || example.size > maxFileSize) continue;
+    const sample = z
+      .object({ encoding: z.literal("base64"), content: z.string() })
+      .parse(await request(base + "/git/blobs/" + example.sha));
+    for (const line of Buffer.from(sample.content, "base64").toString("utf8").split("\n")) {
+      const docker = info.dockerfiles.includes(example.path);
+      const docs = info.documentation.includes(example.path);
+      const name = (
+        docker
+          ? /^\s*ARG\s+([A-Z_][A-Z0-9_]{0,95})(?:=|\s|$)/i
+          : docs
+            ? /^\s*\|\s*`?([A-Z_][A-Z0-9_]{1,95})`?\s*\|/
+            : /^\s*(?:export\s+)?([A-Z_][A-Z0-9_]{0,95})\s*=/
+      ).exec(line)?.[1];
+      if (name && !review.variables.some((v) => v.name === name) && review.variables.length < 100)
+        review.variables.push({
+          name,
+          required: false,
+          secret: true,
+          uses: [docker ? "Compilación · " + example.path : example.path],
+        });
+    }
+  }
+
+  return { ...info, review };
 }

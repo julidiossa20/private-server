@@ -16,7 +16,7 @@ import { runnerProxy } from "./deployments/proxy.js";
 import { registerRepositoryRoutes } from "./deployments/repository-routes.js";
 import { getMetrics } from "./metrics.js";
 import { createVault } from "./secrets.js";
-import { inspectExternalStorage } from "./storage.js";
+import { registeredStorage } from "./storage.js";
 import { registerVariableRoutes } from "./variables.js";
 
 const cookieOptions = { httpOnly: true, secure: true, sameSite: "strict", path: "/" } as const;
@@ -117,13 +117,14 @@ export function createApp(
       database.prepare("SELECT id, at, event, actor FROM activity ORDER BY id DESC LIMIT 50").all(),
     );
   });
+  app.post("/api/storage/check", runnerProxy(database, false, true));
   app.get("/api/storage", async (_request, response) => {
-    response.json(await inspectExternalStorage());
+    response.json(await registeredStorage());
   });
   const vault = vaultKey ? createVault(database, vaultKey) : undefined;
   registerVariableRoutes(app, database, vault);
   registerPhotosPlans(app, database, origin, vault, dnsAddress);
-  registerRepositoryRoutes(app, database);
+  registerRepositoryRoutes(app, database, vault);
   app.use("/api/deployments", runnerProxy(database));
   app.use("/api", (_request, response) => {
     response.status(404).json({ error: "Operación no disponible." });

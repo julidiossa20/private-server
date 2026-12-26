@@ -21,6 +21,7 @@ import { Deployments } from "./components/Deployments";
 import { Login } from "./components/Login";
 import { PhotoDomains } from "./components/PhotosSetup";
 import { ActivityView } from "./components/Sections";
+import { Storage } from "./components/Storage";
 import { ApiError, api, type Host, type Session } from "./services/api";
 
 const sections = [
@@ -244,7 +245,7 @@ export function App() {
             </table>
           </div>
         )}
-        {sectionId === "almacenamiento" && <Dashboard host={host} error={hostError || undefined} />}
+        {sectionId === "almacenamiento" && <Storage csrf={session.csrf} />}
         {sectionId === "dominios" && <PhotoDomains />}
         {sectionId === "configuracion" && (
           <section className="settings">

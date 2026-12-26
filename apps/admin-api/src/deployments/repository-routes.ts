@@ -1,18 +1,36 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { Express } from "express";
 import { z } from "zod";
-import { deploymentName } from "./contracts.js";
+import type { createVault } from "../secrets.js";
+import { registeredStorage } from "../storage.js";
+import { deploymentName, runtimeKey, runtimeValues, serviceName } from "./contracts.js";
 import { runnerProxy } from "./proxy.js";
 import { inspectRepository, repositoryInput } from "./repository.js";
 
 const acceptPlan = z.strictObject({
   plan: z.string().regex(/^[a-f\d]{48}$/),
   name: deploymentName,
+  replaceCommit: z
+    .string()
+    .regex(/^[a-f0-9]{40}$/i)
+    .optional(),
+  folder: deploymentName.optional(),
+  expectedUuid: z.string().uuid().optional(),
+  drafts: z.enum(["test", "development", "production"]).optional(),
+  extra: z
+    .array(z.strictObject({ service: serviceName, name: runtimeKey }))
+    .max(12)
+    .default([]),
   confirmed: z.literal(true),
+  values: runtimeValues.default({}),
 });
 
-export function registerRepositoryRoutes(app: Express, database: DatabaseSync) {
+export function registerRepositoryRoutes(
+  app: Express,
+  database: DatabaseSync,
+  vault?: ReturnType<typeof createVault>,
+) {
   const plans = new Map<
     string,
     { expires: number; owner: string; inspection: Awaited<ReturnType<typeof inspectRepository>> }
@@ -50,7 +68,20 @@ export function registerRepositoryRoutes(app: Express, database: DatabaseSync) {
           inspection,
         });
       }
-      response.json({ ...inspection, plan });
+      response.json({
+        ...inspection,
+        review: inspection.review
+          ? {
+              variables: inspection.review.variables,
+              bindings: inspection.review.bindings,
+              volumes: inspection.review.volumes,
+              services: inspection.review.services,
+              blockers: inspection.review.blockers,
+              details: inspection.review.details,
+            }
+          : null,
+        plan,
+      });
     } catch (error) {
       response.status(422).json({
         error:
@@ -66,7 +97,7 @@ export function registerRepositoryRoutes(app: Express, database: DatabaseSync) {
     }
   });
   const forward = runnerProxy(database, true);
-  app.post("/api/repositories/deploy", (request, response) => {
+  app.post("/api/repositories/deploy", async (request, response) => {
     const input = acceptPlan.safeParse(request.body);
     if (!input.success) {
       response.status(400).json({ error: "Confirma una revisión válida del repositorio." });
@@ -84,11 +115,107 @@ export function registerRepositoryRoutes(app: Express, database: DatabaseSync) {
       return;
     }
     const { inspection } = item;
+    if (inspection.review.blockers.length) {
+      response.status(409).json({ error: "Esta revisión necesita revisión manual." });
+      return;
+    }
+    const values = input.data.values;
+    const runtime: Record<string, Record<string, string>> = {};
+    if (input.data.drafts && !vault) {
+      response.status(409).json({ error: "El almacén de variables no está disponible." });
+      return;
+    }
+    const scope = input.data.drafts ? input.data.drafts + "-" + input.data.name : undefined;
+    const read = (key: string) =>
+      values[key] ?? (scope ? vault?.readForExecutor(scope, key) : undefined);
+    for (const service of inspection.review.deployableServices) {
+      const env: Record<string, string> = {};
+      for (const key of Object.keys(inspection.review.bindings[service.name] ?? {})) {
+        const variable = inspection.review.variables.find((v) => v.name === key);
+        const value = read(key) ?? variable?.fallback;
+        if (
+          (!value?.trim() || (key === "POSTGRES_PASSWORD" && !read(key)?.trim())) &&
+          (variable?.required || key === "POSTGRES_PASSWORD")
+        ) {
+          response.status(400).json({ error: "Falta completar " + key });
+          return;
+        }
+        if (value !== undefined) env[key] = value;
+      }
+      runtime[service.name] = env;
+    }
+    for (const entry of input.data.extra) {
+      const env = runtime[entry.service];
+      const value = read(entry.name);
+      if (
+        !Object.hasOwn(runtime, entry.service) ||
+        !env ||
+        Object.hasOwn(env, entry.name) ||
+        inspection.review.variables.some((v) => v.name === entry.name) ||
+        inspection.review.volumes.some((v) => v.service === entry.service && v.target !== "/data") ||
+        value === undefined
+      ) {
+        response.status(400).json({ error: "Revisa la variable adicional y el servicio seleccionado." });
+        return;
+      }
+      env[entry.name] = value;
+    }
+    if (Object.values(runtime).some((env) => !runtimeValues.safeParse(env).success)) {
+      response.status(400).json({ error: "Las variables de ejecución no son válidas." });
+      return;
+    }
+    if (
+      Object.keys(values).some((key) => !Object.values(runtime).some((env) => Object.hasOwn(env, key)))
+    ) {
+      response.status(400).json({ error: "La variable no pertenece al plan." });
+      return;
+    }
+    if (
+      Object.values(runtime).some((env) => Object.keys(env).length > 48) ||
+      Buffer.byteLength(JSON.stringify(runtime)) > 12000
+    ) {
+      response.status(400).json({ error: "Las variables superan el límite del ejecutor." });
+      return;
+    }
+    const disk = inspection.review.volumes.length ? await registeredStorage() : undefined;
+    if (
+      disk &&
+      (!disk.uuid ||
+        disk.uuid !== input.data.expectedUuid ||
+        disk.state !== "operativo" ||
+        disk.path !== "/mnt/private-storage")
+    ) {
+      response.status(409).json({
+        error: "Almacenamiento no disponible. El despliegue no se ha iniciado para proteger sus datos.",
+      });
+      return;
+    }
+    if (plans.get(input.data.plan) !== item || item.expires < Date.now()) {
+      response.status(409).json({ error: "Analiza de nuevo el proyecto." });
+      return;
+    }
     plans.delete(input.data.plan);
     request.body = {
       name: input.data.name,
+      replaceCommit: input.data.replaceCommit,
       services: inspection.review.deployableServices,
-      storage: "ephemeral",
+      runtime,
+      storage: disk ? "external" : "ephemeral",
+      ...(disk
+        ? {
+            data: {
+              id: randomUUID(),
+              root: disk.path,
+              uuid: disk.uuid,
+              folder: input.data.folder ?? input.data.name,
+              volumes: inspection.review.volumes.map((v) => ({
+                service: v.service,
+                target: v.target,
+                folder: v.source,
+              })),
+            },
+          }
+        : {}),
       confirmed: true,
       source: {
         repository: inspection.repository,

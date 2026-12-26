@@ -1,0 +1,104 @@
+import { useEffect, useState } from "react";
+import { api } from "../services/api";
+
+type Disk = {
+  path?: string;
+  device?: string;
+  uuid?: string;
+  fs?: string;
+  state: string;
+  total?: number;
+  free?: number;
+};
+function size(bytes?: number) {
+  return bytes === undefined ? "Sin comprobar" : (bytes / 1024 ** 3).toFixed(1) + " GiB";
+}
+export function Storage({ csrf }: { csrf: string }) {
+  const [writing, setWriting] = useState(false);
+  const [write, setWrite] = useState("");
+  const [disk, setDisk] = useState<Disk>();
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    void api<Disk>("/storage", { signal: controller.signal })
+      .then(setDisk)
+      .catch(() => {
+        if (!controller.signal.aborted) setDisk({ state: "Consulta fallida" });
+      });
+    return () => controller.abort();
+  }, [attempt]);
+  return (
+    <section className="settings deployment-form">
+      <h2>Almacenamiento externo</h2>
+      <p role="status">{disk?.state ?? "Comprobando montaje…"}</p>
+      {disk?.path ? (
+        <dl>
+          {Object.entries({
+            Disco: disk.device,
+            UUID: disk.uuid,
+            Formato: disk.fs,
+            Montaje: disk.path,
+            Capacidad: size(disk.total),
+            Libre: size(disk.free),
+          }).map(([label, value]) => (
+            <div key={label}>
+              <dt>{label}</dt>
+              <dd>{value ?? "Sin comprobar"}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : (
+        <p>Conecta el disco y registra el montaje con el administrador del sistema.</p>
+      )}
+      <p>
+        {disk?.state === "operativo"
+          ? "La escritura se verifica en el ejecutor antes de iniciar."
+          : "Los proyectos persistentes permanecen bloqueados."}
+      </p>
+      {disk?.state === "operativo" && (
+        <button
+          type="button"
+          disabled={writing}
+          className="primary"
+          onClick={async () => {
+            if (
+              !window.confirm(
+                "Se comprobará la escritura en deployments/.write-check del almacenamiento registrado. ¿Continuar?",
+              )
+            )
+              return;
+            setWriting(true);
+            setWrite("");
+            try {
+              await api("/storage/check", {
+                method: "POST",
+                headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+                body: JSON.stringify({ confirmed: true }),
+              });
+              setWrite("Escritura verificada · " + new Date().toLocaleString("es"));
+            } catch {
+              setWrite("No se pudo confirmar la escritura. Revisa el disco y los permisos.");
+            } finally {
+              setWriting(false);
+            }
+          }}
+        >
+          Comprobar escritura
+        </button>
+      )}
+      {write && <p role="status">{write}</p>}
+      <button
+        type="button"
+        className="secondary"
+        disabled={writing}
+        onClick={() => {
+          setDisk(undefined);
+          setWrite("");
+          setAttempt(attempt + 1);
+        }}
+      >
+        Comprobar de nuevo
+      </button>
+    </section>
+  );
+}
