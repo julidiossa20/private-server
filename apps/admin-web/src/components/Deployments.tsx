@@ -1,4 +1,4 @@
-﻿import {
+import {
   Archive,
   Download,
   KeyRound,
@@ -423,6 +423,7 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
                               }
                               aria-label={`${label} ${item.name}`}
                               title={
+                                item.native&&item.status==="failed"&&id==="start"?"Reintentar instalación o inicio":
                                 item.native && item.status === "retired" && id === "start"
                                   ? "Recuperar instalación con sus datos"
                                   : label

@@ -20,6 +20,7 @@ ProtectSystem=strict
 ProtectHome=yes
 ReadWritePaths=/srv/private-server/testing/executor
 ReadWritePaths=-/mnt/private-storage
+ReadWritePaths=/etc/private-server/domains
 ProtectKernelTunables=yes
 ProtectControlGroups=yes
 RestrictAddressFamilies=AF_UNIX

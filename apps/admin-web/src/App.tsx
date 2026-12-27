@@ -1,4 +1,4 @@
-import {
+﻿import {
   Activity,
   Archive,
   Database,
@@ -19,7 +19,7 @@ import { useEffect, useState } from "react";
 import { Dashboard, Empty } from "./components/Dashboard";
 import { Deployments } from "./components/Deployments";
 import { Login } from "./components/Login";
-import { PhotoDomains } from "./components/PhotosSetup";
+import { Domains } from "./components/Domains";
 import { ActivityView } from "./components/Sections";
 import { Storage } from "./components/Storage";
 import { ApiError, api, type Host, type Session } from "./services/api";
@@ -246,7 +246,7 @@ export function App() {
           </div>
         )}
         {sectionId === "almacenamiento" && <Storage csrf={session.csrf} />}
-        {sectionId === "dominios" && <PhotoDomains />}
+        {sectionId === "dominios" && <Domains csrf={session.csrf} />}
         {sectionId === "configuracion" && (
           <section className="settings">
             <h2>Apariencia</h2>

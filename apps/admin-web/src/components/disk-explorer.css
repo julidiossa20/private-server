@@ -1,4 +1,4 @@
-.disk-files {
+﻿.disk-files {
   min-width: 0;
   display: grid;
   gap: 16px;
@@ -315,4 +315,35 @@
   .file-tiles {
     grid-template-columns: repeat(auto-fill, minmax(90px, 1fr));
   }
+}
+.file-row {
+  position: relative;
+}
+.file-rows .file-row,
+.file-titles {
+  padding-right: 42px;
+}
+.file-row .file-remove {
+  position: absolute;
+  right: 4px;
+  top: 3px;
+  color: var(--muted);
+  padding: 6px;
+}
+.file-row .file-remove:hover {
+  color: #ed7669;
+}
+.file-tiles .file-row {
+  padding-top: 27px;
+}
+.trash-panel {
+  max-height: 210px;
+  overflow: auto;
+}
+.trash-panel p {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  overflow-wrap: anywhere;
 }

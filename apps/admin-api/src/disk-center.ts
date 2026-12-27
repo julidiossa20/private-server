@@ -23,7 +23,7 @@ export const diskQuery = z.strictObject({
   measure: z.boolean().default(false),
   threshold: z.union([z.literal(80), z.literal(90), z.literal(95)]).optional(),
 });
-const protectedPath = (s: string) =>
+export const protectedPath = (s: string) =>
   /^(?:lost\+found|db|pg\d*|postgres.*|database|config.*|secrets?|ssl|tls|credentials?)$/i.test(s);
 async function listDevices() {
   const entries = await readdir("/sys/class/block");

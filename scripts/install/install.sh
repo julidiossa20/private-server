@@ -104,6 +104,21 @@ if ! grep -q '^PRIVATE_SERVER_DNS_ADDRESS=' "$config/platform.env"; then
 fi
 grep -Fxq "PRIVATE_SERVER_DNS_ADDRESS=$ip" "$config/platform.env" ||
     fail 'Revisa la dirección DNS guardada del panel.'
+authority="$config/domains/authority"
+install -d -m 0700 "$config/domains"
+if [[ ! -e $authority.key && ! -e $authority.crt ]]; then
+    (
+        umask 077
+        openssl req -x509 -newkey rsa:3072 -nodes -days 3650 -sha256 \
+            -subj '/CN=Private Server Domains CA' \
+            -addext 'basicConstraints=critical,CA:TRUE,pathlen:0' \
+            -addext 'keyUsage=critical,keyCertSign,cRLSign' \
+            -addext 'nameConstraints=critical,permitted;DNS:.lan,permitted;DNS:.home.arpa,permitted;DNS:.internal' \
+            -keyout "$authority.key" -out "$authority.crt" 2>/dev/null
+    )
+fi
+test -s "$authority.key" && test -s "$authority.crt" || exit 1
+openssl verify -CAfile "$authority.crt" "$authority.crt"
 generated=$(mktemp "$config/.nginx.XXXXXXXX")
 sed -e "s|@HOSTNAME@|$host|g" -e "s|@LAN_IP@|$ip|g" -e "s|@LAN_SUBNET@|$lan|g" -e "s|@VPN_SUBNET@|$vpn|g" "$target/infrastructure/nginx/nginx.conf.template" > "$generated"
 nginx -t -q -c "$generated"

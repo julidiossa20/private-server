@@ -1,0 +1,59 @@
+.domains {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
+  gap: 18px;
+}
+.domains > section,
+.domains > form,
+.trash-panel {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 20px;
+  min-width: 0;
+}
+.domains h2,
+.domains button,
+.trash-panel button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.domains h2 {
+  margin: 0 0 16px;
+  font-size: 19px;
+}
+.domains label,
+.domains small,
+.domains code {
+  display: block;
+  margin: 10px 0;
+  overflow-wrap: anywhere;
+}
+.domains input,
+.domains select,
+.domains code {
+  width: 100%;
+  margin-top: 7px;
+  padding: 12px;
+  background: var(--panel2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: inherit;
+}
+.domains small {
+  color: var(--muted);
+}
+.domains article {
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.domains a {
+  color: var(--accent);
+}
+.domains [role="alert"] {
+  color: #e77b67;
+}
+.domains > section:last-child {
+  grid-column: 1 / -1;
+}

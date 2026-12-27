@@ -1,4 +1,4 @@
-import { type FormEvent, useId, useRef, useState } from "react";
+﻿import { type FormEvent, useId, useRef, useState } from "react";
 import { ApiError, api } from "../services/api";
 
 import {
@@ -400,14 +400,14 @@ export function GithubReview({
                   required
                   pattern="[a-z](?:[a-z0-9]|-){1,30}[a-z0-9]"
                   {...field("name")}
-                  readOnly={Boolean(installed || inspection.native)}
+                  readOnly={Boolean(installed)}
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                 />
                 {message("name")}
                 {inspection.native && (
                   <small>
-                    Nombre autorizado para este proyecto. Puedes elegir otra carpeta en Almacenamiento.
+                    El nombre sugerido se puede editar. La carpeta se elige en Almacenamiento.
                   </small>
                 )}
               </label>

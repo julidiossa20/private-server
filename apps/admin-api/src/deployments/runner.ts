@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 import express, { type ErrorRequestHandler } from "express";
 import { z } from "zod";
 import { diskQuery, inspectDisk } from "../disk-center.js";
+import { trashOp, trashRequest } from "../disk-trash.js";
 import { inspectExternalStorage } from "../storage.js";
 import {
   type DataPlan,
@@ -19,6 +20,14 @@ import {
   service,
   serviceName,
 } from "./contracts.js";
+import {
+  certificateAuthority,
+  installedDomains,
+  issueDomain,
+  publishDomain,
+  publishedRoutes,
+  suspendDomains,
+} from "./domains.js";
 import { checkWriteAccess, ensureData, storageError, volumeOptions } from "./mounts.js";
 import { nativeRequest, projectOperation, saveProject, stageSource } from "./project.js";
 
@@ -270,7 +279,18 @@ async function runOperation(
       details.message?.split("\n")[0]?.split(" ").slice(0, 7).join(" "),
       safeLines,
     );
-    await reportEvent(item.name, "Error · " + item.operation).catch(() => undefined);
+    const cause = reason instanceof Error ? reason.message : "";
+    const hint =
+      details.code === "ENOENT"
+        ? "No se encontró la revisión o su configuración persistente. Si no se crearon servicios, vuelve a intentar la instalación o retira el registro."
+        : details.code === "EEXIST"
+          ? "La carpeta o el archivo ya existe. Se conservaron los datos anteriores."
+          : /^(El proyecto |Volumen |Hay contenedores |El puerto HTTPS |El almacenamiento |No hay espacio |Falta autorización|Revisión sin proteger|Credenciales de aplicación)/.test(
+                cause,
+              )
+            ? cause.split("\n")[0]?.slice(0, 200)
+            : "Consulta el último paso y comprueba el disco y los servicios.";
+    await reportEvent(item.name, "Error · " + item.operation + " · " + hint).catch(() => undefined);
     item.history = appendEvent(item, "failed");
     await publish(item.name, "state.json", {
       ...item,
@@ -361,6 +381,110 @@ export function createRunner() {
   const app = express();
   app.disable("x-powered-by");
   app.use(express.json({ limit: "16kb" }));
+  app.get("/deployments/domains/inventory", async (_req, res) => {
+    const routes = await publishedRoutes();
+    const address = Array.from(routes.values())[0]?.ip;
+    const authority = await certificateAuthority().catch(() => undefined);
+    const domains = await installedDomains();
+    return res.json({ domains, address, authority });
+  });
+  app.post("/deployments/domains/publish", async (req, res) => {
+    const payload = publishDomain.safeParse(req.body);
+    if (!payload.success)
+      return res.status(400).json({
+        field: "host",
+        error: "Escribe un nombre privado válido, por ejemplo galeria.home.arpa.",
+      });
+    if (working.size || accepting)
+      return res.status(409).json({ error: "Espera a que termine el despliegue." });
+    accepting = true;
+    const { host, project } = payload.data;
+    try {
+      const item = await load(project);
+      if (
+        !item.native?.port ||
+        item.status !== "running" ||
+        !(
+          await docker(["ps", "--filter", "label=com.docker.compose.project=ps-" + project, "-q"])
+        ).trim()
+      )
+        return res.status(409).json({ field: "project", error: "Elige un proyecto web en marcha." });
+      if (
+        ["private-server.lan", "private-server.home.arpa", "private-server.internal"].includes(host) ||
+        (await installedDomains()).some((d) => d.host === host && d.project !== project)
+      )
+        return res
+          .status(409)
+          .json({ field: "host", error: "El nombre ya está publicado para otra aplicación." });
+      const dir = directory(project);
+      const stored = nativeRequest.parse(JSON.parse(await readFile(join(dir, "project.json"), "utf8")));
+      if (stored.name !== project) throw Error();
+      const url = "https://" + host;
+      const before = stored.values.WEB_ORIGINS;
+      const alter = Boolean(before && !before.split(",").includes(url));
+      if (alter) {
+        stored.values.WEB_ORIGINS = before + "," + url;
+        await publish(project, "project.json", stored);
+      }
+      try {
+        if (alter) await nativeAction(project, "start");
+        await issueDomain(host, project, item.native.port);
+      } catch (cause) {
+        if (alter) {
+          stored.values.WEB_ORIGINS = before ?? "";
+          await publish(project, "project.json", stored);
+          await nativeAction(project, "start");
+        }
+        throw cause;
+      }
+      await reportEvent(project, "Dominio publicado · " + host);
+      return res.status(201).json({ host, project });
+    } catch {
+      return res.status(409).json({
+        error:
+          "No se pudo publicar el dominio. Comprueba el montaje, los servicios y la validación HTTPS.",
+      });
+    } finally {
+      accepting = false;
+    }
+  });
+  app.post("/deployments/storage/trash", async (req, res) => {
+    const payload = trashRequest.safeParse(req.body);
+    if (!payload.success) return res.status(400).json({ error: "Ruta o confirmación incorrecta." });
+    if (working.size || accepting)
+      return res.status(409).json({ error: "Espera a que termine el despliegue." });
+    accepting = true;
+    try {
+      const result = await trashOp(payload.data, async (target) => {
+        const active = (await readdir(state)).filter((n) => deploymentName.safeParse(n).success);
+        const overlaps = (path: string) =>
+          path === target || path.startsWith(target + "/") || target.startsWith(path + "/");
+        for (const id of active) {
+          const app = await load(id);
+          const folder = (app.native ?? app.data)?.folder;
+          if (folder && overlaps(join("/mnt/private-storage", "deployments", folder))) return true;
+        }
+        const list = await docker(["ps", "--all", "--quiet"]);
+        for (const id of list.trim().split(/\s+/).filter(Boolean)) {
+          const sources = await docker([
+            "inspect",
+            "--format",
+            "{{range .Mounts}}{{println .Source}}{{end}}",
+            id,
+          ]);
+          if (sources.split("\n").some((s) => s.startsWith("/") && overlaps(s))) return true;
+        }
+        return false;
+      });
+      res.json(result);
+    } catch {
+      res.status(409).json({
+        error: "Acción bloqueada. Revisa el disco, las aplicaciones asociadas y la ruta protegida.",
+      });
+    } finally {
+      accepting = false;
+    }
+  });
   app.post("/deployments/storage/inventory", async (req, res) => {
     const payload = diskQuery.safeParse(req.body);
     if (!payload.success) return res.status(400).json({ error: "Ruta o umbral no permitido." });
@@ -412,6 +536,7 @@ export function createRunner() {
       .strictObject({
         name: deploymentName,
         folder: deploymentName.optional(),
+        port: z.number().int().optional(),
         replaceCommit: repositorySource.shape.commit.optional(),
         expectedUuid: z.string().uuid().optional(),
       })
@@ -419,6 +544,26 @@ export function createRunner() {
     if (!payload.success) return res.status(400).json({ field: "name", error: "Nombre no válido." });
     const { name, folder, expectedUuid, replaceCommit } = payload.data;
     const names = await readdir(state);
+    if (!replaceCommit) {
+      const inUse = await Promise.all(
+        names
+          .filter((n) => deploymentName.safeParse(n).success)
+          .map((n) => load(n).catch(() => undefined)),
+      );
+      if (
+        payload.data.port &&
+        inUse.some((d) => d?.native?.port === payload.data.port && d?.status !== "retired")
+      )
+        return res.status(409).json({
+          field: "name",
+          error:
+            "La entrada HTTPS de esta revisión ya está asignada. Retira primero el despliegue que la utiliza.",
+        });
+      if (folder && inUse.some((d) => (d?.native ?? d?.data)?.folder === folder))
+        return res
+          .status(409)
+          .json({ field: "folder", error: "Otra aplicación ya registró esta carpeta." });
+    }
     if (names.includes(name) && !replaceCommit)
       return res.status(409).json({ field: "name", error: "Ya existe un despliegue con este nombre." });
     if (folder) {
@@ -465,6 +610,15 @@ export function createRunner() {
       }
       if ((await readdir(state)).includes(spec.name))
         return res.status(409).json({ field: "name", error: "El nombre ya existe." });
+      const disk = await inspectExternalStorage();
+      if (!disk.uuid || disk.uuid !== spec.expectedUuid || disk.state !== "operativo" || !disk.path)
+        return res
+          .status(409)
+          .json({ field: "expectedUuid", error: "Se necesita el disco registrado." });
+      if ((await readdir(join(disk.path, "deployments"))).includes(spec.folder))
+        return res
+          .status(409)
+          .json({ field: "folder", error: "La carpeta ya existe. Elige otra para proteger los datos." });
       const policy = await saveProject(directory(spec.name), spec);
       const item: Deployment = {
         name: spec.name,
@@ -478,10 +632,13 @@ export function createRunner() {
       };
       void runOperation(item, () => nativeAction(item.name, "install"), "running");
       return res.status(202).json({ name: item.name, status: "installing" });
-    } catch {
-      return res
-        .status(409)
-        .json({ error: "Verifica el UUID y la aprobación administrativa de la revisión Compose." });
+    } catch (error) {
+      if (error instanceof Error && error.message.startsWith("El puerto HTTPS"))
+        return res.status(409).json({ field: "name", error: error.message });
+      return res.status(409).json({
+        field: "expectedUuid",
+        error: "Verifica el UUID y la aprobación administrativa de la revisión Compose.",
+      });
     } finally {
       accepting = false;
     }
@@ -839,10 +996,19 @@ export function createRunner() {
         const op = action.data.operation;
         if (op === "update" || (item.status === "retired" && op !== "start"))
           return response.status(409).json({ error: "Se necesita una nueva revisión aprobada." });
-        item.operation = op;
+        const incomplete =
+          ["failed", "interrupted"].includes(item.status) &&
+          !(await readFile(join(directory(item.name), "persistent.json"), "utf8").catch(
+            () => undefined,
+          ));
+        const operation = op === "start" && incomplete ? "install" : op;
+        item.operation = operation;
         void runOperation(
           item,
-          () => nativeAction(item.name, op),
+          async () => {
+            if (op === "retire") await suspendDomains(item.name);
+            await nativeAction(item.name, operation);
+          },
           op === "retire" ? "retired" : op === "stop" ? "stopped" : "running",
         );
         response.status(202).json({ status: "installing" });

@@ -77,7 +77,7 @@ async function verify(spec: Spec) {
   const revision = join(
     root,
     ".projects",
-    spec.source.commit + (approved?.archive ? "-" + spec.name : ""),
+    spec.source.commit + (approved?.archive ? "-" + approved.name : ""),
   );
   for (const dir of [join(root, ".projects"), revision, join(revision, "source")]) {
     const info = await lstat(dir);
@@ -86,11 +86,7 @@ async function verify(spec: Spec) {
   }
   const policy = await approvedProject(spec.source, spec.name);
   if (!policy) throw Error("Falta aprobación.");
-  if (
-    policy.repository !== spec.source.repository ||
-    policy.file !== spec.source.file ||
-    policy.name !== spec.name
-  )
+  if (policy.repository !== spec.source.repository || policy.file !== spec.source.file)
     throw Error("Falta autorización para esta revisión y proyecto.");
   return { policy, source: join(revision, "source") };
 }
@@ -122,8 +118,19 @@ export async function projectOperation(
     }
     return;
   }
-  const { policy, source } = await verify(spec);
   const override = join(dir, "persistent.json");
+  if (operation === "retire" || operation === "install") {
+    const label = "label=com.docker.compose.project=ps-" + spec.name;
+    const existing = await execute("/usr/bin/docker", ["ps", "--all", "--quiet", "--filter", label]);
+    if (operation === "retire" && !existing.stdout.trim()) {
+      await report("Sin contenedores vinculados. Se conservan las carpetas y los volúmenes.");
+      return;
+    }
+    if (operation === "install" && existing.stdout.trim())
+      throw Error("Hay contenedores anteriores. Revisa el nombre del proyecto.");
+  }
+  const { policy, source } = await verify(spec);
+
   const args = [
     "compose",
     "--project-name",
@@ -231,7 +238,9 @@ export async function projectOperation(
         "inspect",
         "--format",
         "{{.Options.device}}",
-        "ps-" + spec.name + "_" + name,
+        z.object({ name: z.string().regex(/^ps-[a-z0-9_-]+$/) }).safeParse(v).success
+          ? String((v as { name: string }).name)
+          : "ps-" + spec.name + "_" + name,
       ]);
       if (mount.stdout.trim() !== path) throw Error(storageError);
     }
@@ -259,14 +268,8 @@ export async function projectOperation(
   }
   if (operation === "restart") await compose(["stop"]);
   if (operation === "install") {
-    const existing = await execute("/usr/bin/docker", [
-      "volume",
-      "ls",
-      "--filter",
-      "label=com.docker.compose.project=ps-" + spec.name,
-      "--quiet",
-    ]);
-    if (existing.stdout.trim()) throw Error("El proyecto ya tiene volúmenes.");
+    await report("Preparando una carpeta independiente en el volumen registrado");
+    const namespace = "ps-" + spec.name + "-" + randomBytes(8).toString("hex");
 
     const services = await inspectNativeCompose(source, spec.source.file, spec.values);
     const builds = services.filter((s) => s.build).map((s) => s.name);
@@ -297,7 +300,11 @@ export async function projectOperation(
         await mkdir(path, { mode: 0o700 });
         const uid = policy.owners[key];
         if (uid) await chown(path, uid, uid);
-        mounts[key] = { driver: "local", driver_opts: { type: "none", o: "bind", device: path } };
+        mounts[key] = {
+          name: namespace + "-" + key,
+          driver: "local",
+          driver_opts: { type: "none", o: "bind", device: path },
+        };
       }
     }
     const overrides = Object.fromEntries(services.map((s) => [s.name, { restart: "no" }]));
@@ -383,7 +390,16 @@ export async function stageSource(commit: string, archive: Buffer) {
 }
 export async function saveProject(dir: string, spec: Spec) {
   const { policy } = await verify(spec);
-
+  if (policy.port) {
+    const others = await (await import("node:fs/promises")).readdir(join(dir, ".."));
+    for (const id of others.filter((n) => deploymentName.safeParse(n).success && n !== spec.name)) {
+      const record = await readFile(join(dir, "..", id, "state.json"), "utf8").catch(() => undefined);
+      if (!record) continue;
+      const item = JSON.parse(record);
+      if (item.native?.port === policy.port && item.status !== "retired")
+        throw Error("El puerto HTTPS está reservado por otro despliegue.");
+    }
+  }
   const allowed = new Set(policy.generated);
   const values: Record<string, string> = { ...policy.defaults };
   for (const [key, value] of Object.entries(spec.values)) {

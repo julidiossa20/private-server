@@ -14,6 +14,8 @@
   PanelLeft,
   RefreshCw,
   Search,
+  Trash2,
+  Undo2,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { formatSize } from "./Dashboard";
@@ -28,6 +30,8 @@ export type DiskEntry = {
 };
 type Listing = { items: DiskEntry[]; limited: boolean; bytes?: number };
 type Props = {
+  uuid: string;
+  csrf: string;
   root: string;
   model: string;
   path: string[];
@@ -45,7 +49,52 @@ function FileIcon({ entry, open = false }: { entry: DiskEntry; open?: boolean })
   const Icon = open ? FolderOpen : Folder;
   return <Icon className="folder-icon" />;
 }
-export function DiskExplorer({ root, model, path, data, busy, owner, scan }: Props) {
+
+import { api } from "../services/api";
+export function DiskExplorer({ uuid, csrf, root, model, path, data, busy, owner, scan }: Props) {
+  const [trash, setTrash] = useState<{ id: string; segments: string[]; at: string }[]>();
+  const [mutating, setMutating] = useState(false);
+  const [issue, setIssue] = useState("");
+  async function move(action: "trash" | "list" | "restore", selected?: string, id?: string) {
+    if (mutating || busy) return;
+    const confirm =
+      action === "trash"
+        ? window.prompt(
+            "Mover a la papelera: " +
+              root +
+              "/" +
+              [...path, selected].join("/") +
+              "\\nSe conservará en el WD. Escribe el nombre exacto: " +
+              selected,
+          )
+        : undefined;
+    if (action === "trash" && confirm !== selected) return;
+    if (action === "restore" && !window.confirm("¿Restaurar " + selected + " sin reemplazar archivos?"))
+      return;
+    setMutating(true);
+    setIssue("");
+    try {
+      const call = (value: unknown) =>
+        api<{ id: string; segments: string[]; at: string }[]>("/deployments/storage/trash", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+          body: JSON.stringify(value),
+        });
+      if (action !== "list") {
+        await call(
+          action === "trash"
+            ? { action, uuid, segments: [...path, selected], confirm }
+            : { action, uuid, id },
+        );
+        await scan(path);
+      }
+      setTrash(await call({ action: "list", uuid }));
+    } catch (err) {
+      setIssue(err instanceof Error ? err.message : "Operación bloqueada.");
+    } finally {
+      setMutating(false);
+    }
+  }
   const [back, setBack] = useState<string[][]>([]);
   const [ahead, setAhead] = useState<string[][]>([]);
   const [query, setQuery] = useState("");
@@ -259,8 +308,16 @@ export function DiskExplorer({ root, model, path, data, busy, owner, scan }: Pro
           <div className="file-actions">
             <span>
               <LockKeyhole />
-              Solo lectura
+              Lectura protegida
             </span>
+            <button
+              type="button"
+              disabled={mutating || busy}
+              title="Ver papelera"
+              onClick={() => (trash ? setTrash(undefined) : void move("list"))}
+            >
+              <Trash2 /> Papelera
+            </button>
             <button type="button" disabled={busy} onClick={() => void scan(path, true)}>
               {busy
                 ? "Leyendo…"
@@ -287,6 +344,26 @@ export function DiskExplorer({ root, model, path, data, busy, owner, scan }: Pro
               <LayoutGrid />
             </button>
           </div>
+          {issue && <p role="alert">{issue}</p>}
+          {trash && (
+            <section aria-label="Papelera" className="trash-panel">
+              <b>Papelera del disco</b>
+              {!trash.length && <p>Sin elementos.</p>}
+              {trash.map((t) => (
+                <p key={t.id}>
+                  <code>{t.segments.join("/")}</code>
+                  <button
+                    type="button"
+                    disabled={mutating || busy}
+                    onClick={() => void move("restore", t.segments.join("/"), t.id)}
+                  >
+                    <Undo2 />
+                    Restaurar
+                  </button>
+                </p>
+              ))}
+            </section>
+          )}
           <div className="file-scroll" ref={surface}>
             {!tiles && (
               <div className="file-cols file-titles">
@@ -324,6 +401,18 @@ export function DiskExplorer({ root, model, path, data, busy, owner, scan }: Pro
                       <span>{f.locked ? "Protegida" : f.folder ? "Carpeta" : "Archivo"}</span>
                       <span>{f.bytes !== undefined ? formatSize(f.bytes) : "—"}</span>
                     </>
+                  )}
+                  {!f.locked && (path.length > 0 || !f.folder) && (
+                    <button
+                      type="button"
+                      className="file-remove"
+                      aria-label={"Eliminar " + f.name}
+                      disabled={busy || mutating}
+                      title="Eliminar · Mover a papelera"
+                      onClick={() => void move("trash", f.name)}
+                    >
+                      <Trash2 size={15} />
+                    </button>
                   )}
                 </div>
               ))}

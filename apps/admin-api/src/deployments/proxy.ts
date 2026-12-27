@@ -1,4 +1,4 @@
-import { request } from "node:http";
+﻿import { request } from "node:http";
 import type { DatabaseSync } from "node:sqlite";
 import type { Request, Response } from "express";
 import { record } from "../database.js";
@@ -69,10 +69,26 @@ export function runnerProxy(
             : `/deployments${verifiedRepository || req.path === "/" ? "" : req.path}`,
       method: req.method,
       headers: { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) },
-      timeout: req.path === "/storage/inventory" ? 26000 : 5000,
+      timeout:
+        req.path === "/domains/publish" ? 415000 : req.path === "/storage/inventory" ? 26000 : 5000,
     });
     call.on("response", (reply) => {
       const status = reply.statusCode ?? 502;
+      if (req.path === "/domains/publish")
+        record(database, "Publicación HTTPS · " + status, response.locals.session.username);
+      if (req.path === "/storage/trash")
+        record(
+          database,
+          "Papelera · " +
+            (req.body?.action === "restore"
+              ? "restaurar"
+              : req.body?.action === "trash"
+                ? "mover"
+                : "consultar") +
+            " · " +
+            status,
+          response.locals.session.username,
+        );
       if (req.path === "/storage/inventory")
         record(database, "Consulta de almacenamiento · " + status, response.locals.session.username);
       if (req.method === "POST" && status === 202) {

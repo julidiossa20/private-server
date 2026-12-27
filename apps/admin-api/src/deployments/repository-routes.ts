@@ -7,7 +7,7 @@ import { registeredStorage } from "../storage.js";
 import { deploymentName, runtimeKey, runtimeValues, serviceName } from "./contracts.js";
 import { approvedProject } from "./project.js";
 import { runnerProxy, transferSource } from "./proxy.js";
-import { inspectRepository, repositoryInput, parseRepository, reviewCompose } from "./repository.js";
+import { inspectRepository, parseRepository, repositoryInput, reviewCompose } from "./repository.js";
 
 const acceptPlan = z.strictObject({
   plan: z.string().regex(/^[a-f\d]{48}$/),
@@ -86,12 +86,10 @@ export function registerRepositoryRoutes(
     const input = repositoryInput.safeParse(request.body);
     if (!input.success) {
       const key = input.error.issues[0]?.path[0];
-      response
-        .status(400)
-        .json({
-          field: key === "file" ? "file" : key === "revision" ? "revision" : "url",
-          error: "Indica el repositorio y una rama válidos.",
-        });
+      response.status(400).json({
+        field: key === "file" ? "file" : key === "revision" ? "revision" : "url",
+        error: "Indica el repositorio y una rama válidos.",
+      });
       return;
     }
     if (inspecting) {
@@ -197,12 +195,10 @@ export function registerRepositoryRoutes(
         confirmed: "Confirma la revisión antes de desplegar.",
         plan: "Vuelve a analizar el repositorio.",
       };
-      response
-        .status(400)
-        .json({
-          field: field === "plan" ? "revision" : field,
-          error: message[field] ?? "Comprueba el formato y la longitud de este valor.",
-        });
+      response.status(400).json({
+        field: field === "plan" ? "revision" : field,
+        error: message[field] ?? "Comprueba el formato y la longitud de este valor.",
+      });
       return;
     }
     collect();
@@ -233,6 +229,7 @@ export function registerRepositoryRoutes(
     const check = () => {
       request.body = {
         name: input.data.name,
+        port: policy?.port,
         replaceCommit: input.data.replaceCommit,
         folder: step === 2 ? input.data.folder : undefined,
         expectedUuid: step === 2 ? input.data.expectedUuid : undefined,
@@ -241,8 +238,6 @@ export function registerRepositoryRoutes(
     };
     const invalid = (field: string, error: string) => response.status(400).json({ field, error });
     if (policy) {
-      if (policy.name !== input.data.name)
-        return invalid("name", "El nombre autorizado es " + policy.name + ".");
       for (const [key, val] of Object.entries(input.data.values)) {
         if (!policy.generated.includes(key))
           return invalid("values." + key, "Esta variable no pertenece al contrato autorizado.");
@@ -253,7 +248,8 @@ export function registerRepositoryRoutes(
           return invalid("values." + v.name, "Completa esta variable obligatoria.");
       }
       if (step === 1) return check();
-      if (!input.data.folder && inspection.review.volumes.length === 0) input.data.folder = policy.name;
+      if (!input.data.folder && inspection.review.volumes.length === 0)
+        input.data.folder = input.data.name;
       if (!input.data.folder) return invalid("folder", "Indica la carpeta persistente.");
       if (!input.data.expectedUuid) return invalid("expectedUuid", "Selecciona un volumen operativo.");
       if (step === 2) return check();
@@ -261,19 +257,17 @@ export function registerRepositoryRoutes(
         try {
           await transferSource(source.repository, source.commit);
         } catch {
-          response
-            .status(409)
-            .json({
-              field: "revision",
-              error: "No se pudo verificar el archivo de la revisión en el disco externo.",
-            });
+          response.status(409).json({
+            field: "revision",
+            error: "No se pudo verificar el archivo de la revisión en el disco externo.",
+          });
           return;
         }
       }
       plans.delete(input.data.plan);
       request.body = {
         replaceCommit: input.data.replaceCommit,
-        name: policy.name,
+        name: input.data.name,
         folder: input.data.folder,
         expectedUuid: input.data.expectedUuid,
         source,

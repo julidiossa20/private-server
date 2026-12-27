@@ -142,3 +142,10 @@ En el inventario general, Ver detalles abre el disco y las cinco vistas: Resumen
 Compilación y tipado correctos. 30 pruebas en 14 archivos. En Edge local con una secuencia controlada de cinco etapas se observó 0 %, 40 % y 100 % con historial final. Ancho disponible y contenido del diálogo coinciden a 1450 px y 390 px. Pendiente comprobar la publicación del paquete en Debian.
 
 Prueba adicional en Edge local con inventario de ensayo: cuatro bahías y navegación por las cinco vistas a 1360 y 390 píxeles sin desbordamiento de la página. Este ensayo no midió sensores ni simuló un desmontaje físico.
+
+### 27/12/2026 · Panel del Samsung
+- Instalación verificada por SHA-256 y UUID. API, ejecutor y proxy activos. Se conservan las instrucciones de recuperación del panel y el certificado anterior.
+- El formulario permite elegir el nombre al crear el proyecto. El ejecutor aísla los volúmenes de cada instalación, comprueba los conflictos antes de instalar y permite retirar un intento sin contenedores.
+- Desde Edge se comprobó el inventario de dominios y el acceso a la CA pública. El router conserva la gestión del DNS. La CA de aplicaciones y su clave privada permanecen en /etc/private-server/domains, con acceso restringido.
+- TerraMaster mostró la papelera del WD (HTTP 200). Restaurar usa el disco original y bloquea los destinos ocupados. Se conservaron los archivos del usuario.
+- Compilación correcta y 32 pruebas superadas. Se solicitó desde Despliegues el reintento de la instalación fallida de Photos (HTTP 202).
