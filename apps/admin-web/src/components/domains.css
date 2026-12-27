@@ -1,4 +1,4 @@
-.domains {
+﻿.domains {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
   gap: 18px;
@@ -56,4 +56,165 @@
 }
 .domains > section:last-child {
   grid-column: 1 / -1;
+}
+.domains .domain-list {
+  grid-column: 1 / -1;
+}
+.domains .domain-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(112px, 0.6fr);
+  align-items: center;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  color: inherit;
+  padding: 15px 9px;
+  border-radius: 0;
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.domain-line span:first-child {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.domains button.domain-line:hover,
+.domains .domain-line[aria-pressed="true"] {
+  background: var(--wash);
+  color: var(--accent);
+}
+.domain-line span:last-child {
+  justify-self: start;
+  padding: 5px 11px;
+  border-radius: 99px;
+  background: #19945525;
+  color: var(--accent);
+}
+.domain-line span[data-warning="true"] {
+  background: #e5a10a21;
+  color: #e5a10a;
+}
+.domains button:not(.primary, .domain-line) {
+  border: 1px solid var(--border);
+  padding: 9px 13px;
+  border-radius: 9px;
+  background: var(--panel2);
+  color: inherit;
+  margin: 5px 5px 5px 0;
+}
+.cert-info dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 18px;
+  margin-block: 12px;
+}
+.cert-info dd {
+  text-align: right;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.cert-info dt {
+  color: var(--muted);
+}
+.cert-info progress {
+  width: 100%;
+  accent-color: var(--accent);
+}
+.project-dns {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-block: 6px;
+}
+.project-dns a {
+  overflow-wrap: anywhere;
+}
+.release-list table,
+.release-list tbody {
+  display: block;
+  width: 100%;
+  min-width: 0;
+}
+.release-list thead {
+  display: none;
+}
+.release-list.table-box {
+  background: transparent;
+  border: none;
+  overflow: visible;
+}
+.release-list tbody > tr {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+  background: var(--panel);
+  border-radius: 16px;
+  border: 1px solid var(--border);
+  padding: 18px;
+  margin-bottom: 16px;
+}
+.release-list tbody > tr > td {
+  display: block;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.release-list td:first-child > strong {
+  font-size: 19px;
+  display: inline-block;
+  margin-right: 12px;
+}
+.release-list td:nth-child(2) {
+  font-weight: 600;
+  justify-self: end;
+}
+.release-list tr[data-status="running"] > td:nth-child(2) {
+  color: var(--accent);
+}
+.release-list tr[data-status="failed"] > td:nth-child(2) {
+  color: #e97d71;
+}
+.release-list td:nth-child(3) {
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+.release-list td:nth-child(4) {
+  align-self: end;
+}
+.release-list details {
+  margin-top: 9px;
+}
+.release-list summary {
+  cursor: pointer;
+  color: var(--muted);
+}
+.compose-contract {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  border-radius: 10px;
+  padding: 14px;
+  border: 1px solid var(--border);
+}
+@media (max-width: 720px) {
+  .domains .domain-line {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px;
+  }
+  .domains .domain-line > :nth-child(2) {
+    grid-row: 2;
+    font-size: 12px;
+  }
+  .release-list tbody > tr {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .release-list td:nth-child(2) {
+    justify-self: start;
+  }
+  .release-list .toolbar {
+    flex-wrap: wrap;
+  }
 }

@@ -1,4 +1,4 @@
-import {
+﻿import {
   Archive,
   Download,
   KeyRound,
@@ -245,7 +245,7 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
         <Empty title="Sin despliegues">Selecciona Nuevo despliegue para instalar una aplicación.</Empty>
       )}
       {items?.length ? (
-        <div className="table-box deployment-table">
+        <div className="table-box deployment-table release-list">
           <table>
             <thead>
               <tr>
@@ -257,15 +257,11 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
             </thead>
             <tbody>
               {items.map((item) => (
-                <tr key={item.name}>
+                <tr key={item.name} data-status={item.status}>
                   <td>
-                    {item.name}
-                    {item.native?.port && item.status === "running" && (
-                      <a
-                        href={`https://${new URL(item.applicationUrl ?? window.location.origin).hostname}:${item.native.port}/`}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
+                    <strong>{item.name}</strong>
+                    {item.native?.port && item.applicationUrl && item.status === "running" && (
+                      <a href={item.applicationUrl} target="_blank" rel="noreferrer">
                         Abrir aplicación
                       </a>
                     )}
@@ -290,7 +286,7 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
                       </small>
                     </div>
                     <details>
-                      <summary>Detalles</summary>
+                      <summary>Resumen</summary>
                       <p>
                         {item.data
                           ? item.data.root + "/deployments/" + item.data.folder + "/"
@@ -330,6 +326,24 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
                       : (statusNames[item.status] ?? item.status)}
                   </td>
                   <td>
+                    {item.native?.port && (
+                      <div className="project-dns">
+                        <b>Dominios</b>
+                        {item.applicationUrl && (
+                          <a href={item.applicationUrl}>{new URL(item.applicationUrl).host}</a>
+                        )}
+                        <button
+                          type="button"
+                          className="secondary"
+                          onClick={() => {
+                            history.replaceState(null, "", "#dominios?project=" + item.name);
+                            window.dispatchEvent(new Event("assign-domain"));
+                          }}
+                        >
+                          Asignar dominio
+                        </button>
+                      </div>
+                    )}
                     {item.native && (
                       <>
                         <strong>Docker Compose</strong>
@@ -337,12 +351,15 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
                         <small>/mnt/private-storage/deployments/{item.native.folder}</small>
                       </>
                     )}
-                    {Object.entries(item.images).map(([name, reference]) => (
-                      <div key={name}>
-                        <strong>{name}</strong> ·{" "}
-                        <small title={reference}>{reference.slice(0, 52)}</small>
-                      </div>
-                    ))}
+                    <details>
+                      <summary>Servicios ({Object.keys(item.images).length})</summary>
+                      {Object.entries(item.images).map(([name, reference]) => (
+                        <div key={name}>
+                          <strong>{name}</strong> ·{" "}
+                          <small title={reference}>{reference.slice(0, 52)}</small>
+                        </div>
+                      ))}
+                    </details>
                   </td>
                   <td>
                     <div className="toolbar">
@@ -423,10 +440,11 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
                               }
                               aria-label={`${label} ${item.name}`}
                               title={
-                                item.native&&item.status==="failed"&&id==="start"?"Reintentar instalación o inicio":
-                                item.native && item.status === "retired" && id === "start"
-                                  ? "Recuperar instalación con sus datos"
-                                  : label
+                                item.native && item.status === "failed" && id === "start"
+                                  ? "Reintentar instalación o inicio"
+                                  : item.native && item.status === "retired" && id === "start"
+                                    ? "Recuperar instalación con sus datos"
+                                    : label
                               }
                               onClick={() => {
                                 if (id === "update" && item.source) {

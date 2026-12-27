@@ -1,7 +1,8 @@
-import { parseDocument } from "yaml";
+﻿import { parseDocument } from "yaml";
 import { z } from "zod";
 import { analyzeServices, inventory } from "./analysis.js";
-import { composePath, type NewDeployment, service, serviceName } from "./contracts.js";
+import { analyzeProject } from "./compose-review.js";
+import { composePath, type NewDeployment, runtimeKey, service, serviceName } from "./contracts.js";
 
 const ownerName = /^[a-z\d](?:[a-z\d-]{0,37}[a-z\d])?$/i;
 const repositoryName = /^[a-z\d_.-]{1,100}$/i;
@@ -367,6 +368,9 @@ export async function inspectRepository(input: z.infer<typeof repositoryInput>, 
       ) ?? files[0]);
   if (source.file && !selected) throw new Error("El archivo elegido no pertenece a esta revisión.");
   const info = {
+    unsafeTree: result.tree.some(
+      (entry) => entry.type !== "tree" && !/^100(?:644|755)$/.test(entry.mode),
+    ),
     ...inventory(regular.map((i) => i.path)),
     repository: `https://github.com/${source.owner}/${source.repository}`,
     reference: ref,
@@ -383,52 +387,73 @@ export async function inspectRepository(input: z.infer<typeof repositoryInput>, 
     .parse(await request(`${base}/git/blobs/${selected.sha}`));
   const raw = Buffer.from(blob.content, "base64");
   if (raw.length !== selected.size) throw Error("El tamaño del archivo no corresponde a la revisión.");
-  const review = reviewCompose(raw.toString("utf8"));
-  if (review.volumes.some((v) => !serviceName.safeParse(v.source).success))
-    review.blockers.push("Los nombres de volumen necesitan una ruta administrada compatible.");
-  if (
-    regular.some((entry) => /^(?:docker-)?compose[.-]override\.ya?ml$/i.test(entry.path)) &&
-    /^(?:docker-)?compose\.ya?ml$/i.test(selected.path)
-  )
-    review.blockers.push(
-      "Hay una sobreescritura automática de Compose. Revisa las diferencias antes de combinar archivos.",
-    );
-  if (review.variables.length > 100) throw Error("La revisión excede el límite de variables.");
-  if (review.services.some((s) => s.name.length > 48))
-    throw Error("El nombre de servicio supera el límite de revisión.");
-  if (!source.file && /(?:\.|-)(?:override|local|dev|test)\./i.test(selected.path))
-    review.blockers.push("Es una variante. Comprueba qué definición base necesita.");
-  const inputs = [
+  function blocked(message:string){
+    return {...info,review:{...analyzeServices([]),blockers:[message],services:[],variables:[],details:[],volumes:[],bindings:{}}}
+  }
+  if(info.unsafeTree)return blocked("La revisión incluye enlaces o submódulos sin verificar.")
+  let project:ReturnType<typeof analyzeProject>
+  try{project=analyzeProject(raw.toString("utf8"))}catch(cause){
+    const why=cause instanceof z.ZodError?"Revisa la opción "+cause.issues[0]?.path.join("."):cause instanceof Error?cause.message:"Definición no admitida."
+    return blocked(why)
+  }
+
+  const diagnostic = reviewCompose(raw.toString("utf8"));
+  for (const path of [
     ...info.examples.slice(0, 2),
     ...info.dockerfiles.slice(0, 3),
     ...info.documentation.slice(0, 2),
-  ]
-    .map((path) => regular.find((entry) => entry.path === path))
-    .filter((entry) => entry !== undefined);
-  for (const example of inputs) {
-    if (!example.size || example.size > maxFileSize) continue;
-    const sample = z
-      .object({ encoding: z.literal("base64"), content: z.string() })
-      .parse(await request(base + "/git/blobs/" + example.sha));
-    for (const line of Buffer.from(sample.content, "base64").toString("utf8").split("\n")) {
-      const docker = info.dockerfiles.includes(example.path);
-      const docs = info.documentation.includes(example.path);
-      const name = (
-        docker
-          ? /^\s*ARG\s+([A-Z_][A-Z0-9_]{0,95})(?:=|\s|$)/i
-          : docs
-            ? /^\s*\|\s*`?([A-Z_][A-Z0-9_]{1,95})`?\s*\|/
-            : /^\s*(?:export\s+)?([A-Z_][A-Z0-9_]{0,95})\s*=/
-      ).exec(line)?.[1];
-      if (name && !review.variables.some((v) => v.name === name) && review.variables.length < 100)
-        review.variables.push({
-          name,
-          required: false,
-          secret: true,
-          uses: [docker ? "Compilación · " + example.path : example.path],
-        });
+  ]) {
+    const sample = regular.find((e) => e.path === path);
+    if (!sample?.size || sample.size > maxFileSize) continue;
+    const blob = z
+      .object({ content: z.string(), encoding: z.literal("base64") })
+      .parse(await request(base + "/git/blobs/" + sample.sha));
+    for (const line of Buffer.from(blob.content, "base64").toString("utf8").split("\n")) {
+      const name = /^\s*(?:ARG |export |\|\s*\x60?)?([A-Z_][A-Z_0-9]{1,94})(?:=|\x60?\s*\||$)/.exec(
+        line,
+      )?.[1];
+      if (
+        name &&
+        project.variables.length < 48 &&
+        !project.variables.some((v) => v.name === name) &&
+        runtimeKey.safeParse(name).success
+      )
+        project.variables.push({ name, uses: [path], required: false, secret: true });
     }
   }
-
-  return { ...info, review };
+  const review = {
+    ...diagnostic,
+    blockers: [] as string[],
+    bindings: { ...project.bindings, ...diagnostic.bindings },
+    variables: project.variables,
+    volumes: project.mounts,
+    details: Object.entries(project.model.services).map(([name, value]) => ({
+      service: name,
+      database: false,
+      ports: project.entries.filter((e) => e.service === name).map((e) => String(e.target)),
+      dependsOn: [],
+      args: [],
+      profiles: (value as { profiles?: string[] }).profiles ?? [],
+      healthcheck: Boolean((value as { healthcheck?: unknown }).healthcheck),
+    })),
+    services: Object.entries(project.model.services).map(([name, value]) => ({
+      name,
+      build: Boolean((value as { build?: unknown }).build),
+      image:
+        diagnostic.services.find((s) => s.name === name)?.image ??
+        (value as { image?: string }).image ??
+        null,
+    })),
+  };
+  return {
+    ...info,
+    review,
+    compose: {
+      digest: project.digest,
+      profiles: project.profiles,
+      entries: project.entries,
+      tasks: project.tasks,
+      plan: project.plan,
+    },
+  };
 }

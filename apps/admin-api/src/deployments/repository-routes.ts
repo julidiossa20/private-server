@@ -4,8 +4,8 @@ import type { Express } from "express";
 import { z } from "zod";
 import type { createVault } from "../secrets.js";
 import { registeredStorage } from "../storage.js";
+import { selection } from "./compose-review.js";
 import { deploymentName, runtimeKey, runtimeValues, serviceName } from "./contracts.js";
-import { approvedProject } from "./project.js";
 import { runnerProxy, transferSource } from "./proxy.js";
 import { inspectRepository, parseRepository, repositoryInput, reviewCompose } from "./repository.js";
 
@@ -19,6 +19,7 @@ const acceptPlan = z.strictObject({
   folder: deploymentName.optional(),
   expectedUuid: z.string().uuid().optional(),
   drafts: z.enum(["test", "development", "production"]).optional(),
+  compose: selection.optional(),
   extra: z
     .array(z.strictObject({ service: serviceName, name: runtimeKey }))
     .max(12)
@@ -27,46 +28,6 @@ const acceptPlan = z.strictObject({
   values: runtimeValues.default({}),
 });
 
-async function inspectApproved(input: z.infer<typeof repositoryInput>) {
-  const parsed = parseRepository(input);
-  const ref = parsed.revision;
-  if (!ref) return;
-  const slug = parsed.owner + "/" + parsed.repository;
-  const options = { signal: AbortSignal.timeout(20000), redirect: "error" as const };
-  const atom = await fetch(
-    "https://github.com/" +
-      slug +
-      "/commits/" +
-      ref.split("/").map(encodeURIComponent).join("/") +
-      ".atom",
-    options,
-  );
-  if (!atom.ok) return;
-  const commit = /<id>tag:github.com,2008:Grit::Commit\/([0-9a-f]{40})<\/id>/.exec(
-    await atom.text(),
-  )?.[1];
-  if (!commit) return;
-  const repository = "https://github.com/" + slug;
-  const file = input.file ?? "docker-compose.prod.yml";
-  const policy = await approvedProject({ repository, reference: ref, commit, file });
-  if (!policy?.archive) return;
-  const yml = await fetch(
-    "https://raw.githubusercontent.com/" + slug + "/" + commit + "/" + file,
-    options,
-  );
-  if (!yml.ok) throw Error("Falta el documento de la revisión aprobada.");
-  return {
-    repository,
-    reference: ref,
-    commit,
-    files: [file],
-    file,
-    review: reviewCompose(await yml.text()),
-    documentation: [] as string[],
-    dockerfiles: [] as string[],
-    examples: [] as string[],
-  };
-}
 export function registerRepositoryRoutes(
   app: Express,
   database: DatabaseSync,
@@ -98,40 +59,9 @@ export function registerRepositoryRoutes(
     }
     inspecting = true;
     try {
-      let inspection =
-        (await inspectApproved(input.data).catch(() => undefined)) ??
-        (await inspectRepository(input.data));
-      if (!input.data.file) {
-        const approved = inspection.files.find((f) => /^(?:docker-)?compose\.prod\.ya?ml$/i.test(f));
-        if (
-          approved &&
-          approved !== inspection.file &&
-          (await approvedProject({ ...inspection, file: approved }))
-        )
-          inspection = await inspectRepository({
-            ...input.data,
-            file: approved,
-            revision: inspection.commit,
-          }).then((result) => ({ ...result, reference: inspection.reference }));
-      }
+      const inspection = await inspectRepository(input.data);
       collect();
       let plan: string | undefined;
-      const native =
-        inspection.file && inspection.review
-          ? await approvedProject({ ...inspection, file: inspection.file })
-          : undefined;
-      if (native && inspection.review) {
-        inspection.review.blockers = [];
-        inspection.review.variables = inspection.review.variables.filter((v) =>
-          native.generated.includes(v.name),
-        );
-        for (const v of inspection.review.variables) {
-          if (Object.hasOwn(native.defaults, v.name)) {
-            v.required = false;
-            if (!v.secret) v.fallback = native.defaults[v.name];
-          }
-        }
-      }
       if (inspection.review && !inspection.review.blockers.length && inspection.file) {
         if (plans.size >= 24) {
           response.status(429).json({ error: "Hay demasiadas revisiones pendientes." });
@@ -146,7 +76,7 @@ export function registerRepositoryRoutes(
       }
       response.json({
         ...inspection,
-        native: native ? { name: native.name, profiles: native.profiles } : undefined,
+        native: "compose" in inspection?inspection.compose:undefined,
         review: inspection.review
           ? {
               variables: inspection.review.variables,
@@ -173,7 +103,7 @@ export function registerRepositoryRoutes(
       inspecting = false;
     }
   });
-  const forward = runnerProxy(database, true);
+
   const preflight = runnerProxy(database, true, false, false, true);
   app.post(["/api/repositories/deploy", "/api/repositories/validate"], async (request, response) => {
     const validation = request.path.endsWith("/validate");
@@ -219,17 +149,18 @@ export function registerRepositoryRoutes(
       response.status(409).json({ error: "Esta revisión necesita revisión manual." });
       return;
     }
+    if (!inspection.file)
+      return response.status(409).json({ field: "file", error: "Selecciona un documento." });
     const source = {
       repository: inspection.repository,
       reference: inspection.reference,
       commit: inspection.commit,
       file: inspection.file,
     };
-    const policy = source.file ? await approvedProject({ ...source, file: source.file }) : undefined;
     const check = () => {
       request.body = {
         name: input.data.name,
-        port: policy?.port,
+
         replaceCommit: input.data.replaceCommit,
         folder: step === 2 ? input.data.folder : undefined,
         expectedUuid: step === 2 ? input.data.expectedUuid : undefined,
@@ -237,9 +168,21 @@ export function registerRepositoryRoutes(
       return preflight(request, response);
     };
     const invalid = (field: string, error: string) => response.status(400).json({ field, error });
-    if (policy) {
+    if ("compose" in inspection&&inspection.compose) {
+      const choices = input.data.compose ?? {};
+      if (
+        choices.web &&
+        !inspection.compose.entries.some(
+          (e) => e.service === choices.web?.service && e.target === choices.web.target,
+        )
+      )
+        return invalid("file", "La entrada web no pertenece al proyecto.");
+      if (choices.profiles?.some((p) => !inspection.compose.profiles.includes(p)))
+        return invalid("file", "Selecciona perfiles declarados.");
+      if (choices.tasks?.some((t) => !inspection.review?.services.some((s) => s.name === t)))
+        return invalid("file", "Tarea no declarada.");
       for (const [key, val] of Object.entries(input.data.values)) {
-        if (!policy.generated.includes(key))
+        if (!inspection.review.variables.some((v) => v.name === key))
           return invalid("values." + key, "Esta variable no pertenece al contrato autorizado.");
         if (val.includes("@secret:")) return invalid("values." + key, "Ese marcador está reservado.");
       }
@@ -253,16 +196,20 @@ export function registerRepositoryRoutes(
       if (!input.data.folder) return invalid("folder", "Indica la carpeta persistente.");
       if (!input.data.expectedUuid) return invalid("expectedUuid", "Selecciona un volumen operativo.");
       if (step === 2) return check();
-      if (policy.archive && !input.data.replaceCommit) {
-        try {
-          await transferSource(source.repository, source.commit);
-        } catch {
-          response.status(409).json({
-            field: "revision",
-            error: "No se pudo verificar el archivo de la revisión en el disco externo.",
-          });
-          return;
-        }
+      try {
+        await transferSource(
+          source.repository,
+          source.commit,
+          inspection.file,
+          inspection.compose.digest,
+          input.data.expectedUuid,
+        );
+      } catch {
+        response.status(409).json({
+          field: "revision",
+          error: "No se pudo verificar el archivo de la revisión en el disco externo.",
+        });
+        return;
       }
       plans.delete(input.data.plan);
       request.body = {
@@ -272,120 +219,12 @@ export function registerRepositoryRoutes(
         expectedUuid: input.data.expectedUuid,
         source,
         values: input.data.values,
+        compose: input.data.compose ?? {},
+        digest: inspection.compose.digest,
         confirmed: true,
       };
       return runnerProxy(database, true, false, true)(request, response);
     }
-    const values = input.data.values;
-    const runtime: Record<string, Record<string, string>> = {};
-    if (input.data.drafts && !vault) {
-      response.status(409).json({ error: "El almacén de variables no está disponible." });
-      return;
-    }
-    const scope = input.data.drafts ? input.data.drafts + "-" + input.data.name : undefined;
-    const read = (key: string) =>
-      values[key] ?? (scope ? vault?.readForExecutor(scope, key) : undefined);
-    for (const service of inspection.review.deployableServices) {
-      const env: Record<string, string> = {};
-      for (const key of Object.keys(inspection.review.bindings[service.name] ?? {})) {
-        const variable = inspection.review.variables.find((v) => v.name === key);
-        const value = read(key) ?? variable?.fallback;
-        if (
-          (!value?.trim() || (key === "POSTGRES_PASSWORD" && !read(key)?.trim())) &&
-          (variable?.required || key === "POSTGRES_PASSWORD")
-        ) {
-          response.status(400).json({ field: "values." + key, error: "Falta completar " + key });
-          return;
-        }
-        if (value !== undefined) env[key] = value;
-      }
-      runtime[service.name] = env;
-    }
-    for (const entry of input.data.extra) {
-      const env = runtime[entry.service];
-      const value = read(entry.name);
-      if (
-        !Object.hasOwn(runtime, entry.service) ||
-        !env ||
-        Object.hasOwn(env, entry.name) ||
-        inspection.review.variables.some((v) => v.name === entry.name) ||
-        inspection.review.volumes.some((v) => v.service === entry.service && v.target !== "/data") ||
-        value === undefined
-      ) {
-        response.status(400).json({ error: "Revisa la variable adicional y el servicio seleccionado." });
-        return;
-      }
-      env[entry.name] = value;
-    }
-    if (Object.values(runtime).some((env) => !runtimeValues.safeParse(env).success)) {
-      response.status(400).json({ error: "Las variables de ejecución no son válidas." });
-      return;
-    }
-    if (
-      Object.keys(values).some((key) => !Object.values(runtime).some((env) => Object.hasOwn(env, key)))
-    ) {
-      response.status(400).json({ error: "La variable no pertenece al plan." });
-      return;
-    }
-    if (
-      Object.values(runtime).some((env) => Object.keys(env).length > 48) ||
-      Buffer.byteLength(JSON.stringify(runtime)) > 12000
-    ) {
-      response.status(400).json({ error: "Las variables superan el límite del ejecutor." });
-      return;
-    }
-    if (step === 1) return check();
-    if (inspection.review.volumes.length && !input.data.folder)
-      return invalid("folder", "La carpeta es obligatoria.");
-    if (step === 2) return check();
-    const disk = inspection.review.volumes.length ? await registeredStorage() : undefined;
-    if (
-      disk &&
-      (!disk.uuid ||
-        disk.uuid !== input.data.expectedUuid ||
-        disk.state !== "operativo" ||
-        disk.path !== "/mnt/private-storage")
-    ) {
-      response.status(409).json({
-        field: "expectedUuid",
-        error: "Almacenamiento no disponible. El despliegue no se ha iniciado para proteger sus datos.",
-      });
-      return;
-    }
-    if (plans.get(input.data.plan) !== item || item.expires < Date.now()) {
-      response.status(409).json({ error: "Analiza de nuevo el proyecto." });
-      return;
-    }
-    plans.delete(input.data.plan);
-    request.body = {
-      name: input.data.name,
-      replaceCommit: input.data.replaceCommit,
-      services: inspection.review.deployableServices,
-      runtime,
-      storage: disk ? "external" : "ephemeral",
-      ...(disk
-        ? {
-            data: {
-              id: randomUUID(),
-              root: disk.path,
-              uuid: disk.uuid,
-              folder: input.data.folder ?? input.data.name,
-              volumes: inspection.review.volumes.map((v) => ({
-                service: v.service,
-                target: v.target,
-                folder: v.source,
-              })),
-            },
-          }
-        : {}),
-      confirmed: true,
-      source: {
-        repository: inspection.repository,
-        reference: inspection.reference,
-        commit: inspection.commit,
-        file: inspection.file,
-      },
-    };
-    forward(request, response);
+    return invalid("file", "Falta una revisión de Compose válida.");
   });
 }

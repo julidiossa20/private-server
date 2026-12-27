@@ -1,6 +1,6 @@
 ﻿import { execFile } from "node:child_process";
 import { randomBytes, X509Certificate } from "node:crypto";
-import { readdir, readFile, rename, writeFile } from "node:fs/promises";
+import { readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
@@ -19,6 +19,8 @@ export const publishDomain = z.strictObject({
   host: privateName,
   project: deploymentName,
   confirmed: z.literal(true),
+  action: z.enum(["assign", "renew", "remove", "edit"]).default("assign"),
+  previous: privateName.optional(),
 });
 const read = (file: string) => readFile(file, "utf8");
 const run = (options: string[]) => execute("/usr/bin/openssl", options, { timeout: 16000 });
@@ -38,6 +40,55 @@ export async function publishedRoutes() {
   }
   return servers;
 }
+export async function sitePolicy() {
+  const config = await read("/etc/private-server/nginx.conf");
+  const panel = config.split(/\bserver\s*\{/).find((block) => /listen\s+[\d.]+:443\s+ssl;/.test(block));
+  if (!panel) return;
+  const ip = /listen\s+([\d.]+):443\s+ssl;/.exec(panel)?.[1];
+  const lan = Array.from(
+    panel.matchAll(/^\s*allow ((?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)[\d.]+\/\d+);/gm),
+    (match) => "allow " + match[1] + ";",
+  ).join("\n");
+  if (!ip || !lan || !panel.includes("deny all;")) return;
+  return { ip, lan };
+}
+export async function webRoute(port: number) {
+  const routes = await publishedRoutes();
+  const existing = routes.get(port);
+  if (existing) return existing;
+  const local = await sitePolicy();
+  if (!local || !Number.isInteger(port) || port < 20000 || port > 49999) return;
+  return { ...local, upstream: port };
+}
+export function describe(cert: X509Certificate) {
+  const days = Math.ceil((Date.parse(cert.validTo) - Date.now()) / 86400000);
+  return {
+    days,
+    issued: cert.validFrom,
+    expiry: cert.validTo,
+    issuer: cert.issuer,
+    cn: cert.subject,
+    san: cert.subjectAltName ?? "",
+    serial: cert.serialNumber,
+    fingerprint: cert.fingerprint256,
+    certificate: cert.toString(),
+    valid: Date.parse(cert.validFrom) <= Date.now() && Date.parse(cert.validTo) > Date.now(),
+  };
+}
+export async function auditDomain(host: string, project: string, action: string) {
+  const event = JSON.stringify({ host, project, action, at: new Date().toISOString() }) + "\n";
+  await writeFile(join(base, "operations.ndjson"), event, { flag: "a", mode: 0o600 });
+}
+export async function domainHistory() {
+  const logs = await read(join(base, "operations.ndjson")).catch(() => "");
+  return logs
+    .trim()
+    .split("\n")
+    .filter(Boolean)
+    .slice(-200)
+    .reverse()
+    .map((line) => JSON.parse(line));
+}
 export async function installedDomains() {
   const files = await readdir(base).catch(() => [] as string[]);
   const results = [];
@@ -53,9 +104,8 @@ export async function installedDomains() {
       host: host.data,
       project,
       ip,
-      expiry: cert.validTo,
-      fingerprint: cert.fingerprint256,
-      certificate: cert.toString(),
+      ...describe(cert),
+      proxy: true,
     });
   }
   return results;
@@ -72,7 +122,7 @@ export async function suspendDomains(project: string) {
   await reload();
 }
 export async function issueDomain(host: string, project: string, port: number) {
-  const route = (await publishedRoutes()).get(port);
+  const route = await webRoute(port);
   if (
     !route ||
     ["private-server.lan", "private-server.internal", "private-server.home.arpa"].includes(host) ||
@@ -156,10 +206,17 @@ server {
 }`;
   const tmp = path + "-" + random + ".next";
   await writeFile(tmp, conf, { mode: 0o600, flag: "wx" });
-  await rename(tmp, file);
+  const pending = join(base, "verify.next");
+  await writeFile(
+    pending,
+    JSON.stringify({ ip, host, fingerprint: new X509Certificate(await read(pub)).fingerprint256 }),
+    { flag: "wx", mode: 0o600 },
+  );
   try {
+    await rename(tmp, file);
     await reload();
   } catch (err) {
+    await unlink(pending);
     if (current) {
       await writeFile(tmp, current, { mode: 0o600 });
       await rename(tmp, file);
@@ -167,10 +224,25 @@ server {
     await reload().catch(() => undefined);
     throw err;
   }
+  await unlink(pending);
   await writeFile(path + ".crt", await read(pub), { mode: 0o600 });
   return route;
 }
 export async function certificateAuthority() {
   const ca = new X509Certificate(await read(join(base, "authority.crt")));
-  return { certificate: ca.toString(), fingerprint: ca.fingerprint256 };
+  return describe(ca);
+}
+export async function removeDomain(host: string, project: string) {
+  const file = join(base, privateName.parse(host) + ".conf");
+  if (!(await read(file)).startsWith("# " + deploymentName.parse(project) + "\n"))
+    throw Error("Ocupado");
+  const old = file + "-" + randomBytes(8).toString("hex") + ".retired";
+  await rename(file, old);
+  try {
+    await reload();
+  } catch (cause) {
+    await rename(old, file);
+    await reload();
+    throw cause;
+  }
 }

@@ -1,5 +1,5 @@
 ﻿import { execFile } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomUUID, X509Certificate } from "node:crypto";
 import { chmod, lstat, mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -21,15 +21,20 @@ import {
   serviceName,
 } from "./contracts.js";
 import {
+  auditDomain,
   certificateAuthority,
+  describe,
+  domainHistory,
   installedDomains,
   issueDomain,
   publishDomain,
   publishedRoutes,
+  removeDomain,
+  sitePolicy,
   suspendDomains,
 } from "./domains.js";
 import { checkWriteAccess, ensureData, storageError, volumeOptions } from "./mounts.js";
-import { nativeRequest, projectOperation, saveProject, stageSource } from "./project.js";
+import { nativeRequest, projectOperation, saveProject, stageSource, upgradeProject } from "./project.js";
 
 const exec = promisify(execFile);
 const state = "/srv/private-server/testing/executor";
@@ -332,7 +337,22 @@ export async function restorePersistent() {
   const names = await readdir(state);
   for (const name of names.filter((n) => deploymentName.safeParse(n).success)) {
     const item = await load(name).catch(() => undefined);
+    if (item?.native && item.status === "installing") {
+      await reportEvent(
+        name,
+        "Operación interrumpida · Revisa los pasos y elige Iniciar para continuar.",
+      );
+      await publish(name, "state.json", { ...item, status: "interrupted" });
+      continue;
+    }
     if (item?.native && item.status === "running") {
+      const current = await docker([
+        "ps",
+        "--filter",
+        "label=com.docker.compose.project=ps-" + name,
+        "--quiet",
+      ]);
+      if (current.trim()) continue;
       await runOperation(item, () => projectOperation(directory(name), "start"), "running");
       continue;
     }
@@ -381,12 +401,41 @@ export function createRunner() {
   const app = express();
   app.disable("x-powered-by");
   app.use(express.json({ limit: "16kb" }));
+  async function renew() {
+    if (working.size || accepting) return;
+    accepting = true;
+    try {
+      for (const d of await installedDomains()) {
+        if (d.days > 30) continue;
+        try {
+          const item = await load(d.project);
+          if (!item.native?.port || item.status === "retired") continue;
+          await issueDomain(d.host, d.project, item.native.port);
+          await auditDomain(d.host, d.project, "Renovación automática");
+        } catch {
+          await auditDomain(d.host, d.project, "Error de renovación");
+        }
+      }
+    } finally {
+      accepting = false;
+    }
+  }
+  const scheduled = () =>
+    void renew().catch(() => console.error("No se pudo comprobar el vencimiento HTTPS"));
+  setTimeout(scheduled, 90000).unref();
+  setInterval(scheduled, 86400000).unref();
   app.get("/deployments/domains/inventory", async (_req, res) => {
-    const routes = await publishedRoutes();
-    const address = Array.from(routes.values())[0]?.ip;
+    const address = (await sitePolicy())?.ip;
     const authority = await certificateAuthority().catch(() => undefined);
     const domains = await installedDomains();
-    return res.json({ domains, address, authority });
+    const panel = new X509Certificate(await readFile("/etc/private-server/tls/server.crt"));
+    return res.json({
+      domains,
+      address,
+      authority,
+      history: await domainHistory(),
+      panel: { host: "private-server.lan", ...describe(panel) },
+    });
   });
   app.post("/deployments/domains/publish", async (req, res) => {
     const payload = publishDomain.safeParse(req.body);
@@ -398,9 +447,27 @@ export function createRunner() {
     if (working.size || accepting)
       return res.status(409).json({ error: "Espera a que termine el despliegue." });
     accepting = true;
-    const { host, project } = payload.data;
+    const { host, project, action, previous } = payload.data;
     try {
       const item = await load(project);
+      const domains = await installedDomains();
+      const current = domains.find((d) => d.host === host);
+      if (action === "remove") {
+        if (current?.project !== project)
+          return res.status(409).json({ error: "El dominio no pertenece a esta aplicación." });
+        await removeDomain(host, project);
+        await auditDomain(host, project, "Retirado");
+        return res.json({ host, project });
+      }
+      if (action === "renew" && current?.project !== project)
+        return res.status(409).json({ error: "Selecciona un dominio publicado." });
+      if (
+        action === "edit" &&
+        (!previous ||
+          previous === host ||
+          !domains.some((d) => d.host === previous && d.project === project))
+      )
+        return res.status(409).json({ field: "host", error: "Elige otro nombre para el dominio." });
       if (
         !item.native?.port ||
         item.status !== "running" ||
@@ -411,7 +478,7 @@ export function createRunner() {
         return res.status(409).json({ field: "project", error: "Elige un proyecto web en marcha." });
       if (
         ["private-server.lan", "private-server.home.arpa", "private-server.internal"].includes(host) ||
-        (await installedDomains()).some((d) => d.host === host && d.project !== project)
+        (current && (current.project !== project || action !== "renew"))
       )
         return res
           .status(409)
@@ -420,23 +487,38 @@ export function createRunner() {
       const stored = nativeRequest.parse(JSON.parse(await readFile(join(dir, "project.json"), "utf8")));
       if (stored.name !== project) throw Error();
       const url = "https://" + host;
-      const before = stored.values.WEB_ORIGINS;
+      const originKey = stored.compose?.origins;
+      const before = originKey ? stored.values[originKey] : undefined;
       const alter = Boolean(before && !before.split(",").includes(url));
       if (alter) {
-        stored.values.WEB_ORIGINS = before + "," + url;
+        stored.values[originKey ?? ""] = before + "," + url;
         await publish(project, "project.json", stored);
       }
       try {
         if (alter) await nativeAction(project, "start");
         await issueDomain(host, project, item.native.port);
+        if (action === "edit" && previous) {
+          try {
+            await removeDomain(previous, project);
+          } catch (err) {
+            await removeDomain(host, project);
+            throw err;
+          }
+          await auditDomain(previous, project, "Sustituido");
+        }
       } catch (cause) {
         if (alter) {
-          stored.values.WEB_ORIGINS = before ?? "";
+          stored.values[originKey ?? ""] = before ?? "";
           await publish(project, "project.json", stored);
           await nativeAction(project, "start");
         }
         throw cause;
       }
+      await auditDomain(
+        host,
+        project,
+        action === "renew" ? "Renovado" : action === "edit" ? "Modificado" : "Publicado",
+      );
       await reportEvent(project, "Dominio publicado · " + host);
       return res.status(201).json({ host, project });
     } catch {
@@ -522,7 +604,7 @@ export function createRunner() {
       if (working.size || accepting || !Buffer.isBuffer(req.body)) return res.sendStatus(409);
       accepting = true;
       try {
-        await stageSource(req.params.commit, req.body);
+        await stageSource(req.params.commit, req.body, req.query);
         return res.sendStatus(204);
       } catch {
         return res.sendStatus(422);
@@ -596,16 +678,24 @@ export function createRunner() {
           previous.native.folder !== spec.folder ||
           previous.native.uuid !== spec.expectedUuid ||
           previous.source?.commit !== spec.replaceCommit ||
-          previous.source.commit !== spec.source.commit ||
           previous.source.file !== spec.source.file ||
-          previous.source.repository !== spec.source.repository ||
-          Object.keys(spec.values).length
+          previous.source.repository !== spec.source.repository
         )
           return res
             .status(409)
             .json({ error: "Comprueba la revisión, el montaje y las variables guardadas." });
         previous.operation = "update";
-        void runOperation(previous, () => nativeAction(spec.name, "update"), "running");
+        void runOperation(
+          previous,
+          async () => {
+            const updated = await upgradeProject(directory(spec.name), spec, (msg) =>
+              reportEvent(spec.name, msg),
+            );
+            previous.source = spec.source;
+            previous.native = { folder: spec.folder, uuid: spec.expectedUuid, port: updated.port };
+          },
+          "running",
+        );
         return res.status(202).json({ name: spec.name, status: "installing" });
       }
       if ((await readdir(state)).includes(spec.name))
@@ -646,6 +736,7 @@ export function createRunner() {
   app.get("/deployments", async (_request, response) => {
     const names = (await readdir(state)).filter((name) => deploymentName.safeParse(name).success);
     const urls = await publicationLinks();
+    const domains = await installedDomains();
     const entries = await Promise.all(
       names.map(async (name) => {
         try {
@@ -685,9 +776,14 @@ export function createRunner() {
                   item.status = "degraded";
               }
             }
+            const host = domains.find((d) => d.project === item.name)?.host;
             return {
               ...item,
-              applicationUrl: item.native.port ? urls.get(item.native.port) : undefined,
+              applicationUrl: host
+                ? "https://" + host + "/"
+                : item.native.port
+                  ? urls.get(item.native.port)
+                  : undefined,
               images,
               storageBlocked: disk.uuid !== item.native.uuid || disk.state !== "operativo",
             };
@@ -965,7 +1061,10 @@ export function createRunner() {
         const entry = await load(id);
         if (entry.status !== "retired")
           return response.status(409).json({ error: "Retira el despliegue primero." });
-        if (entry.native) await projectOperation(directory(id), "retire");
+        if (entry.native) {
+          await suspendDomains(id);
+          await projectOperation(directory(id), "retire");
+        }
         const projectName = entry.native ? "ps-" + id : project(id);
         if (
           (
@@ -995,7 +1094,9 @@ export function createRunner() {
       if (item?.native) {
         const op = action.data.operation;
         if (op === "update" || (item.status === "retired" && op !== "start"))
-          return response.status(409).json({ error: "Se necesita una nueva revisión aprobada." });
+          return response
+            .status(409)
+            .json({ error: "Analiza y confirma la revisión desde Actualizar." });
         const incomplete =
           ["failed", "interrupted"].includes(item.status) &&
           !(await readFile(join(directory(item.name), "persistent.json"), "utf8").catch(

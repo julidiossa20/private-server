@@ -130,6 +130,30 @@ mv -T "$generated" "$config/nginx.conf"
 for unit in private-server-api.service private-server-nginx.service private-server-executor.service; do
     install -m 0644 "$target/infrastructure/systemd/$unit" "/etc/systemd/system/$unit"
 done
+# Preserve immutable launch settings of instances installed by the previous executor.
+"$root/runtime/node" --input-type=module - "$root/testing/executor" <<'NODE'
+import {readdir,readFile,writeFile,access} from "node:fs/promises"
+import {join} from "node:path"
+const base=process.argv[2]
+for(const id of await readdir(base).catch(()=>[])){
+ if(!/^[a-z][a-z0-9-]{1,30}[a-z0-9]$/.test(id))continue
+ const dir=join(base,id)
+ const existing=join(dir,"installed-contract.json")
+ const data=await readFile(join(dir,"project.json"),"utf8").catch(()=>undefined)
+ if(!data||await access(existing).then(()=>true,()=>false))continue
+ const spec=JSON.parse(data)
+ if(spec.digest||spec.name!==id||!/^[a-f0-9]{40}$/.test(spec.source?.commit))continue
+ for(const suffix of ["-"+id,""]){
+   const path="/etc/private-server/projects/"+spec.source.commit+suffix+".json"
+   const data=await readFile(path,"utf8").catch(()=>undefined)
+   if(!data)continue
+   const policy=JSON.parse(data)
+   if(policy.repository!==spec.source.repository||policy.file!==spec.source.file)continue
+   await writeFile(existing,data,{flag:"wx",mode:0o600})
+   break
+ }
+}
+NODE
 previous=$(readlink "$root/current" || :)
 next=$(mktemp -d "$root/.switch.XXXXXXXX")
 ln -s "$target" "$next/current"

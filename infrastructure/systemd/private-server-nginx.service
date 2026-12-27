@@ -1,4 +1,4 @@
-[Unit]
+﻿[Unit]
 Description=Private Server private HTTPS reverse proxy
 Wants=network-online.target private-server-api.service
 After=network-online.target private-server-api.service
@@ -9,6 +9,7 @@ ExecStartPre=/usr/sbin/nginx -t -q -c /etc/private-server/nginx.conf
 ExecStart=/usr/sbin/nginx -c /etc/private-server/nginx.conf
 ExecReload=/usr/sbin/nginx -t -q -c /etc/private-server/nginx.conf
 ExecReload=/bin/kill -s HUP $MAINPID
+ExecReload=/srv/private-server/runtime/node /srv/private-server/current/infrastructure/nginx/check-route.mjs
 Restart=on-failure
 RestartSec=10
 MemoryMax=90M

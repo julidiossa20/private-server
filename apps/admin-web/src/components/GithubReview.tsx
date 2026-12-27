@@ -2,13 +2,14 @@
 import { ApiError, api } from "../services/api";
 
 import {
-  type FieldErrors,
-  repositoryErrors,
   configurationErrors,
-  storageErrors,
+  type FieldErrors,
   fieldStep,
+  repositoryErrors,
+  storageErrors,
 } from "./wizardValidation";
 import "../styles/wizard-fields.css";
+
 type Disk = {
   state: string;
   path?: string;
@@ -26,7 +27,13 @@ type Inspection = {
   examples: string[];
   files: string[];
   file: string | null;
-  native?: { name: string; profiles: string[] };
+  native?: {
+    digest: string;
+    profiles: string[];
+    entries: { service: string; target: number }[];
+    tasks: string[];
+    plan: { profiles: string[]; web?: { service: string; target: number }; origins?: string };
+  };
   plan?: string;
   review: {
     services: { name: string; image: string | null; build: boolean }[];
@@ -142,6 +149,10 @@ export function GithubReview({
   const [scope, setScope] = useState("");
   const [extra, setExtra] = useState<{ name: string; service: string }[]>([]);
   const [folder, setFolder] = useState("");
+  const [profiles, setProfiles] = useState<string[]>([]);
+  const [tasks, setTasks] = useState<string[]>([]);
+  const [entry, setEntry] = useState("");
+  const [origins, setOrigins] = useState("");
   const [name, setName] = useState(installed?.name ?? "");
   const [values, setValues] = useState<Record<string, string>>({});
   const [inspection, setInspection] = useState<Inspection>();
@@ -174,9 +185,7 @@ export function GithubReview({
         setScope("");
         setFolder("");
       }
-      if (installed?.folder && (!next.native || next.commit !== installed.commit))
-        throw Error("La nueva revisión requiere aprobación.");
-      if (installed && !next.native && next.commit === installed.commit)
+      if (installed && next.commit === installed.commit)
         throw Error("La revisión propuesta ya está instalada.");
       if (installed && next.file !== installed.file)
         throw Error("La nueva revisión requiere otro archivo Compose.");
@@ -203,7 +212,23 @@ export function GithubReview({
             : ("app-" + (suggestion || "demo")).slice(0, 32),
         );
       }
-      if (next.native) setName(next.native.name);
+      setProfiles(next.native?.plan.profiles ?? []);
+      setTasks(next.native?.tasks ?? []);
+      setEntry(
+        String(
+          next.native?.entries.findIndex(
+            (e) =>
+              e.service === next.native?.plan.web?.service && e.target === next.native?.plan.web?.target,
+          ) === -1
+            ? 0
+            : next.native?.entries.findIndex(
+                (e) =>
+                  e.service === next.native?.plan.web?.service &&
+                  e.target === next.native?.plan.web?.target,
+              ),
+        ),
+      );
+      setOrigins(next.native?.plan.origins ?? "");
       if (installed?.folder) setFolder(installed.folder);
       setStep(1);
     } catch (e) {
@@ -249,7 +274,7 @@ export function GithubReview({
       });
       if (Object.keys(errors).length) return fail(errors);
     }
-    if (step >= 2 && review.volumes.length) {
+    if (step >= 2 && (inspection.native || review.volumes.length)) {
       const errors = storageErrors(folder, selected, disk?.state);
       if (selected !== disk?.uuid)
         errors.expectedUuid = "El disco seleccionado ha cambiado. Verifica su identidad.";
@@ -266,8 +291,16 @@ export function GithubReview({
       extra,
       values,
       plan: inspection.plan,
-      folder: step >= 2 && review.volumes.length ? folder : undefined,
-      expectedUuid: step >= 2 && review.volumes.length ? selected : undefined,
+      compose: inspection.native
+        ? {
+            profiles,
+            tasks,
+            web: inspection.native.entries[Number(entry)] ?? null,
+            origins: origins || undefined,
+          }
+        : undefined,
+      folder: step >= 2 && (inspection.native || review.volumes.length) ? folder : undefined,
+      expectedUuid: step >= 2 && (inspection.native || review.volumes.length) ? selected : undefined,
     };
     setBusy(true);
     try {
@@ -277,7 +310,7 @@ export function GithubReview({
           headers,
           body: JSON.stringify({ ...payload, step }),
         });
-        if (step === 1 && review.volumes.length) {
+        if (step === 1 && (inspection.native || review.volumes.length)) {
           if (!folder) setFolder(name);
           await loadDisk();
         }
@@ -362,7 +395,7 @@ export function GithubReview({
                   readOnly={Boolean(installed)}
                   type="url"
                   required
-                  placeholder="https://github.com/julidiossa20/photos"
+                  placeholder="https://github.com/organizacion/proyecto"
                   value={url}
                   onChange={(e) => {
                     setUrl(e.target.value);
@@ -411,7 +444,71 @@ export function GithubReview({
                   </small>
                 )}
               </label>
-              <p>{inspection.native ? "Docker Compose · Revisión aprobada" : "Solo red interna"}</p>
+              {inspection.native && (
+                <fieldset className="compose-contract">
+                  <legend>Configuración Compose</legend>
+                  <label>
+                    Entrada web interna
+                    <select value={entry} onChange={(e) => setEntry(e.target.value)}>
+                      <option value="-1">Sin entrada web</option>
+                      {inspection.native.entries.map((s, i) => (
+                        <option key={s.service + s.target} value={i}>
+                          {s.service} · TCP {s.target}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Variable de orígenes HTTPS
+                    <select value={origins} onChange={(e) => setOrigins(e.target.value)}>
+                      <option value="">Gestionada por la aplicación</option>
+                      {review?.variables
+                        .filter((v) => !v.secret)
+                        .map((v) => (
+                          <option key={v.name}>{v.name}</option>
+                        ))}
+                    </select>
+                  </label>
+                  <strong>Perfiles</strong>
+                  {inspection.native.profiles.length === 0 && <small>Sin perfiles adicionales</small>}
+                  {inspection.native.profiles.map((profile) => (
+                    <label key={profile} className="confirmation">
+                      <input
+                        type="checkbox"
+                        checked={profiles.includes(profile)}
+                        onChange={(e) =>
+                          setProfiles(
+                            e.target.checked
+                              ? [...profiles, profile]
+                              : profiles.filter((p) => p !== profile),
+                          )
+                        }
+                      />
+                      {profile}
+                    </label>
+                  ))}
+                  <strong>Tareas previas en orden de ejecución</strong>
+                  {review?.services.map((s) => (
+                    <label className="confirmation" key={s.name}>
+                      <input
+                        type="checkbox"
+                        checked={tasks.includes(s.name)}
+                        onChange={(e) =>
+                          setTasks(
+                            e.target.checked ? [...tasks, s.name] : tasks.filter((t) => t !== s.name),
+                          )
+                        }
+                      />
+                      {s.name} · Debe finalizar correctamente
+                    </label>
+                  ))}
+                  <small>
+                    El resto de servicios activos deberán permanecer en marcha. Los puertos se asignan en
+                    el servidor.
+                  </small>
+                </fieldset>
+              )}
+              <p>{inspection.native ? "Docker Compose · Revisión para aprobar" : "Solo red interna"}</p>
               {review?.services.length ? (
                 <p>
                   {review.services.length} servicios · {review.volumes.length} montajes ·{" "}
@@ -474,7 +571,7 @@ export function GithubReview({
               {installed?.folder ? (
                 <p>
                   Se conservarán las variables y los datos. Compose volverá a crear los servicios de la
-                  revisión instalada.
+                  nueva revisión.
                 </p>
               ) : (
                 review?.variables.map((v) => {
@@ -672,15 +769,18 @@ export function GithubReview({
             <>
               <h3>Almacenamiento de la aplicación</h3>
               <label>
-                Ubicación de datos {review?.volumes.length ? <span className="mandatory">*</span> : null}
+                Ubicación de datos{" "}
+                {inspection?.native || review?.volumes.length ? (
+                  <span className="mandatory">*</span>
+                ) : null}
                 <select
                   {...field("expectedUuid")}
-                  required={Boolean(review?.volumes.length)}
-                  disabled={busy || !review?.volumes.length}
+                  required={Boolean(inspection?.native || review?.volumes.length)}
+                  disabled={busy || !(inspection?.native || review?.volumes.length)}
                   value={selected}
                   onChange={(e) => setSelected(e.target.value)}
                 >
-                  {review?.volumes.length ? (
+                  {inspection?.native || review?.volumes.length ? (
                     <>
                       <option value="">Selecciona un disco registrado</option>
                       {disk?.uuid && (
@@ -695,7 +795,7 @@ export function GithubReview({
                 </select>
                 {message("expectedUuid")}
               </label>
-              {Boolean(review?.volumes.length) && (
+              {Boolean(inspection?.native || review?.volumes.length) && (
                 <>
                   <button
                     type="button"
@@ -763,9 +863,14 @@ export function GithubReview({
               </p>
               <p>
                 {inspection.native
-                  ? "Docker Compose · " + inspection.native.profiles.join(", ")
+                  ? "Docker Compose · " +
+                    (profiles.join(", ") || "perfil predeterminado") +
+                    " · Tareas: " +
+                    (tasks.join(", ") || "ninguna") +
+                    " · " +
+                    (inspection.native.entries[Number(entry)]?.service ?? "sin entrada web")
                   : "Red interna"}{" "}
-                {review?.volumes.length
+                {inspection?.native || review?.volumes.length
                   ? disk?.path + "/deployments/" + (folder || name) + "/"
                   : "Datos temporales."}
               </p>

@@ -1,4 +1,4 @@
-import { z } from "zod";
+﻿import { z } from "zod";
 
 export const deploymentName = z.string().regex(/^[a-z][a-z0-9-]{1,30}[a-z0-9]$/);
 const image = z
@@ -19,7 +19,7 @@ export const runtimeKey = z
   .regex(/^[A-Z_][A-Z0-9_]{0,95}$/)
   .refine(
     (name) =>
-      !/^(?:LD_|NODE_OPTIONS|BASH_ENV|ENV$|PATH$|PGDATA|POSTGRES_HOST_AUTH_METHOD|DOCKER_|COMPOSE_|GIT_|HOME$|SHELLOPTS|PYTHONPATH|PERL5OPT|RUBYOPT)/.test(
+      !/^(?:LD_|BASH_FUNC_|DOCKER_|COMPOSE_|BUILDX_|BUILDKIT_|HTTP_PROXY$|HTTPS_PROXY$|ALL_PROXY$|NODE_OPTIONS|BASH_ENV|ENV$|PATH$|PGDATA|POSTGRES_HOST_AUTH_METHOD|DOCKER_|COMPOSE_|GIT_|HOME$|SHELLOPTS|PYTHONPATH|PERL5OPT|RUBYOPT)/.test(
         name,
       ),
   );

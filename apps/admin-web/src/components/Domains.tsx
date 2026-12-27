@@ -3,9 +3,26 @@ import { useEffect, useState } from "react";
 import { ApiError, api } from "../services/api";
 import "./domains.css";
 
-type PublicCert = { certificate: string; fingerprint: string };
-type Domain = PublicCert & { host: string; project: string; ip: string; expiry: string };
-type Inventory = { domains: Domain[]; address?: string; authority?: PublicCert };
+type PublicCert = {
+  certificate: string;
+  fingerprint: string;
+  cn: string;
+  issuer: string;
+  issued: string;
+  expiry: string;
+  valid: boolean;
+  days: number;
+  san: string;
+  serial: string;
+};
+type Domain = PublicCert & { host: string; dns?: string; project: string; ip: string; expiry: string };
+type Inventory = {
+  history: { at: string; action: string; host: string; project: string }[];
+  panel: Domain;
+  domains: Domain[];
+  address?: string;
+  authority?: PublicCert;
+};
 type Project = {
   name: string;
   status: string;
@@ -53,8 +70,14 @@ function Certificate({ cert, name, label }: { cert: PublicCert; name: string; la
 export function Domains({ csrf }: { csrf: string }) {
   const [inventory, setInventory] = useState<Inventory>();
   const [projects, setProjects] = useState<Project[]>([]);
-  const [project, setProject] = useState("");
-  const [host, setHost] = useState("");
+  const [project, setProject] = useState(
+    () => new URLSearchParams(location.hash.split("?")[1]).get("project") ?? "",
+  );
+  const [editing, setEditing] = useState("");
+  const [selected, setSelected] = useState("");
+  const [copied, setCopied] = useState("");
+
+  const [host, setHost] = useState(project ? project + ".home.arpa" : "");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState({ field: "", message: "" });
   const [notice, setNotice] = useState("");
@@ -64,12 +87,33 @@ export function Domains({ csrf }: { csrf: string }) {
       api<Project[]>("/deployments"),
     ]);
     setInventory(data);
+    void Promise.all(
+      data.domains.map(async (d) => {
+        const result = await api<{ addresses: string[] }>("/domains/dns/" + d.host).catch(
+          () => undefined,
+        );
+        d.dns = result?.addresses.includes(d.ip)
+          ? "Resuelve a la IP del servidor"
+          : result?.addresses.length
+            ? "Dirección distinta"
+            : "Sin resolución confirmada";
+      }),
+    ).then(() => setInventory((old) => (old === data ? { ...data } : old)));
     setProjects(items.filter((x) => x.status !== "retired"));
   }
   useEffect(() => {
     void refresh().catch((err) => setError({ field: "", message: err.message }));
   }, []);
-  async function publish() {
+  async function publish(
+    action: "assign" | "remove" | "renew" | "edit" = editing ? "edit" : "assign",
+    domain?: Domain,
+  ) {
+    const target = domain?.host ?? host;
+    if (
+      action === "remove" &&
+      !window.confirm("¿Retirar HTTPS de " + target + "? La aplicación conservará sus datos.")
+    )
+      return;
     setError({ field: "", message: "" });
     setNotice("");
     setPending(true);
@@ -77,10 +121,20 @@ export function Domains({ csrf }: { csrf: string }) {
       await api("/deployments/domains/publish", {
         method: "POST",
         headers: { "X-CSRF-Token": csrf, "Content-Type": "application/json" },
-        body: JSON.stringify({ host, project, confirmed: true }),
+        body: JSON.stringify({
+          host: target,
+          project: domain?.project ?? project,
+          action,
+          previous: editing || undefined,
+          confirmed: true,
+        }),
       });
+      setEditing("");
+      setSelected(action === "remove" ? "" : target);
       setNotice(
-        "HTTPS configurado. Añade el registro en el router y comprueba la resolución desde tu dispositivo.",
+        action === "remove"
+          ? "Dominio retirado. Actualiza el registro DNS del router."
+          : "HTTPS configurado. Añade el registro en el router y comprueba la resolución desde tu dispositivo.",
       );
       await refresh();
     } catch (err) {
@@ -94,8 +148,51 @@ export function Domains({ csrf }: { csrf: string }) {
   }
   const fieldError = (key: string) => error.field === key && <span role="alert">{error.message}</span>;
   const address = inventory?.address;
+  const record = inventory?.domains.find((d) => d.host === selected);
+  const copy = async (line: string) => {
+    try {
+      await navigator.clipboard.writeText(line);
+      setCopied(line);
+    } catch {
+      setError({ field: "", message: "Selecciona y copia el registro manualmente." });
+    }
+  };
   return (
     <div className="domains">
+      <section className="domain-list">
+        <h2>Dominios privados</h2>
+        <div className="domain-line">
+          <b>Dominio</b>
+          <b>Aplicación</b>
+          <b>Certificado</b>
+        </div>
+        {inventory &&
+          [inventory.panel, ...inventory.domains].map((d) => (
+            <button
+              type="button"
+              className="domain-line"
+              key={d.host}
+              aria-pressed={selected === d.host}
+              onClick={() => setSelected(d.host)}
+            >
+              <span>
+                <Globe2 size={16} /> {d.host}
+              </span>
+              <span>{d.project ?? "Administración"}</span>
+              <span data-warning={d.days <= 30}>
+                {!d.valid
+                  ? "Revisar"
+                  : d.days <= 0
+                    ? "Vence hoy"
+                    : d.days <= 30
+                      ? "Quedan " + d.days + " días"
+                      : "Vigente"}
+              </span>
+            </button>
+          ))}
+        {inventory?.panel && selected === inventory.panel.host && <CertInfo cert={inventory.panel} />}
+        {!inventory && error.message && <p role="alert">{error.message}</p>}
+      </section>
       <form
         onSubmit={(event) => {
           event.preventDefault();
@@ -103,15 +200,23 @@ export function Domains({ csrf }: { csrf: string }) {
         }}
       >
         <h2>
-          <Globe2 /> Agregar dominio privado
+          <Globe2 /> {editing ? "Editar " + editing : "Asignar dominio"}
         </h2>
         <label>
           Aplicación *
-          <select required value={project} onChange={(e) => setProject(e.target.value)}>
+          <select
+            disabled={Boolean(editing)}
+            required
+            value={project}
+            onChange={(e) => {
+              setProject(e.target.value);
+              if (!host || host === project + ".home.arpa")
+                setHost(e.target.value ? e.target.value + ".home.arpa" : "");
+            }}
+          >
             <option value="">Selecciona un despliegue</option>
             {projects.map((p) => {
-              const ready =
-                p.native?.port && p.status === "running" && !p.storageBlocked && p.applicationUrl;
+              const ready = p.native?.port && p.status === "running" && !p.storageBlocked;
               return (
                 <option key={p.name} value={p.name} disabled={!ready}>
                   {p.name}
@@ -131,7 +236,7 @@ export function Domains({ csrf }: { csrf: string }) {
           <input
             required
             maxLength={180}
-            placeholder="galeria.home.arpa"
+            placeholder="photos.home.arpa"
             value={host}
             onChange={(e) => setHost(e.target.value.toLowerCase().trim())}
           />
@@ -149,11 +254,25 @@ export function Domains({ csrf }: { csrf: string }) {
         >
           {pending ? "Publicando…" : "Publicar con HTTPS"}
         </button>
+        {editing && (
+          <button type="button" onClick={() => setEditing("")}>
+            Cancelar edición
+          </button>
+        )}
         {notice && <p role="status">{notice}</p>}
       </form>
       <section>
         <h2>DNS del GL-MT3600BE</h2>
-        <p>En Red → DNS, abre el editor de hosts. Añade esta línea y guarda los cambios.</p>
+        <p>
+          En Red → DNS, abre el editor de hosts. Añade la línea y guarda los cambios. En Windows, instala
+          la CA en Usuario actual → Entidades de certificación raíz de confianza. En otros dispositivos
+          instala la CA en el almacén de confianza y verifica su huella.
+        </p>
+        {address && host && (
+          <button type="button" onClick={() => void copy(address + " " + host)}>
+            {copied === address + " " + host ? "Copiado" : "Copiar registro"}
+          </button>
+        )}
         {address && (
           <code>
             {address} {host || "galeria.home.arpa"}
@@ -165,6 +284,7 @@ export function Domains({ csrf }: { csrf: string }) {
           Verifica la huella de la CA privada antes de instalarla en las autoridades raíz de confianza
           del usuario. Comparte únicamente el certificado público.
         </p>
+        {inventory?.authority && <CertInfo cert={inventory.authority} />}
         {inventory?.authority && (
           <Certificate cert={inventory.authority} name="private-server-domains" label="CA privada" />
         )}
@@ -174,30 +294,101 @@ export function Domains({ csrf }: { csrf: string }) {
         <p>
           Panel · <a href="https://private-server.lan/">private-server.lan</a>
         </p>
-        {inventory?.domains.map((d) => (
-          <article key={d.host}>
+        {record ? (
+          <article>
             <h3>
-              <a href={"https://" + d.host + "/"}>{d.host}</a> · {d.project}
+              <a href={"https://" + record.host + "/"}>{record.host}</a> · {record.project}
             </h3>
+            <CertInfo cert={record} />
+            <Certificate name={record.host} label="certificado del dominio" cert={record} />
+            <h3>Acceso</h3>
+            <p>
+              Aplicación ·{" "}
+              {projects.find((q) => q.name === record.project)?.status === "running"
+                ? "En marcha"
+                : "Revisar"}
+            </p>
+            <p>Nginx · Configuración publicada</p>
+            <p>TLS · Verificado al publicar · Puerto 443</p>
+            <p>DNS del servidor · {record.dns ?? "Pendiente de comprobación"}</p>
+            <p>LAN · Pendiente de prueba desde un cliente</p>
+            <p>WireGuard · Pendiente de prueba desde un cliente</p>
             <code>
-              A · {d.host} → {d.ip}
+              {record.ip} {record.host}
             </code>
-            <p>Válido hasta {new Date(d.expiry).toLocaleDateString("es")}</p>
-            <Certificate name={d.host} label="certificado" cert={d} />
+            <button type="button" onClick={() => void copy(record.ip + " " + record.host)}>
+              {copied === record.ip + " " + record.host ? "Copiado" : "Copiar registro DNS"}
+            </button>
             <button
               type="button"
               disabled={pending}
               onClick={() => {
-                setProject(d.project);
-                setHost(d.host);
-                window.scrollTo(0, 0);
+                setEditing(record.host);
+                setProject(record.project);
+                setHost(record.host);
+                document.querySelector(".domains form")?.scrollIntoView();
               }}
             >
-              Preparar renovación
+              Editar
             </button>
+            <button type="button" disabled={pending} onClick={() => void publish("renew", record)}>
+              Renovar
+            </button>
+            <button type="button" disabled={pending} onClick={() => void publish("remove", record)}>
+              Retirar dominio
+            </button>
+            <p>Renovación automática · Revisión diaria a partir de 30 días antes del vencimiento.</p>
           </article>
-        ))}
+        ) : (
+          <p>Selecciona un dominio para consultar su certificado y su estado.</p>
+        )}
+        <details>
+          <summary>Historial de operaciones</summary>
+          {inventory?.history.map((h) => (
+            <p key={h.at + h.host}>
+              {new Date(h.at).toLocaleString("es")} · {h.host} · {h.project} · {h.action}
+            </p>
+          ))}
+        </details>
       </section>
+    </div>
+  );
+}
+function CertInfo({ cert }: { cert: PublicCert }) {
+  const date = (v: string) => new Date(v).toLocaleDateString("es");
+  const threshold = [7, 15, 30].find((t) => cert.days <= t);
+  return (
+    <div className="cert-info">
+      {threshold && (
+        <p role="alert">
+          {cert.days <= 0
+            ? "Revisa la vigencia"
+            : "Aviso de " + threshold + " días · Próximo vencimiento"}
+        </p>
+      )}
+      <dl>
+        {Object.entries({
+          Emisión: date(cert.issued),
+          Vencimiento: date(cert.expiry),
+          "Validez restante": cert.days + " días",
+          Emisor: cert.issuer,
+          CN: cert.cn,
+          SAN: cert.san || "Sin nombres adicionales",
+          Serie: cert.serial,
+          "Huella SHA-256": cert.fingerprint,
+          Estado: cert.valid ? "Vigente" : "Fuera de vigencia",
+        }).map(([field, value]) => (
+          <div key={field}>
+            <dt>{field}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+      </dl>
+      <progress
+        value={Math.max(cert.days, 0)}
+        max={Math.max(1, (Date.parse(cert.expiry) - Date.parse(cert.issued)) / 86400000)}
+        aria-label="Validez restante"
+      />
     </div>
   );
 }

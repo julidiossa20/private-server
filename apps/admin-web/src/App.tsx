@@ -18,8 +18,8 @@
 import { useEffect, useState } from "react";
 import { Dashboard, Empty } from "./components/Dashboard";
 import { Deployments } from "./components/Deployments";
-import { Login } from "./components/Login";
 import { Domains } from "./components/Domains";
+import { Login } from "./components/Login";
 import { ActivityView } from "./components/Sections";
 import { Storage } from "./components/Storage";
 import { ApiError, api, type Host, type Session } from "./services/api";
@@ -80,6 +80,13 @@ export function App() {
   const [host, setHost] = useState<Host>();
   const [hostError, setHostError] = useState("");
   const [sectionId, setSectionId] = useState<SectionId>("inicio");
+  useEffect(() => {
+    function assign() {
+      setSectionId("dominios");
+    }
+    window.addEventListener("assign-domain", assign);
+    return () => window.removeEventListener("assign-domain", assign);
+  }, []);
   const [menu, setMenu] = useState(false);
   const [light, setLight] = useState(() => localStorage.getItem("ps-theme") === "light");
 

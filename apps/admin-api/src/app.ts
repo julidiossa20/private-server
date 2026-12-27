@@ -1,3 +1,4 @@
+﻿import { resolve4 } from "node:dns/promises";
 import type { DatabaseSync } from "node:sqlite";
 import express, { type ErrorRequestHandler } from "express";
 import helmet from "helmet";
@@ -11,6 +12,7 @@ import {
   sessionLifetime,
 } from "./auth.js";
 import { record } from "./database.js";
+import { publishDomain } from "./deployments/domains.js";
 import { registerPhotosPlans } from "./deployments/photos-plan.js";
 import { runnerProxy } from "./deployments/proxy.js";
 import { registerRepositoryRoutes } from "./deployments/repository-routes.js";
@@ -125,6 +127,15 @@ export function createApp(
   registerVariableRoutes(app, database, vault);
   registerPhotosPlans(app, database, origin, vault, dnsAddress);
   registerRepositoryRoutes(app, database, vault);
+  app.get("/api/domains/dns/:host", async (req, res) => {
+    const host = publishDomain.shape.host.safeParse(req.params.host);
+    if (!host.success) return res.sendStatus(400);
+    const addresses = await Promise.race([
+      resolve4(host.data).catch(() => []),
+      new Promise<string[]>((done) => setTimeout(() => done([]), 2500)),
+    ]);
+    res.json({ addresses });
+  });
   app.use("/api/deployments", runnerProxy(database));
   app.use("/api", (_request, response) => {
     response.status(404).json({ error: "Operación no disponible." });

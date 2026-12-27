@@ -3,7 +3,13 @@ import type { DatabaseSync } from "node:sqlite";
 import type { Request, Response } from "express";
 import { record } from "../database.js";
 
-export async function transferSource(repository: string, commit: string) {
+export async function transferSource(
+  repository: string,
+  commit: string,
+  file: string,
+  digest: string,
+  uuid: string,
+) {
   const slug = repository.slice("https://github.com/".length);
   const r = await fetch("https://codeload.github.com/" + slug + "/tar.gz/" + commit, {
     redirect: "error",
@@ -21,7 +27,7 @@ export async function transferSource(repository: string, commit: string) {
     const call = request(
       {
         socketPath: "/run/private-server-executor/control.sock",
-        path: "/projects/" + commit,
+        path: "/projects/" + commit + "?" + new URLSearchParams({ repository, file, digest, uuid }),
         method: "POST",
         headers: { "Content-Type": "application/octet-stream", "Content-Length": size },
         timeout: 120000,
