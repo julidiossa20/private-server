@@ -1,6 +1,22 @@
-import { type FormEvent, useState } from "react";
-import { api } from "../services/api";
+import { type FormEvent, useId, useRef, useState } from "react";
+import { ApiError, api } from "../services/api";
 
+import {
+  type FieldErrors,
+  repositoryErrors,
+  configurationErrors,
+  storageErrors,
+  fieldStep,
+} from "./wizardValidation";
+import "../styles/wizard-fields.css";
+type Disk = {
+  state: string;
+  path?: string;
+  uuid?: string;
+  free?: number;
+  model?: string;
+  capacity?: number;
+};
 type Inspection = {
   repository: string;
   reference: string;
@@ -40,13 +56,89 @@ export function GithubReview({
   children?: React.ReactNode;
   onImages?: (event: FormEvent<HTMLFormElement>) => void;
   onDeploy: () => void;
-  installed?: { folder?:string; name: string; repository: string; reference: string; file: string; commit: string };
+  installed?: {
+    folder?: string;
+    name: string;
+    repository: string;
+    reference: string;
+    file: string;
+    commit: string;
+  };
 }) {
   const [imageMode, setImageMode] = useState(false);
   const [url, setUrl] = useState(installed?.repository ?? "");
   const [revision, setRevision] = useState(installed?.reference ?? "");
   const [step, setStep] = useState(0);
-  const [disk, setDisk] = useState<{ state: string; path?: string; uuid?: string; free?: number }>();
+  const [disk, setDisk] = useState<Disk>();
+  const [selected, setSelected] = useState("");
+  const [confirmed, setConfirmed] = useState(false);
+  const [issues, setIssues] = useState<FieldErrors>({});
+  const prefix = useId();
+  const form = useRef<HTMLFormElement>(null);
+  function field(key: string) {
+    return {
+      "data-field": key,
+      "aria-invalid": !!issues[key],
+      "aria-describedby": issues[key] ? prefix + key : undefined,
+    };
+  }
+  function message(key: string) {
+    return issues[key] ? (
+      <span className="field-message" id={prefix + key} role="alert">
+        {issues[key]}
+      </span>
+    ) : null;
+  }
+  function fail(fields: FieldErrors) {
+    const first = Object.keys(fields)[0];
+    if (!first) return;
+    const target = fieldStep(first);
+    setStep(target);
+    setConfirmed(false);
+    setIssues(fields);
+    setError("");
+    requestAnimationFrame(() => {
+      const input = Array.from(form.current?.querySelectorAll<HTMLElement>("[data-field]") ?? []).find(
+        (el) => el.dataset.field === first,
+      );
+      if (input) {
+        input.closest("details")?.setAttribute("open", "");
+        input.focus({ preventScroll: true });
+        input.scrollIntoView({ block: "center" });
+      }
+    });
+  }
+  function handleError(reason: unknown, defaultField?: string) {
+    const text = reason instanceof Error ? reason.message : "No se pudo completar la comprobación.";
+    const key = (reason instanceof ApiError ? reason.field : undefined) ?? defaultField;
+    if (!key) {
+      setError(text);
+      return;
+    }
+    const match = /^extra\.(\d+)\.value$/.exec(key);
+    const resolved = match ? "values." + (extra[Number(match[1])]?.name ?? "") : key;
+    if (resolved === "expectedUuid") setDisk(undefined);
+    fail({ [resolved]: text });
+  }
+  async function loadDisk() {
+    setBusy(true);
+    try {
+      const external = await api<Disk>("/storage");
+      setDisk(external);
+      setSelected(external.uuid ?? "");
+      if (external.state !== "operativo" || !external.uuid)
+        setIssues({
+          expectedUuid: "La unidad no está disponible. Verifica el disco y actualiza la lista.",
+        });
+      else setIssues({});
+    } catch {
+      setDisk(undefined);
+      setSelected("");
+      setIssues({ expectedUuid: "No se pudo consultar la unidad. Vuelve a comprobar el montaje." });
+    } finally {
+      setBusy(false);
+    }
+  }
   const [scope, setScope] = useState("");
   const [extra, setExtra] = useState<{ name: string; service: string }[]>([]);
   const [folder, setFolder] = useState("");
@@ -61,13 +153,14 @@ export function GithubReview({
   async function inspect(file?: string) {
     setBusy(true);
     setError("");
+    setIssues({});
     try {
       const next = await api<Inspection>("/repositories/inspect", {
         method: "POST",
         headers,
         body: JSON.stringify({
-          url,
-          revision: file ? inspection?.commit : revision || undefined,
+          url: url.trim(),
+          revision: file ? inspection?.commit : revision.trim() || undefined,
           file: file ?? installed?.file,
         }),
       });
@@ -81,17 +174,20 @@ export function GithubReview({
         setScope("");
         setFolder("");
       }
-      if(installed?.folder && (!next.native||next.commit!==installed.commit))throw Error("La nueva revisión requiere aprobación.");
+      if (installed?.folder && (!next.native || next.commit !== installed.commit))
+        throw Error("La nueva revisión requiere aprobación.");
       if (installed && !next.native && next.commit === installed.commit)
         throw Error("La revisión propuesta ya está instalada.");
       if (installed && next.file !== installed.file)
         throw Error("La nueva revisión requiere otro archivo Compose.");
-      if (installed && (next.repository !== installed.repository || (!next.native && next.review?.volumes.length)))
+      if (
+        installed &&
+        (next.repository !== installed.repository || (!next.native && next.review?.volumes.length))
+      )
         throw Error("La actualización requiere el mismo repositorio y datos temporales.");
       setInspection(next);
       setDisk(undefined);
-      if (next.review?.volumes.length)
-        setDisk(await api<{ state: string; path?: string; uuid?: string; free?: number }>("/storage"));
+      setSelected("");
       if (!installed && (!name || inspection?.repository !== next.repository)) {
         const suggestion =
           next.repository
@@ -108,10 +204,17 @@ export function GithubReview({
         );
       }
       if (next.native) setName(next.native.name);
-      if(installed?.folder)setFolder(installed.folder);
+      if (installed?.folder) setFolder(installed.folder);
       setStep(1);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "No se pudo analizar el proyecto.");
+      handleError(
+        e,
+        file
+          ? "file"
+          : revision && /rama|commit|revisión/i.test(e instanceof Error ? e.message : "")
+            ? "revision"
+            : "url",
+      );
     } finally {
       setBusy(false);
     }
@@ -119,60 +222,108 @@ export function GithubReview({
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (busy) return;
-    if (step === 0) return inspect();
-    if (
-      step === 1 &&
-      extra.some(
-        (x) =>
-          review?.variables.some((v) => v.name === x.name) ||
-          extra.filter((row) => row.name === x.name).length > 1,
-      )
-    ) {
-      setError("Hay nombres de variable repetidos.");
-      return;
-    }
-    if (step < 3) {
-      setError("");
-      setStep(step + 1);
-      return;
-    }
-    if (!inspection?.plan || !review || review.blockers.length) return;
-    setBusy(true);
     setError("");
+    setIssues({});
+    if (step === 0) {
+      const errors = repositoryErrors(url, revision);
+      if (Object.keys(errors).length) return fail(errors);
+      return inspect();
+    }
+    if (!review || !inspection?.plan || review.blockers.length)
+      return fail({
+        file: "Elige un archivo Compose compatible y corrige los bloqueos antes de continuar.",
+      });
+    if (step === 1) {
+      const errors = configurationErrors({
+        name,
+        variables: installed?.folder
+          ? []
+          : review.variables.filter(
+              (v) =>
+                inspection.native ||
+                Object.values(review.bindings).some((b) => Object.hasOwn(b, v.name)),
+            ),
+        extra,
+        scope,
+        values,
+      });
+      if (Object.keys(errors).length) return fail(errors);
+    }
+    if (step >= 2 && review.volumes.length) {
+      const errors = storageErrors(folder, selected, disk?.state);
+      if (selected !== disk?.uuid)
+        errors.expectedUuid = "El disco seleccionado ha cambiado. Verifica su identidad.";
+      if (Object.keys(errors).length) return fail(errors);
+    }
+    if (step === 3 && !confirmed)
+      return fail({
+        confirmed: "Confirma la revisión, las variables y el almacenamiento para desplegar.",
+      });
+    const payload = {
+      name,
+      replaceCommit: installed?.commit,
+      drafts: scope || undefined,
+      extra,
+      values,
+      plan: inspection.plan,
+      folder: step >= 2 && review.volumes.length ? folder : undefined,
+      expectedUuid: step >= 2 && review.volumes.length ? selected : undefined,
+    };
+    setBusy(true);
     try {
+      if (step < 3) {
+        await api("/repositories/validate", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ ...payload, step }),
+        });
+        if (step === 1 && review.volumes.length) {
+          if (!folder) setFolder(name);
+          await loadDisk();
+        }
+        setStep(step + 1);
+        return;
+      }
       await api("/repositories/deploy", {
         method: "POST",
         headers,
-        body: JSON.stringify({
-          name,
-          replaceCommit: installed?.commit,
-          drafts: scope || undefined,
-          extra,
-          folder: review.volumes.length ? folder || name : undefined,
-          expectedUuid: review.volumes.length ? disk?.uuid : undefined,
-          values,
-          plan: inspection.plan,
-          confirmed: true,
-        }),
+        body: JSON.stringify({ ...payload, confirmed: true }),
       });
       setValues({});
       onDeploy();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Revisa el proyecto antes de continuar.");
+      handleError(e);
     } finally {
       setBusy(false);
     }
   }
   return (
     <form
+      ref={form}
+      noValidate={!imageMode}
+      onChangeCapture={(e) => {
+        if (imageMode) return;
+        const target = e.target as HTMLElement;
+        const key = target.dataset.field;
+        setError("");
+        if (key)
+          setIssues((old) => {
+            const next = { ...old };
+            delete next[key];
+            if (key === "scope")
+              for (const k of Object.keys(next)) if (k.startsWith("values.")) delete next[k];
+            return next;
+          });
+      }}
       className="settings deployment-form project-wizard"
       onSubmit={imageMode ? onImages : submit}
       autoComplete="off"
     >
       {step === 0 && !installed && children && (
         <label>
-          Origen
+          Origen <span className="mandatory">*</span>
           <select
+            required
             value={imageMode ? "docker" : "github"}
             onChange={(event) => setImageMode(event.target.value === "docker")}
           >
@@ -193,6 +344,9 @@ export function GithubReview({
             ))}
           </ol>
           <h2>{steps[step]}</h2>
+          <small>
+            Los campos con <strong className="mandatory">*</strong> son obligatorios.
+          </small>
           {installed && (
             <p>
               Actualizar {installed.name} · Versión actual {installed.commit.slice(0, 10)}. Confirma los
@@ -202,9 +356,10 @@ export function GithubReview({
           {step === 0 && (
             <>
               <label>
-                URL del repositorio
+                URL del repositorio <span className="mandatory">*</span>
                 <input
-                  readOnly={Boolean(installed || inspection?.native)}
+                  {...field("url")}
+                  readOnly={Boolean(installed)}
                   type="url"
                   required
                   placeholder="https://github.com/julidiossa20/photos"
@@ -217,15 +372,18 @@ export function GithubReview({
                     setExtra([]);
                   }}
                 />
+                {message("url")}
               </label>
               <>
                 <label>
                   Rama o commit
                   <input
+                    {...field("revision")}
                     value={revision}
                     onChange={(e) => setRevision(e.target.value)}
                     placeholder="Rama predeterminada"
                   />
+                  {message("revision")}
                 </label>
               </>
               <small>
@@ -237,14 +395,21 @@ export function GithubReview({
           {step === 1 && inspection && (
             <>
               <label>
-                Nombre del proyecto
+                Nombre del proyecto <span className="mandatory">*</span>
                 <input
                   required
                   pattern="[a-z](?:[a-z0-9]|-){1,30}[a-z0-9]"
-                  readOnly={Boolean(installed)}
+                  {...field("name")}
+                  readOnly={Boolean(installed || inspection.native)}
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                 />
+                {message("name")}
+                {inspection.native && (
+                  <small>
+                    Nombre autorizado para este proyecto. Puedes elegir otra carpeta en Almacenamiento.
+                  </small>
+                )}
               </label>
               <p>{inspection.native ? "Docker Compose · Revisión aprobada" : "Solo red interna"}</p>
               {review?.services.length ? (
@@ -253,11 +418,13 @@ export function GithubReview({
                   {review.variables.length} variables
                 </p>
               ) : null}
-              {!installed && inspection.files.length > 1 && (
+              {inspection.files.length > 0 && (
                 <label>
-                  Definición recomendada y alternativas
+                  Archivo Docker Compose <span className="mandatory">*</span>
                   <select
-                    disabled={busy}
+                    {...field("file")}
+                    required
+                    disabled={busy || Boolean(installed)}
                     value={inspection.file ?? ""}
                     onChange={(e) => void inspect(e.target.value)}
                   >
@@ -265,6 +432,7 @@ export function GithubReview({
                       <option key={file}>{file}</option>
                     ))}
                   </select>
+                  {message("file")}
                 </label>
               )}
               {!review && (
@@ -277,8 +445,8 @@ export function GithubReview({
                 <section className="notice" role="status">
                   <h3>Revisión necesaria</h3>
                   <p>
-                    Este proyecto necesita ajustes antes de instalarse. Puedes consultar el
-                    almacenamiento y revisar las causas.
+                    Este proyecto necesita ajustes antes de instalarse. Revisa los motivos antes de
+                    continuar.
                   </p>
                   <details>
                     <summary>Ver motivos ({review.blockers.length})</summary>
@@ -291,81 +459,105 @@ export function GithubReview({
               {inspection.plan && !inspection.native && (
                 <label>
                   Variables guardadas
-                  <select value={scope} onChange={(e) => setScope(e.target.value)}>
+                  <select {...field("scope")} value={scope} onChange={(e) => setScope(e.target.value)}>
                     <option value="">Completar aquí</option>
                     <option value="test">Borrador de pruebas de {name}</option>
                     <option value="development">Borrador de desarrollo de {name}</option>
                     <option value="production">Borrador de producción de {name}</option>
                   </select>
+                  {message("scope")}
                   <small>
                     Los valores que escribas sustituyen a los del borrador solo en este despliegue.
                   </small>
                 </label>
               )}
-              {installed?.folder?<p>Se conservarán las variables y los datos. Compose volverá a crear los servicios de la revisión instalada.</p>:review?.variables.map((v) => {
-                const bound =
-                  Boolean(inspection.native) ||
-                  Object.values(review.bindings).some((b) => Object.hasOwn(b, v.name));
-                return (
-                  <div className="runtime-field" key={v.name}>
-                    <label htmlFor={"runtime-" + v.name}>
-                      {v.name} {v.required ? "(obligatoria)" : "(opcional)"}
-                      <small>
-                        {v.uses.join(", ")} ·{" "}
-                        {/POSTGRES|SQL|DATABASE|^PG/.test(v.name)
-                          ? "Base de datos"
-                          : v.secret
-                            ? "Seguridad"
-                            : /ORIGIN|URL|PORT|HOST|DNS/.test(v.name)
-                              ? "Red"
-                              : /VOLUME|STORAGE|FILE|MEDIA/.test(v.name)
-                                ? "Almacenamiento"
-                                : "Aplicación"}
-                      </small>
-                    </label>
-                    {bound && inspection.plan ? (
-                      <input
-                        id={"runtime-" + v.name}
-                        type={v.secret ? "password" : "text"}
-                        required={v.required && !scope}
-                        autoComplete="new-password"
-                        placeholder={scope ? "Usar el valor guardado" : v.fallback}
-                        value={values[v.name] ?? ""}
-                        onChange={(e) => setValues({ ...values, [v.name]: e.target.value })}
-                      />
-                    ) : (
-                      <output id={"runtime-" + v.name}>Detectada para revisión</output>
-                    )}
-                    {v.secret &&
-                      bound &&
-                      inspection.plan &&
-                      /(?:SECRET|TOKEN|PASSWORD|KEY)$/.test(v.name) && (
-                        <button
-                          type="button"
-                          className="secondary"
-                          onClick={() =>
-                            setValues({
-                              ...values,
-                              [v.name]: Array.from(crypto.getRandomValues(new Uint8Array(32)), (n) =>
-                                n.toString(16).padStart(2, "0"),
-                              ).join(""),
-                            })
-                          }
-                        >
-                          Generar para una instalación nueva
-                        </button>
+              {installed?.folder ? (
+                <p>
+                  Se conservarán las variables y los datos. Compose volverá a crear los servicios de la
+                  revisión instalada.
+                </p>
+              ) : (
+                review?.variables.map((v) => {
+                  const bound =
+                    Boolean(inspection.native) ||
+                    Object.values(review.bindings).some((b) => Object.hasOwn(b, v.name));
+                  return (
+                    <div className="runtime-field" key={v.name}>
+                      <label htmlFor={"runtime-" + v.name}>
+                        {v.name}{" "}
+                        {v.required && !scope ? (
+                          <span className="mandatory">*</span>
+                        ) : scope && v.required ? (
+                          "(borrador)"
+                        ) : (
+                          "(opcional)"
+                        )}
+                        <small>
+                          {v.uses.join(", ")} ·{" "}
+                          {/POSTGRES|SQL|DATABASE|^PG/.test(v.name)
+                            ? "Base de datos"
+                            : v.secret
+                              ? "Seguridad"
+                              : /ORIGIN|URL|PORT|HOST|DNS/.test(v.name)
+                                ? "Red"
+                                : /VOLUME|STORAGE|FILE|MEDIA/.test(v.name)
+                                  ? "Almacenamiento"
+                                  : "Aplicación"}
+                        </small>
+                      </label>
+                      {bound && inspection.plan ? (
+                        <input
+                          {...field("values." + v.name)}
+                          id={"runtime-" + v.name}
+                          type={v.secret ? "password" : "text"}
+                          required={v.required && !scope}
+                          autoComplete="new-password"
+                          placeholder={scope ? "Usar el valor guardado" : v.fallback}
+                          value={values[v.name] ?? ""}
+                          onChange={(e) => setValues({ ...values, [v.name]: e.target.value })}
+                        />
+                      ) : (
+                        <output id={"runtime-" + v.name}>Detectada para revisión</output>
                       )}
-                  </div>
-                );
-              })}
+                      {message("values." + v.name)}
+                      {v.secret &&
+                        bound &&
+                        inspection.plan &&
+                        /(?:SECRET|TOKEN|PASSWORD|KEY)$/.test(v.name) && (
+                          <button
+                            type="button"
+                            className="secondary"
+                            onClick={() => {
+                              setIssues((old) => {
+                                const next = { ...old };
+                                delete next["values." + v.name];
+                                return next;
+                              });
+                              setValues({
+                                ...values,
+                                [v.name]: Array.from(crypto.getRandomValues(new Uint8Array(32)), (n) =>
+                                  n.toString(16).padStart(2, "0"),
+                                ).join(""),
+                              });
+                            }}
+                          >
+                            Generar para una instalación nueva
+                          </button>
+                        )}
+                    </div>
+                  );
+                })
+              )}
               {inspection.plan && !inspection.native && review && (
                 <>
                   {extra.map((x, i) => (
                     <fieldset key={x.service + ":" + i}>
                       <legend>Variable adicional {i + 1}</legend>
                       <label>
-                        Servicio
+                        Servicio <span className="mandatory">*</span>
                         <select
+                          required
+                          {...field("extra." + i + ".service")}
                           value={x.service}
                           onChange={(e) =>
                             setExtra(
@@ -377,12 +569,14 @@ export function GithubReview({
                             <option key={s.name}>{s.name}</option>
                           ))}
                         </select>
+                        {message("extra." + i + ".service")}
                       </label>
                       <label>
-                        Nombre
+                        Nombre <span className="mandatory">*</span>
                         <input
                           required
                           pattern="[A-Z_][A-Z0-9_]{0,95}"
+                          {...field("extra." + i + ".name")}
                           value={x.name}
                           onChange={(e) => {
                             const key = e.target.value.toUpperCase();
@@ -394,21 +588,25 @@ export function GithubReview({
                             });
                           }}
                         />
+                        {message("extra." + i + ".name")}
                       </label>
                       <label>
-                        Valor privado
+                        Valor privado {!scope && <span className="mandatory">*</span>}
                         <input
                           autoComplete="new-password"
                           type="password"
                           required={!scope}
+                          {...field("values." + x.name)}
                           value={values[x.name] ?? ""}
                           onChange={(e) => setValues({ ...values, [x.name]: e.target.value })}
                         />
+                        {message("values." + x.name)}
                       </label>
                       <button
                         type="button"
                         className="secondary"
                         onClick={() => {
+                          setIssues({});
                           setExtra(extra.filter((_, j) => i !== j));
                           setValues((old) => {
                             const next = { ...old };
@@ -474,29 +672,55 @@ export function GithubReview({
             <>
               <h3>Almacenamiento de la aplicación</h3>
               <label>
-                Ubicación de datos
-                <select disabled>
-                  <option>
-                    {review?.volumes.length
-                      ? "Almacenamiento externo · " + (disk?.path ?? "sin montar")
-                      : "Temporal · sin persistencia"}
-                  </option>
+                Ubicación de datos {review?.volumes.length ? <span className="mandatory">*</span> : null}
+                <select
+                  {...field("expectedUuid")}
+                  required={Boolean(review?.volumes.length)}
+                  disabled={busy || !review?.volumes.length}
+                  value={selected}
+                  onChange={(e) => setSelected(e.target.value)}
+                >
+                  {review?.volumes.length ? (
+                    <>
+                      <option value="">Selecciona un disco registrado</option>
+                      {disk?.uuid && (
+                        <option disabled={disk.state !== "operativo"} value={disk.uuid}>
+                          TerraMaster · {disk.path} · {disk.state} · {disk.uuid}
+                        </option>
+                      )}
+                    </>
+                  ) : (
+                    <option value="">Temporal · sin persistencia</option>
+                  )}
                 </select>
+                {message("expectedUuid")}
               </label>
               {Boolean(review?.volumes.length) && (
                 <>
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={busy}
+                    onClick={() => void loadDisk()}
+                  >
+                    Actualizar discos
+                  </button>
                   {disk?.state === "operativo" ? (
                     <>
                       <label>
-                        Carpeta de este proyecto
+                        Carpeta de este proyecto <span className="mandatory">*</span>
                         <input
                           pattern="[a-z](?:[a-z0-9]|-){1,30}[a-z0-9]"
-                          readOnly={Boolean(installed?.folder)} value={folder || name}
+                          required
+                          {...field("folder")}
+                          readOnly={Boolean(installed?.folder)}
+                          value={folder}
                           onChange={(e) => setFolder(e.target.value)}
                         />
+                        {message("folder")}
                       </label>
                       <p>
-                        {disk.path}/deployments/{folder || name}/
+                        {disk.path}/deployments/{folder}/
                       </p>
                       {disk.free !== undefined && (
                         <p>{(disk.free / 1024 ** 3).toFixed(1)} GiB disponibles</p>
@@ -557,10 +781,18 @@ export function GithubReview({
               ))}
               {inspection.plan && (
                 <label className="confirmation">
-                  <input required type="checkbox" />
-                  Confirmo la revisión, las variables y el almacenamiento seleccionados.
+                  <input
+                    required
+                    {...field("confirmed")}
+                    checked={confirmed}
+                    onChange={(e) => setConfirmed(e.target.checked)}
+                    type="checkbox"
+                  />
+                  Confirmo la revisión, las variables y el almacenamiento seleccionados.{" "}
+                  <span className="mandatory">*</span>
                 </label>
               )}
+              {message("confirmed")}
             </>
           )}
           {error && (
@@ -576,6 +808,8 @@ export function GithubReview({
                 disabled={busy}
                 onClick={() => {
                   setError("");
+                  setConfirmed(false);
+                  setIssues({});
                   setStep(step - 1);
                 }}
               >
@@ -583,18 +817,7 @@ export function GithubReview({
               </button>
             )}
             {(step !== 3 || inspection?.plan) && (
-              <button
-                type="submit"
-                className="primary"
-                disabled={
-                  busy ||
-                  (step === 1 && !review) ||
-                  (step >= 2 &&
-                    Boolean(review?.volumes.length) &&
-                    disk?.state !== "operativo" &&
-                    Boolean(inspection?.plan))
-                }
-              >
+              <button type="submit" className="primary" disabled={busy}>
                 {busy
                   ? "Procesando…"
                   : step === 0

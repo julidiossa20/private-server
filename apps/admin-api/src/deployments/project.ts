@@ -26,7 +26,8 @@ const approval = z.strictObject({
     .string()
     .regex(/^[a-f0-9]{64}$/)
     .optional(),
-  serviceEnvironment:z.record(serviceName,runtimeValues).optional(),
+  serviceEnvironment: z.record(serviceName, runtimeValues).optional(),
+  subnetOffset: z.number().int().min(0).max(99).default(0),
   profiles: z.array(serviceName),
   owners: z.record(serviceName, z.number().int().positive()),
   database: serviceName.optional(),
@@ -99,6 +100,25 @@ export async function projectOperation(
   report: (message: string) => Promise<void> = async () => {},
 ) {
   const spec = nativeRequest.parse(JSON.parse(await readFile(join(dir, "project.json"), "utf8")));
+  if (operation === "stop") {
+    await report("Deteniendo contenedores por etiqueta sin acceder a los datos");
+    const ids = (
+      await execute("/usr/bin/docker", [
+        "ps",
+        "--quiet",
+        "--filter",
+        "label=com.docker.compose.project=ps-" + spec.name,
+      ])
+    ).stdout
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean);
+    for (const id of ids) {
+      if (!/^[a-f0-9]{12,64}$/.test(id)) throw Error("Identificador de contenedor no válido");
+      await execute("/usr/bin/docker", ["stop", "--time", "45", id], { timeout: 65000 });
+    }
+    return;
+  }
   const { policy, source } = await verify(spec);
   const override = join(dir, "persistent.json");
   const args = [
@@ -112,13 +132,15 @@ export async function projectOperation(
     "-f",
     override,
   ];
-  if(policy.serviceEnvironment){
-    const envOverride=join(dir,"service-environment.json");
-    const services=Object.fromEntries(Object.entries(policy.serviceEnvironment).map(([name,environment])=>[name,{environment}]));
-    const text=JSON.stringify({services});
-    if((await readFile(envOverride,"utf8").catch(()=>undefined))!==text)
-      await writeFile(envOverride,text,{mode:0o600});
-    args.push("-f",envOverride);
+  if (policy.serviceEnvironment) {
+    const envOverride = join(dir, "service-environment.json");
+    const services = Object.fromEntries(
+      Object.entries(policy.serviceEnvironment).map(([name, environment]) => [name, { environment }]),
+    );
+    const text = JSON.stringify({ services });
+    if ((await readFile(envOverride, "utf8").catch(() => undefined)) !== text)
+      await writeFile(envOverride, text, { mode: 0o600 });
+    args.push("-f", envOverride);
   }
   for (const profile of policy.profiles) args.push("--profile", profile);
   async function compose(command: string[], input?: string) {
@@ -156,10 +178,7 @@ export async function projectOperation(
     await compose(["down", "--timeout", "30"]);
     return;
   }
-  if (operation === "stop") {
-    await compose(["stop"]);
-    return;
-  }
+
   if (operation !== "install") {
     const metadata = JSON.parse(await readFile(override, "utf8"));
     for (const [name, v] of Object.entries(metadata.volumes)) {
@@ -315,7 +334,7 @@ export async function stageSource(commit: string, archive: Buffer) {
   const subnets = Array.from(new Set(document.match(/\b172\.\d+\.\d+(?=\.\d+\/24)/g) ?? []));
   let rendered = document;
   for (const [index, network] of subnets.entries()) {
-    rendered = rendered.replaceAll(network + ".", "172.29." + (120 + index) + ".");
+    rendered = rendered.replaceAll(network + ".", "172.29." + (120 + policy.subnetOffset + index) + ".");
   }
   await writeFile(def, rendered);
   if ((await checkWriteAccess()).uuid !== disk.uuid) throw Error(storageError);

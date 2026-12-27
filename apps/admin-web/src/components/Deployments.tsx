@@ -29,6 +29,7 @@ type Deployment = {
   storageBlocked?: boolean;
   operation: string;
   history?: { at: string; operation: string; status: string }[];
+  applicationUrl?: string;
   native?: { folder: string; port?: number };
   source?: { repository: string; reference: string; commit: string; file: string };
   sources?: { name: string; image: string }[];
@@ -259,21 +260,23 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
                     {item.name}
                     {item.native?.port && item.status === "running" && (
                       <a
-                        href={`https://192.168.8.195:${item.native.port}/`}
+                        href={`https://${new URL(item.applicationUrl ?? window.location.origin).hostname}:${item.native.port}/`}
                         target="_blank"
                         rel="noreferrer"
                       >
                         Abrir aplicación
                       </a>
                     )}
-                    {item.name === "portal-web" &&
+                    {item.applicationUrl &&
+                      !item.native &&
+                      item.name === "portal-web" &&
                       item.status === "running" &&
                       item.sources?.some(
                         (s) =>
                           s.name === "web" &&
                           s.image.startsWith("docker.io/nginxinc/nginx-unprivileged:"),
                       ) && (
-                        <a href="https://private-server.lan:8443/" target="_blank" rel="noreferrer">
+                        <a href={item.applicationUrl} target="_blank" rel="noreferrer">
                           {" "}
                           Abrir aplicación
                         </a>

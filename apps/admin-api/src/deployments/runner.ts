@@ -1,4 +1,6 @@
-﻿import { execFile } from "node:child_process";
+﻿import { diskQuery, inspectDisk } from "../disk-center.js";
+import { networkInterfaces } from "node:os";
+import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { chmod, lstat, mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -66,6 +68,15 @@ let accepting = false;
 
 function directory(name: string) {
   return join(state, deploymentName.parse(name));
+}
+function publicAddress(port?: number) {
+  const lan = Object.values(networkInterfaces())
+    .flat()
+    .find(
+      (address) =>
+        address?.family === "IPv4" && !address.internal && address.address.startsWith("192.168."),
+    )?.address;
+  return lan && port ? "https://" + lan + ":" + port + "/" : undefined;
 }
 function project(name: string) {
   return `private-server-${createHash("sha256").update(name).digest("hex").slice(0, 16)}`;
@@ -335,6 +346,22 @@ export function createRunner() {
   const app = express();
   app.disable("x-powered-by");
   app.use(express.json({ limit: "16kb" }));
+  app.post("/deployments/storage/inventory", async (req, res) => {
+    const payload = diskQuery.safeParse(req.body);
+    if (!payload.success) return res.status(400).json({ error: "Ruta o umbral no permitido." });
+    if (accepting || (working.size && payload.data.measure))
+      return res.status(409).json({ error: "El ejecutor está ocupado." });
+    accepting = true;
+    try {
+      return res.json(await inspectDisk(state, payload.data));
+    } catch {
+      return res
+        .status(409)
+        .json({ error: "Consulta bloqueada. Revisa el montaje, la ruta y los permisos." });
+    } finally {
+      accepting = false;
+    }
+  });
   app.get("/storage/status", async (_request, response) => {
     response.json(await inspectExternalStorage());
   });
@@ -365,6 +392,36 @@ export function createRunner() {
       }
     },
   );
+  app.post("/deployments/check/plan", async (req, res) => {
+    const payload = z
+      .strictObject({
+        name: deploymentName,
+        folder: deploymentName.optional(),
+        replaceCommit: repositorySource.shape.commit.optional(),
+        expectedUuid: z.string().uuid().optional(),
+      })
+      .safeParse(req.body);
+    if (!payload.success) return res.status(400).json({ field: "name", error: "Nombre no válido." });
+    const { name, folder, expectedUuid, replaceCommit } = payload.data;
+    const names = await readdir(state);
+    if (names.includes(name) && !replaceCommit)
+      return res.status(409).json({ field: "name", error: "Ya existe un despliegue con este nombre." });
+    if (folder) {
+      const disk = await inspectExternalStorage();
+      if (!disk.uuid || !disk.path || disk.uuid !== expectedUuid || disk.state !== "operativo")
+        return res
+          .status(409)
+          .json({ field: "expectedUuid", error: "Se necesita el disco registrado y operativo." });
+      if (!replaceCommit && (await readdir(join(disk.path, "deployments"))).includes(folder))
+        return res
+          .status(409)
+          .json({
+            field: "folder",
+            error: "La carpeta ya existe. Escribe otro nombre para proteger los datos existentes.",
+          });
+    }
+    return res.json({ valid: true });
+  });
   app.post("/deployments/compose", async (req, res) => {
     const input = nativeRequest.safeParse(req.body);
     if (!input.success)
@@ -394,7 +451,7 @@ export function createRunner() {
         return res.status(202).json({ name: spec.name, status: "installing" });
       }
       if ((await readdir(state)).includes(spec.name))
-        return res.status(409).json({ error: "El nombre ya existe." });
+        return res.status(409).json({ field: "name", error: "El nombre ya existe." });
       const policy = await saveProject(directory(spec.name), spec);
       const item: Deployment = {
         name: spec.name,
@@ -447,10 +504,19 @@ export function createRunner() {
                 if (key && image && status && serviceName.safeParse(key).success)
                   images[key] = image + " · " + status;
               }
-              if (item.status === "running" && !running.trim()) item.status = "stopped";
+              if (item.status === "running") {
+                if (!running.trim()) item.status = "stopped";
+                else if (
+                  Object.values(images).some(
+                    (v) => !v.includes(" · Up ") || /unhealthy|starting/i.test(v),
+                  )
+                )
+                  item.status = "degraded";
+              }
             }
             return {
               ...item,
+              applicationUrl: publicAddress(item.native.port),
               images,
               storageBlocked: disk.uuid !== item.native.uuid || disk.state !== "operativo",
             };
@@ -477,7 +543,13 @@ export function createRunner() {
               };
             }
           }
-          return item;
+          return {
+            ...item,
+            applicationUrl:
+              item.status === "running" && item.name === "portal-web"
+                ? publicAddress(Number(process.env.PRIVATE_SERVER_WEB_PORT))
+                : undefined,
+          };
         } catch {
           return null;
         }

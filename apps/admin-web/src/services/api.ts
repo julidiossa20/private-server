@@ -19,6 +19,7 @@ export class ApiError extends Error {
   constructor(
     public readonly status: number,
     message: string,
+    public readonly field?: string,
   ) {
     super(message);
   }
@@ -32,6 +33,7 @@ export async function api<T>(path: string, options?: RequestInit): Promise<T> {
   });
   if (response.status === 204) return undefined as T;
   const body = await response.json().catch(() => undefined);
-  if (!response.ok) throw new ApiError(response.status, body?.error ?? "No se pudo conectar al panel.");
+  if (!response.ok)
+    throw new ApiError(response.status, body?.error ?? "No se pudo conectar al panel.", body?.field);
   return body as T;
 }

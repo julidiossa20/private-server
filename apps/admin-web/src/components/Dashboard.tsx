@@ -12,7 +12,8 @@ import {
   Thermometer,
   Timer,
 } from "lucide-react";
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { api } from "../services/api";
 import type { Host } from "../services/api";
 
 export function formatSize(bytes: number | null | undefined) {
@@ -73,6 +74,19 @@ export function Empty({ title, children }: { title: string; children: ReactNode 
 }
 
 export function Dashboard({ host, error }: { host?: Host; error?: string }) {
+  const [disk, setDisk] = useState("Consultando");
+  const [apps, setApps] = useState<{ name: string; status: string }[]>();
+  useEffect(() => {
+    const controller = new AbortController();
+    const signal = controller.signal;
+    void api<{ state: string }>("/storage", { signal })
+      .then((d) => setDisk(d.state))
+      .catch(() => setDisk("Sin lectura"));
+    void api<{ name: string; status: string }[]>("/deployments", { signal })
+      .then((items) => setApps(items.filter((i) => i.status !== "retired")))
+      .catch(() => setApps(undefined));
+    return () => controller.abort();
+  }, [host?.uptime]);
   if (!host)
     return (
       <p className={error ? "error" : "loading"} role={error ? "alert" : "status"}>
@@ -165,11 +179,32 @@ export function Dashboard({ host, error }: { host?: Host; error?: string }) {
           value={formatSize(host.swap?.free)}
           detail={`Total ${formatSize(host.swap?.total)}`}
         />
-        <Card icon={<Database />} label="TerraMaster" value={<Status>pendiente de conexión</Status>} />
+        <Card icon={<Database />} label="TerraMaster" value={<Status>{disk}</Status>} />
       </div>
-      <Empty title="Sin aplicaciones">
-        Las aplicaciones de esta instalación aparecerán aquí cuando se registren.
-      </Empty>
+      <h2 className="section-title">Aplicaciones</h2>
+      <div className="card-grid">
+        {apps?.map((a) => (
+          <Card
+            key={a.name}
+            icon={<Layers3 />}
+            label={a.name}
+            value={
+              <Status>
+                {(
+                  {
+                    running: "En marcha",
+                    stopped: "Detenida",
+                    installing: "En curso",
+                    failed: "Fallida",
+                    degraded: "Degradada",
+                  } as Record<string, string>
+                )[a.status] ?? "Revisar"}
+              </Status>
+            }
+          />
+        ))}
+        {!apps?.length && <p>{apps ? "Sin aplicaciones activas" : "Sin datos del ejecutor"}</p>}
+      </div>
     </>
   );
 }

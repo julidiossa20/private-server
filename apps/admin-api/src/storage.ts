@@ -35,6 +35,7 @@ export type DiskStatus = {
   model?: string;
   folders?: string[];
   capacity?: number;
+  reserved?:number;
   total?: number;
   free?: number;
 };
@@ -90,6 +91,7 @@ export async function inspectExternalStorage(): Promise<DiskStatus> {
       folders,
       model: model.trim() || undefined,
       capacity: Number(sectors) > 0 ? Number(sectors) * 512 : undefined,
+      reserved:(stats.bfree-stats.bavail)*stats.bsize,
       total: stats.blocks * stats.bsize,
       free,
       state: free > 1024 ** 3 ? "operativo" : "espacio insuficiente",

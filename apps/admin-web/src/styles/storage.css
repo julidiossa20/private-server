@@ -1,0 +1,208 @@
+.disk-center {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  grid-column: 1 / -1;
+  color: var(--ink);
+  font-size: 14px;
+}
+.disk-center :is(h2, h3, p) {
+  margin: 0;
+}
+.disk-center header,
+.disk-center h3,
+.disk-center button,
+.disk-center summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.disk-center header {
+  flex-wrap: wrap;
+}
+.disk-center header button {
+  margin-left: auto;
+}
+.disk-center button,
+.disk-center summary {
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  padding: 9px 10px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  min-width: 0;
+  text-align: left;
+}
+.disk-center button:disabled {
+  cursor: default;
+}
+.disk-center small,
+.disk-center p,
+.disk-center code {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+.disk-center svg {
+  width: 20px;
+  flex-shrink: 0;
+  color: var(--accent);
+}
+.disk-center button:not(:disabled):hover,
+.disk-center button[aria-pressed="true"],
+.disk-icon {
+  background: var(--select);
+  color: var(--accent);
+}
+.disk-icon {
+  padding: 16px;
+  border-radius: 14px;
+}
+.disk-icon svg {
+  width: 34px;
+}
+.disk-center progress {
+  width: 100%;
+  height: 13px;
+  border: 0;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--border);
+  accent-color: var(--accent);
+}
+.disk-center progress::-webkit-progress-bar {
+  background: var(--border);
+}
+.disk-center progress::-webkit-progress-value {
+  background: var(--accent);
+  border-radius: 8px;
+}
+.disk-center nav,
+.disk-path {
+  display: flex;
+  flex-flow: row wrap;
+  gap: 5px;
+  border-bottom: 1px solid var(--border);
+  padding-block: 5px;
+}
+.disk-center nav button {
+  border-radius: 0;
+}
+.disk-center nav button[aria-pressed="true"] {
+  border-bottom-color: currentColor;
+  background: none;
+}
+.disk-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.disk-center :is(article, aside, details),
+.bays > div,
+.space-stats > div {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--panel2);
+  padding: 16px;
+  min-width: 0;
+}
+.disk-center :is(article, aside) {
+  display: grid;
+  gap: 12px;
+}
+.disk-center [role="alert"] {
+  padding: 12px;
+  border-left: 3px solid currentColor;
+  color: var(--warning);
+  background: var(--panel);
+}
+.disk-center .primary {
+  background: var(--btn);
+  color: white;
+  justify-content: center;
+}
+.disk-center ol {
+  line-height: 1.65;
+  padding-left: 22px;
+}
+.bays,
+.space-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.bays > div,
+.space-stats > div {
+  display: grid;
+  gap: 6px;
+}
+.bays > div {
+  justify-items: center;
+  text-align: center;
+  padding: 18px 6px;
+}
+.bays svg {
+  height: 44px;
+  width: 40px;
+  color: var(--muted);
+}
+.disk-file {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-bottom: 1px solid var(--border);
+  padding: 5px 0;
+}
+.disk-file small {
+  text-align: right;
+  white-space: nowrap;
+}
+.disk-center button.secondary {
+  border-color: var(--border);
+  width: fit-content;
+}
+.disk-center summary {
+  padding: 0;
+}
+.disk-center summary:after {
+  content: "+";
+  margin-left: auto;
+}
+.disk-center details[open] summary:after {
+  content: "−";
+}
+.disk-center details p {
+  margin-top: 10px;
+}
+.disk-center select {
+  margin-top: 8px;
+}
+main:has(.disk-center) .settings:has(.disk-center) {
+  width: 100%;
+  max-width: 1150px;
+}
+@media (max-width: 850px) {
+  .disk-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .bays,
+  .space-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .disk-center header button {
+    margin: 0;
+  }
+  .disk-center button {
+    padding: 7px;
+  }
+  .disk-center nav {
+    gap: 0;
+  }
+  .disk-center {
+    font-size: 13px;
+  }
+}

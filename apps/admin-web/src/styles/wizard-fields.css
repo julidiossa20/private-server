@@ -1,0 +1,24 @@
+.project-wizard .field-message {
+  display: block;
+  font-size: 0.88rem;
+  font-weight: 500;
+  color: var(--danger, #f07972);
+  margin-top: 0.4rem;
+  overflow-wrap: anywhere;
+}
+.project-wizard .mandatory {
+  color: var(--danger, #f07972);
+  font-weight: 700;
+}
+.project-wizard :is(input, select)[aria-invalid="true"] {
+  border-color: var(--danger, #f07972);
+  outline: 1px solid var(--danger, #f07972);
+  scroll-margin-top: 6rem;
+}
+.project-wizard input[readonly] {
+  background: var(--bg);
+  color: var(--muted);
+}
+:root[data-theme="light"] .project-wizard :is(.field-message, .mandatory) {
+  color: #ac2525;
+}

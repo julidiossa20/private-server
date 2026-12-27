@@ -1,7 +1,10 @@
+import { DiskCenter } from "./DiskCenter";
+import "../styles/storage.css";
 import { useEffect, useState } from "react";
 import { api } from "../services/api";
 
 type Disk = {
+  reserved?: number;
   path?: string;
   device?: string;
   uuid?: string;
@@ -34,45 +37,39 @@ export function Storage({ csrf }: { csrf: string }) {
     <section className="settings deployment-form">
       <h2>TerraMaster D4-320</h2>
       <p role="status">{disk?.state ?? "Comprobando montaje…"}</p>
+      {disk && (
+        <DiskCenter key={attempt} csrf={csrf} disk={disk} refresh={() => setAttempt((a) => a + 1)} />
+      )}
       {disk?.path ? (
-        <dl>
-          {Object.entries({
-            Modelo: disk.model,
-            "Capacidad nominal": disk.capacity
-              ? (disk.capacity / 1e12).toLocaleString("es", { maximumFractionDigits: 2 }) + " TB"
-              : undefined,
-            Disco: disk.device,
-            UUID: disk.uuid,
-            Formato: disk.fs,
-            Montaje: disk.path,
-            "Capacidad útil": size(disk.total),
-            "Ocupado y reservado": size(
-              disk.total !== undefined && disk.free !== undefined ? disk.total - disk.free : undefined,
-            ),
-            Libre: size(disk.free),
-          }).map(([label, value]) => (
-            <div key={label}>
-              <dt>{label}</dt>
-              <dd>{value ?? "Sin comprobar"}</dd>
-            </div>
-          ))}
-        </dl>
+        <details>
+          <summary>Identidad y montaje</summary>
+          <dl>
+            {Object.entries({
+              Modelo: disk.model,
+              "Capacidad nominal": disk.capacity
+                ? (disk.capacity / 1e12).toLocaleString("es", { maximumFractionDigits: 2 }) + " TB"
+                : undefined,
+              Disco: disk.device,
+              UUID: disk.uuid,
+              Formato: disk.fs,
+              Montaje: disk.path,
+              "Capacidad útil": size(disk.total),
+              "Ocupado y reservado": size(
+                disk.total !== undefined && disk.free !== undefined ? disk.total - disk.free : undefined,
+              ),
+              Libre: size(disk.free),
+            }).map(([label, value]) => (
+              <div key={label}>
+                <dt>{label}</dt>
+                <dd>{value ?? "Sin comprobar"}</dd>
+              </div>
+            ))}
+          </dl>
+        </details>
       ) : (
         <p>Conecta el disco y registra el montaje con el administrador del sistema.</p>
       )}
-      {disk?.folders?.length ? (
-        <section>
-          <h3>Carpetas</h3>
-          {disk.folders.map((folder) => (
-            <details key={folder}>
-              <summary>{folder}</summary>
-              <code>
-                {disk.path}/{folder}
-              </code>
-            </details>
-          ))}
-        </section>
-      ) : null}
+
       <p>
         {disk?.state === "operativo"
           ? "La escritura se verifica en el ejecutor antes de iniciar."

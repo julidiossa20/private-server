@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from "node:crypto";
+﻿import { randomBytes, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { Express } from "express";
 import { z } from "zod";
@@ -27,23 +27,45 @@ const acceptPlan = z.strictObject({
   values: runtimeValues.default({}),
 });
 
-async function inspectApproved(input:z.infer<typeof repositoryInput>){
- const parsed=parseRepository(input)
- const ref=parsed.revision
- if(!ref)return
- const slug=parsed.owner+"/"+parsed.repository
- const options={signal:AbortSignal.timeout(20000),redirect:"error" as const}
- const atom=await fetch("https://github.com/"+slug+"/commits/"+ref.split("/").map(encodeURIComponent).join("/")+".atom",options)
- if(!atom.ok)return
- const commit=/<id>tag:github.com,2008:Grit::Commit\/([0-9a-f]{40})<\/id>/.exec(await atom.text())?.[1]
- if(!commit)return
- const repository="https://github.com/"+slug
- const file=input.file??"docker-compose.prod.yml"
- const policy=await approvedProject({repository,reference:ref,commit,file})
- if(!policy?.archive)return
- const yml=await fetch("https://raw.githubusercontent.com/"+slug+"/"+commit+"/"+file,options)
- if(!yml.ok)throw Error("Falta el documento de la revisión aprobada.")
- return {repository,reference:ref,commit,files:[file],file,review:reviewCompose(await yml.text()),documentation:[] as string[],dockerfiles:[] as string[],examples:[] as string[]}
+async function inspectApproved(input: z.infer<typeof repositoryInput>) {
+  const parsed = parseRepository(input);
+  const ref = parsed.revision;
+  if (!ref) return;
+  const slug = parsed.owner + "/" + parsed.repository;
+  const options = { signal: AbortSignal.timeout(20000), redirect: "error" as const };
+  const atom = await fetch(
+    "https://github.com/" +
+      slug +
+      "/commits/" +
+      ref.split("/").map(encodeURIComponent).join("/") +
+      ".atom",
+    options,
+  );
+  if (!atom.ok) return;
+  const commit = /<id>tag:github.com,2008:Grit::Commit\/([0-9a-f]{40})<\/id>/.exec(
+    await atom.text(),
+  )?.[1];
+  if (!commit) return;
+  const repository = "https://github.com/" + slug;
+  const file = input.file ?? "docker-compose.prod.yml";
+  const policy = await approvedProject({ repository, reference: ref, commit, file });
+  if (!policy?.archive) return;
+  const yml = await fetch(
+    "https://raw.githubusercontent.com/" + slug + "/" + commit + "/" + file,
+    options,
+  );
+  if (!yml.ok) throw Error("Falta el documento de la revisión aprobada.");
+  return {
+    repository,
+    reference: ref,
+    commit,
+    files: [file],
+    file,
+    review: reviewCompose(await yml.text()),
+    documentation: [] as string[],
+    dockerfiles: [] as string[],
+    examples: [] as string[],
+  };
 }
 export function registerRepositoryRoutes(
   app: Express,
@@ -63,7 +85,13 @@ export function registerRepositoryRoutes(
   app.post("/api/repositories/inspect", async (request, response) => {
     const input = repositoryInput.safeParse(request.body);
     if (!input.success) {
-      response.status(400).json({ error: "Indica el repositorio y una rama válidos." });
+      const key = input.error.issues[0]?.path[0];
+      response
+        .status(400)
+        .json({
+          field: key === "file" ? "file" : key === "revision" ? "revision" : "url",
+          error: "Indica el repositorio y una rama válidos.",
+        });
       return;
     }
     if (inspecting) {
@@ -72,11 +100,21 @@ export function registerRepositoryRoutes(
     }
     inspecting = true;
     try {
-      let inspection = await inspectApproved(input.data).catch(()=>undefined) ?? await inspectRepository(input.data);
-      if(!input.data.file){
-        const approved=inspection.files.find(f=>/^(?:docker-)?compose\.prod\.ya?ml$/i.test(f));
-        if(approved&&approved!==inspection.file&&await approvedProject({...inspection,file:approved}))
-          inspection=await inspectRepository({...input.data,file:approved,revision:inspection.commit}).then(result=>({...result,reference:inspection.reference}));
+      let inspection =
+        (await inspectApproved(input.data).catch(() => undefined)) ??
+        (await inspectRepository(input.data));
+      if (!input.data.file) {
+        const approved = inspection.files.find((f) => /^(?:docker-)?compose\.prod\.ya?ml$/i.test(f));
+        if (
+          approved &&
+          approved !== inspection.file &&
+          (await approvedProject({ ...inspection, file: approved }))
+        )
+          inspection = await inspectRepository({
+            ...input.data,
+            file: approved,
+            revision: inspection.commit,
+          }).then((result) => ({ ...result, reference: inspection.reference }));
       }
       collect();
       let plan: string | undefined;
@@ -138,10 +176,33 @@ export function registerRepositoryRoutes(
     }
   });
   const forward = runnerProxy(database, true);
-  app.post("/api/repositories/deploy", async (request, response) => {
-    const input = acceptPlan.safeParse(request.body);
+  const preflight = runnerProxy(database, true, false, false, true);
+  app.post(["/api/repositories/deploy", "/api/repositories/validate"], async (request, response) => {
+    const validation = request.path.endsWith("/validate");
+    const step = validation ? request.body?.step : 3;
+    if (![1, 2, 3].includes(step) || (validation && step === 3))
+      return response.status(400).json({ error: "Paso incorrecto." });
+    const data = { ...request.body };
+    if (validation) {
+      delete data.step;
+      data.confirmed = true;
+    }
+    const input = acceptPlan.safeParse(data);
     if (!input.success) {
-      response.status(400).json({ error: "Confirma una revisión válida del repositorio." });
+      const field = input.error.issues[0]?.path.join(".") ?? "";
+      const message: Record<string, string> = {
+        name: "Usa de 3 a 32 caracteres: empieza por letra, usa minúsculas, números o guiones y termina con letra o número.",
+        folder: "La carpeta debe tener entre 3 y 32 caracteres, sin barras ni espacios.",
+        expectedUuid: "Selecciona de nuevo el disco montado.",
+        confirmed: "Confirma la revisión antes de desplegar.",
+        plan: "Vuelve a analizar el repositorio.",
+      };
+      response
+        .status(400)
+        .json({
+          field: field === "plan" ? "revision" : field,
+          error: message[field] ?? "Comprueba el formato y la longitud de este valor.",
+        });
       return;
     }
     collect();
@@ -152,7 +213,9 @@ export function registerRepositoryRoutes(
       !item.inspection.review ||
       !item.inspection.file
     ) {
-      response.status(409).json({ error: "Vuelve a inspeccionar la rama antes de desplegar." });
+      response
+        .status(409)
+        .json({ field: "revision", error: "El análisis caducó. Vuelve a analizar esta rama." });
       return;
     }
     const { inspection } = item;
@@ -167,25 +230,49 @@ export function registerRepositoryRoutes(
       file: inspection.file,
     };
     const policy = source.file ? await approvedProject({ ...source, file: source.file }) : undefined;
+    const check = () => {
+      request.body = {
+        name: input.data.name,
+        replaceCommit: input.data.replaceCommit,
+        folder: step === 2 ? input.data.folder : undefined,
+        expectedUuid: step === 2 ? input.data.expectedUuid : undefined,
+      };
+      return preflight(request, response);
+    };
+    const invalid = (field: string, error: string) => response.status(400).json({ field, error });
     if (policy) {
-      if (
-        !input.data.expectedUuid ||
-        !input.data.folder ||
-        policy.name !== input.data.name ||
-        Object.keys(input.data.values).some((key) => !policy.generated.includes(key))
-      ) {
-        response
-          .status(400)
-          .json({ error: "Comprueba el nombre aprobado, las variables y el almacenamiento." });
-        return;
+      if (policy.name !== input.data.name)
+        return invalid("name", "El nombre autorizado es " + policy.name + ".");
+      for (const [key, val] of Object.entries(input.data.values)) {
+        if (!policy.generated.includes(key))
+          return invalid("values." + key, "Esta variable no pertenece al contrato autorizado.");
+        if (val.includes("@secret:")) return invalid("values." + key, "Ese marcador está reservado.");
       }
-      if(policy.archive&&!input.data.replaceCommit){
-        try{await transferSource(source.repository,source.commit);}
-        catch{response.status(409).json({error:"No se pudo verificar el archivo de la revisión en el disco externo."});return;}
+      for (const v of inspection.review.variables) {
+        if (v.required && !input.data.replaceCommit && !input.data.values[v.name]?.trim())
+          return invalid("values." + v.name, "Completa esta variable obligatoria.");
+      }
+      if (step === 1) return check();
+      if (!input.data.folder && inspection.review.volumes.length === 0) input.data.folder = policy.name;
+      if (!input.data.folder) return invalid("folder", "Indica la carpeta persistente.");
+      if (!input.data.expectedUuid) return invalid("expectedUuid", "Selecciona un volumen operativo.");
+      if (step === 2) return check();
+      if (policy.archive && !input.data.replaceCommit) {
+        try {
+          await transferSource(source.repository, source.commit);
+        } catch {
+          response
+            .status(409)
+            .json({
+              field: "revision",
+              error: "No se pudo verificar el archivo de la revisión en el disco externo.",
+            });
+          return;
+        }
       }
       plans.delete(input.data.plan);
       request.body = {
-        replaceCommit:input.data.replaceCommit,
+        replaceCommit: input.data.replaceCommit,
         name: policy.name,
         folder: input.data.folder,
         expectedUuid: input.data.expectedUuid,
@@ -213,7 +300,7 @@ export function registerRepositoryRoutes(
           (!value?.trim() || (key === "POSTGRES_PASSWORD" && !read(key)?.trim())) &&
           (variable?.required || key === "POSTGRES_PASSWORD")
         ) {
-          response.status(400).json({ error: "Falta completar " + key });
+          response.status(400).json({ field: "values." + key, error: "Falta completar " + key });
           return;
         }
         if (value !== undefined) env[key] = value;
@@ -253,6 +340,10 @@ export function registerRepositoryRoutes(
       response.status(400).json({ error: "Las variables superan el límite del ejecutor." });
       return;
     }
+    if (step === 1) return check();
+    if (inspection.review.volumes.length && !input.data.folder)
+      return invalid("folder", "La carpeta es obligatoria.");
+    if (step === 2) return check();
     const disk = inspection.review.volumes.length ? await registeredStorage() : undefined;
     if (
       disk &&
@@ -262,6 +353,7 @@ export function registerRepositoryRoutes(
         disk.path !== "/mnt/private-storage")
     ) {
       response.status(409).json({
+        field: "expectedUuid",
         error: "Almacenamiento no disponible. El despliegue no se ha iniciado para proteger sus datos.",
       });
       return;

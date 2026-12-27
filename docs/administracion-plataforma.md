@@ -2,7 +2,7 @@
 
 - **Inicio** lee datos reales del sistema desde la API. Las lecturas se renuevan cada 15 segundos con la pestaña visible. Una lectura de CPU requiere dos muestras. **Actividad** consulta los últimos eventos administrativos.
 - **Configuración** permite alternar modo claro y oscuro en el navegador. El botón de salida revoca la sesión activa.
-- **Despliegues** usa el ejecutor local cuando está disponible. **Nuevo despliegue** admite un nombre, hasta cuatro servicios con imágenes etiquetadas de la lista permitida, un requisito de almacenamiento y confirmación. Compose queda generado desde ese contrato validado. La prueba admite imágenes permitidas y Compose sencillos de repositorios públicos de GitHub. Las configuraciones con montajes del host, puertos publicados, Dockerfile u otras opciones se muestran para revisión. Usa **Actualizar** para volver a consultar las etiquetas de una revisión que conserve sus fuentes. **Iniciar** usa el digest instalado. **Retirar** conserva el registro y las configuraciones y evita borrar volúmenes.
+- **Despliegues** ofrece un asistente común con GitHub e imágenes Docker. Para Compose nativo, el ejecutor requiere que la revisión, el archivo y el nombre estén autorizados. Elige la rama, revisa las variables y confirma el UUID y una carpeta libre. Al continuar se consulta el ejecutor sin reservar carpetas ni crear servicios. Los errores aparecen junto al campo. La descarga y ejecución empiezan al confirmar Desplegar. Registros permite consultar las fases. Retirar conserva los datos y Eliminar archiva el registro tras comprobar los contenedores. Ninguna de las dos acciones autoriza limpiar los datos externos.
 - **Dominios** muestra el nombre desde el que accediste al panel. La configuración de DNS del Brume se gestiona por separado. Agregar dominios y certificar servicios desde la interfaz queda pendiente.
 - **Dispositivos VPN**, TerraMaster e integración de copias aparecen con su disponibilidad real. Las solicitudes Android se ensayan con un contrato y una simulación local. Para vincular el router se necesita una interfaz verificada y autorización para un peer aislado.
 
@@ -14,7 +14,7 @@ En **Despliegues**, abre **Variables** en la fila de un proyecto. Selecciona **P
 
 ## Almacenamiento y copias
 
-El SSD aloja los artefactos, imágenes Docker y el estado administrativo de prueba. `/mnt/private-storage` se reserva para el dispositivo futuro. La comprobación de montaje exige la ruta exacta, un dispositivo esperado y permiso de escritura. El ejecutor de pruebas bloquea las solicitudes que declaran almacenamiento externo. Para habilitar proyectos dependientes, falta vincular la comprobación al dispositivo definitivo y sus rutas de volúmenes.
+El SSD aloja los artefactos, imágenes Docker y el estado administrativo de prueba. `/mnt/private-storage` se reserva para el disco externo registrado. La comprobación de montaje exige la ruta exacta, un dispositivo esperado y permiso de escritura. El ejecutor de pruebas bloquea las solicitudes que declaran almacenamiento externo. Para habilitar proyectos dependientes, falta vincular la comprobación al dispositivo definitivo y sus rutas de volúmenes.
 
 El Compose PostgreSQL de prueba usa un bind mount dedicado y una contraseña ficticia generada por el script. Se puede verificar persistencia al recrear el servicio y un respaldo lógico restaurado en una base aislada. El código de copia SQLite conserva los datos y revoca sesiones de la restauración. Un respaldo que permanece en el SSD es una prueba de restauración. Configura un destino independiente antes de depender de él como respaldo.
 
@@ -71,3 +71,13 @@ Para cambios de revisión en proyectos sin persistencia selecciona **Actualizar*
 Los secretos de la instalación se materializan en el Compose privado del ejecutor y en el entorno de los contenedores. Limita el acceso a root y al socket Docker. No adjuntes ese archivo, resultados de inspección de contenedores, bases de datos del panel ni credenciales al repositorio. No hay acceso público a la red de pruebas.
 
 Consulta [estado del disco WD](almacenamiento-wd.md) y [recuperación segura](recuperacion-almacenamiento.md). En caso de montaje incorrecto, detén los servicios de datos, revisa el motivo y valida la unidad antes de un nuevo inicio.
+
+
+### TerraMaster y validación de despliegues
+En TerraMaster pulsa Actualizar para leer el inventario físico y el montaje. Cada bahía permanece sin asignar hasta comprobar su correspondencia. El indicador utiliza el tamaño del sistema de archivos. La reserva ext4 se muestra separada de los datos utilizados. El umbral es local al panel y se comprueba al consultar el inventario.
+
+En Carpetas pulsa el nombre de una carpeta o una parte de la ruta para navegar. El explorador muestra metadatos, nunca abre archivos y limita la consulta a 300 entradas. El cálculo de tamaño es manual. Las carpetas protegidas, los enlaces simbólicos y los directorios de otros dispositivos quedan fuera del recorrido de navegación. La ausencia de una asociación no es permiso para eliminar datos.
+
+Simular retirada solo consulta las dependencias registradas. Mantén conectado el disco. El resultado bloqueado significa que todavía no existe una autorización de desconexión física. Si se pierde el montaje, evita iniciar servicios y revisa la identidad registrada según el procedimiento de recuperación del almacenamiento.
+
+Al cambiar el proyecto o el commit, repite el análisis. Una revisión nueva con permisos de compilación necesita autorización del motor. El botón Actualizar para Compose nativo vuelve a crear servicios de la revisión autorizada. No sustituye una migración entre commits.
