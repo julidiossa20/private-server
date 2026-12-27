@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+﻿import { execFile } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { chown, lstat, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -97,7 +97,10 @@ async function verify(spec: Spec) {
 export async function projectOperation(
   dir: string,
   operation: z.infer<typeof lifecycle>["operation"] | "install",
-  report: (message: string) => Promise<void> = async () => {},
+  report: (
+    message: string,
+    progress?: { done: number; total: number },
+  ) => Promise<void> = async () => {},
 ) {
   const spec = nativeRequest.parse(JSON.parse(await readFile(join(dir, "project.json"), "utf8")));
   if (operation === "stop") {
@@ -143,6 +146,11 @@ export async function projectOperation(
     args.push("-f", envOverride);
   }
   for (const profile of policy.profiles) args.push("--profile", profile);
+  let total = 0;
+  let doneCount = 0;
+  function log(message: string) {
+    return report(message, total ? { done: doneCount, total } : undefined);
+  }
   async function compose(command: string[], input?: string) {
     await verify(spec);
     const stage = command.includes("build")
@@ -158,20 +166,47 @@ export async function projectOperation(
               : command[0] === "stop"
                 ? "Deteniendo los servicios"
                 : "Validando Docker Compose";
-    await report(stage);
+    await log(stage);
     const child = execute("/usr/bin/docker", [...args, ...command], {
       cwd: source,
       env: { PATH: "/usr/bin:/bin", HOME: dir, ...spec.values, COMPOSE_PARALLEL_LIMIT: "1" },
       timeout: 3600000,
       maxBuffer: 4194304,
     });
+    // Never persist raw image output: steps often include build arguments and expanded values.
+    let updates = Promise.resolve();
+    let lastAt = 0;
+    if (command.includes("build")) {
+      const service = serviceName.parse(command.at(-1));
+      const readBuild = (chunk: Buffer) => {
+        if (Date.now() - lastAt < 9000) return;
+        const part = /\bStep (\d{1,4})\/(\d{1,4})\b|\[[^\]\n]{1,85} (\d{1,4})\/(\d{1,4})\]/i.exec(
+          chunk.toString("utf8"),
+        );
+        if (!part) return;
+        const step = Number(part[1] ?? part[3]),
+          count = Number(part[2] ?? part[4]);
+        if (!step || step > count) return;
+        lastAt = Date.now();
+        updates = updates
+          .then(() =>
+            log("Compilación · " + service + " · paso " + step + " de " + count + " de la fase actual"),
+          )
+          .catch(() => undefined);
+      };
+      child.child.stdout?.on("data", readBuild);
+      child.child.stderr?.on("data", readBuild);
+    }
     child.child.stdin?.on("error", () => {}).end(input);
     const done = await child.catch(async (err) => {
       const reason = typeof err.code === "number" ? "salida " + err.code : "ejecución interrumpida";
-      await report(stage + " · " + reason);
+      await updates;
+      await log(stage + " · " + reason);
       throw err;
     });
-    await report(stage + " · correcto");
+    await updates;
+    doneCount++;
+    await log(stage + " · correcto");
     return done.stdout;
   }
   if (operation === "retire") {
@@ -236,6 +271,12 @@ export async function projectOperation(
     const services = await inspectNativeCompose(source, spec.source.file, spec.values);
     const builds = services.filter((s) => s.build).map((s) => s.name);
 
+    total =
+      2 +
+      builds.length +
+      Number(Boolean(policy.init)) +
+      (policy.database ? 1 + 2 * Number(Boolean(policy.grants)) + Number(Boolean(policy.migration)) : 0);
+    await log("Almacenamiento verificado · preparados " + services.length + " servicios");
     const base = join(root, "deployments", spec.folder);
     await mkdir(base, { mode: 0o700 });
     const mounts: Record<string, unknown> = {};
@@ -266,7 +307,7 @@ export async function projectOperation(
     });
     await compose(["--profile", "*", "config", "--quiet"]);
     for (const service of builds) {
-      await report("Imagen · " + service);
+      await log("Imagen · " + service);
       await compose(["--parallel", "1", "--profile", "*", "build", "--no-cache", service]);
     }
     if (policy.database) {

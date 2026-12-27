@@ -1,4 +1,4 @@
-import { DiskCenter } from "./DiskCenter";
+﻿import { DiskCenter } from "./DiskCenter";
 import "../styles/storage.css";
 import { useEffect, useState } from "react";
 import { api } from "../services/api";
@@ -35,10 +35,10 @@ export function Storage({ csrf }: { csrf: string }) {
   }, [attempt]);
   return (
     <section className="settings deployment-form">
-      <h2>TerraMaster D4-320</h2>
-      <p role="status">{disk?.state ?? "Comprobando montaje…"}</p>
+      {!disk&&<h2>TerraMaster D4-320</h2>}
+      {disk?.state!=="operativo"&&<p role="status">{disk?.state ?? "Comprobando montaje…"}</p>}
       {disk && (
-        <DiskCenter key={attempt} csrf={csrf} disk={disk} refresh={() => setAttempt((a) => a + 1)} />
+        <DiskCenter key={disk.uuid} csrf={csrf} disk={disk} refresh={() => setAttempt((a) => a + 1)} />
       )}
       {disk?.path ? (
         <details>

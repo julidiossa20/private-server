@@ -1,12 +1,11 @@
-﻿import { diskQuery, inspectDisk } from "../disk-center.js";
-
-import { execFile } from "node:child_process";
+﻿import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { chmod, lstat, mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import express, { type ErrorRequestHandler } from "express";
 import { z } from "zod";
+import { diskQuery, inspectDisk } from "../disk-center.js";
 import { inspectExternalStorage } from "../storage.js";
 import {
   type DataPlan,
@@ -55,28 +54,44 @@ const storedSchema = z.strictObject({
 });
 type Deployment = z.infer<typeof storedSchema>;
 const working = new Set<string>();
-async function reportEvent(name: string, message: string) {
+async function reportEvent(name: string, message: string, progress?: { done: number; total: number }) {
   const rows = await readFile(join(directory(name), "events.json"), "utf8")
-    .then((s) => z.array(z.object({ time: z.string(), message: z.string() })).parse(JSON.parse(s)))
+    .then((s) =>
+      z
+        .array(
+          z.object({
+            time: z.string(),
+            message: z.string(),
+            progress: z.object({ done: z.number(), total: z.number() }).optional(),
+          }),
+        )
+        .parse(JSON.parse(s)),
+    )
     .catch(() => []);
-  await publish(name, "events.json", [...rows, { time: new Date().toISOString(), message }].slice(-150));
+  await publish(
+    name,
+    "events.json",
+    [...rows, { time: new Date().toISOString(), message, progress }].slice(-150),
+  );
 }
 function nativeAction(name: string, operation: Parameters<typeof projectOperation>[1]) {
-  return projectOperation(directory(name), operation, (line) => reportEvent(name, line));
+  return projectOperation(directory(name), operation, (line, progress) =>
+    reportEvent(name, line, progress),
+  );
 }
 let accepting = false;
 
 function directory(name: string) {
   return join(state, deploymentName.parse(name));
 }
-async function publicationLinks(){
- const config=await readFile("/etc/private-server/nginx.conf","utf8").catch(()=>"")
- const links=new Map<number,string>()
- for(const m of config.matchAll(/^\s*listen\s+(\d+\.\d+\.\d+\.\d+):(\d+)\s+ssl;/gm)){
-  const port=Number(m[2])
-  if(m[1]&&port>1023)links.set(port,"https://"+m[1]+":"+port+"/")
- }
- return links
+async function publicationLinks() {
+  const config = await readFile("/etc/private-server/nginx.conf", "utf8").catch(() => "");
+  const links = new Map<number, string>();
+  for (const m of config.matchAll(/^\s*listen\s+(\d+\.\d+\.\d+\.\d+):(\d+)\s+ssl;/gm)) {
+    const port = Number(m[2]);
+    if (m[1] && port > 1023) links.set(port, "https://" + m[1] + ":" + port + "/");
+  }
+  return links;
 }
 function project(name: string) {
   return `private-server-${createHash("sha256").update(name).digest("hex").slice(0, 16)}`;
@@ -413,12 +428,10 @@ export function createRunner() {
           .status(409)
           .json({ field: "expectedUuid", error: "Se necesita el disco registrado y operativo." });
       if (!replaceCommit && (await readdir(join(disk.path, "deployments"))).includes(folder))
-        return res
-          .status(409)
-          .json({
-            field: "folder",
-            error: "La carpeta ya existe. Escribe otro nombre para proteger los datos existentes.",
-          });
+        return res.status(409).json({
+          field: "folder",
+          error: "La carpeta ya existe. Escribe otro nombre para proteger los datos existentes.",
+        });
     }
     return res.json({ valid: true });
   });
@@ -475,7 +488,7 @@ export function createRunner() {
   });
   app.get("/deployments", async (_request, response) => {
     const names = (await readdir(state)).filter((name) => deploymentName.safeParse(name).success);
-    const urls=await publicationLinks();
+    const urls = await publicationLinks();
     const entries = await Promise.all(
       names.map(async (name) => {
         try {
@@ -517,7 +530,7 @@ export function createRunner() {
             }
             return {
               ...item,
-              applicationUrl: item.native.port?urls.get(item.native.port):undefined,
+              applicationUrl: item.native.port ? urls.get(item.native.port) : undefined,
               images,
               storageBlocked: disk.uuid !== item.native.uuid || disk.state !== "operativo",
             };
@@ -552,8 +565,8 @@ export function createRunner() {
                 : undefined,
           };
         } catch {
-          const known=await load(name).catch(()=>undefined)
-          return known?{...known,status:"degraded",storageBlocked:true}:null;
+          const known = await load(name).catch(() => undefined);
+          return known ? { ...known, status: "degraded", storageBlocked: true } : null;
         }
       }),
     );

@@ -1,4 +1,4 @@
-import {
+﻿import {
   Archive,
   Download,
   KeyRound,
@@ -12,6 +12,7 @@ import {
 import { type FormEvent, useEffect, useState } from "react";
 import { api } from "../services/api";
 import { Empty } from "./Dashboard";
+import { DeploymentLog, type EventLine } from "./DeploymentLog";
 import { GithubReview } from "./GithubReview";
 import { Variables } from "./Variables";
 
@@ -60,12 +61,13 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
   const [showForm, setShowForm] = useState(false);
   const [rows, setRows] = useState(1);
   const [selectedLog, setSelectedLog] = useState<string>();
-  const [entries, setEntries] = useState<{ time: string; message: string }[]>([]);
+  const [entries, setEntries] = useState<EventLine[]>([]);
   useEffect(() => {
+    setEntries([]);
     if (!selectedLog) return;
     const controller = new AbortController();
     const update = () =>
-      api<{ time: string; message: string }[]>("/deployments/" + selectedLog + "/events", {
+      api<EventLine[]>("/deployments/" + selectedLog + "/events", {
         signal: controller.signal,
       })
         .then((data) => {
@@ -450,50 +452,18 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
           </table>
         </div>
       ) : null}
-      {selectedLog && (
-        <dialog
-          onKeyDown={(event) => {
-            if (event.key === "Escape") setSelectedLog(undefined);
-          }}
-          open
-          aria-label="Registros de despliegue"
-          className="settings deployment-form"
-          style={{
-            position: "fixed",
-            top: "15vh",
-            maxHeight: "70vh",
-            overflowY: "auto",
-            width: "min(680px,92vw)",
-            zIndex: 12,
-            background: "Canvas",
-            color: "CanvasText",
-          }}
-        >
-          <button className="secondary" type="button" onClick={() => setSelectedLog(undefined)}>
-            Cerrar
-          </button>
-          <h2>Registros · {selectedLog}</h2>
-          <div role="log">
-            {items
-              ?.find((i) => i.name === selectedLog)
-              ?.history?.map((h) => (
-                <p key={h.at}>
-                  <time>{new Date(h.at).toLocaleString("es")}</time> ·{" "}
-                  {actions.find((a) => a.id === h.operation)?.label ??
-                    (h.operation === "boot" ? "Inicio automático" : "Despliegue")}{" "}
-                  · {statusNames[h.status] ?? h.status}
-                </p>
-              ))}
-            <h3>Pasos del ejecutor</h3>
-            {!entries.length && <p>Sin pasos registrados para esta revisión.</p>}
-            {entries.map((entry, i) => (
-              <p key={entry.time + i}>
-                <time>{new Date(entry.time).toLocaleString("es")}</time> · {entry.message}
-              </p>
-            ))}
-          </div>
-        </dialog>
-      )}
+      {selectedLog &&
+        items
+          ?.filter((d) => d.name === selectedLog)
+          .map((item) => (
+            <DeploymentLog
+              key={item.name}
+              item={item}
+              entries={entries}
+              close={() => setSelectedLog(undefined)}
+              statusNames={statusNames}
+            />
+          ))}
       {variables && (
         <Variables
           key={variables}
