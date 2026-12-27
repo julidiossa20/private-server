@@ -1,14 +1,14 @@
-import { useEffect, useState } from "react";
 import {
-  HardDrive,
-  Folder,
-  Lock,
-  File,
-  ShieldCheck,
-  Database,
   ChevronRight,
+  Database,
+  File,
+  Folder,
+  HardDrive,
+  Lock,
   RefreshCw,
+  ShieldCheck,
 } from "lucide-react";
+import { useEffect, useState } from "react";
 import { api } from "../services/api";
 import { formatSize } from "./Dashboard";
 
@@ -21,14 +21,9 @@ type Unit = {
   uuid?: string;
   fs?: string;
 };
-type Entry = {
-  name: string;
-  folder: boolean;
-  mode: string;
-  modified: string;
-  bytes?: number;
-  locked: boolean;
-};
+
+import { DiskExplorer, type DiskEntry as Entry } from "./DiskExplorer";
+
 type Data = {
   disks: (Unit & { partitions: Unit[]; external: boolean })[];
   events: { at: string; message: string }[];
@@ -93,9 +88,10 @@ export function DiskCenter({
       });
       setData(next);
       setPath(segments);
+      return true;
     } catch (e) {
       setError(e instanceof Error ? e.message : "Lectura bloqueada.");
-      setData(undefined);
+      return false;
     } finally {
       setLoading(false);
     }
@@ -213,67 +209,20 @@ export function DiskCenter({
         </>
       )}
       {view === 1 && (
-        <div className="disk-columns">
-          <article>
-            <h3>
-              <Folder /> Explorador · Solo lectura
-            </h3>
-            <div className="disk-path">
-              <button type="button" disabled={loading} onClick={() => void scan([])}>
-                Raíz
-              </button>
-              {path.map((part, i) => (
-                <button
-                  disabled={loading}
-                  type="button"
-                  key={i + part}
-                  onClick={() => void scan(path.slice(0, i + 1))}
-                >
-                  <ChevronRight size={14} />
-                  {part}
-                </button>
-              ))}
-            </div>
-            {disk.uuid && (
-              <>
-                <code>
-                  {disk.path}/{path.join("/")}
-                </code>
-                {folder && <p>{app ? "Aplicación · " + app.name : "Sin despliegue asociado"}</p>}
-                <button
-                  type="button"
-                  disabled={loading}
-                  className="secondary"
-                  onClick={() => void scan(path, true)}
-                >
-                  {loading
-                    ? "Consultando…"
-                    : data?.bytes !== undefined
-                      ? formatSize(data.bytes)
-                      : "Calcular tamaño"}
-                </button>
-              </>
-            )}
-            {data?.items.map((f) => (
-              <div className="disk-file" key={f.name}>
-                <button
-                  type="button"
-                  disabled={loading || f.locked || !f.folder}
-                  onClick={() => void scan([...path, f.name])}
-                  title={f.locked ? "Contenido protegido" : f.name}
-                >
-                  {f.locked ? <Lock /> : f.folder ? <Folder /> : <File />}
-                  {f.name}
-                </button>
-                <small>
-                  {f.folder ? "Carpeta" : formatSize(f.bytes)} · {f.mode}
-                  <br />
-                  {new Date(f.modified).toLocaleDateString("es")}
-                </small>
-              </div>
-            ))}
-            {data?.limited && <p>Vista limitada a 300 entradas.</p>}
-          </article>
+        <div className="disk-files">
+          {disk.uuid && data ? (
+            <DiskExplorer
+              root={disk.path ?? ""}
+              model={current?.model?.replaceAll("_", " ") ?? "WD"}
+              data={data}
+              busy={loading}
+              path={path}
+              scan={scan}
+              owner={folder ? (app?.name ?? "Sin despliegue asociado") : undefined}
+            />
+          ) : (
+            <p>Se necesita un montaje registrado y verificado para explorar.</p>
+          )}
           <aside>
             <h3>
               <ShieldCheck /> Retirada segura
@@ -290,7 +239,7 @@ export function DiskCenter({
               onClick={() => {
                 setPrepare(!prepare);
                 setChanges((c) => c + 1);
-                void scan([]);
+                void scan(path);
               }}
             >
               {prepare ? "Cerrar verificación" : "Simular retirada"}

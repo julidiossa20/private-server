@@ -1,0 +1,352 @@
+﻿import {
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
+  ChevronRight,
+  FileText,
+  Folder,
+  FolderOpen,
+  FolderSearch,
+  HardDrive,
+  LayoutGrid,
+  List,
+  LockKeyhole,
+  PanelLeft,
+  RefreshCw,
+  Search,
+} from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { formatSize } from "./Dashboard";
+import "./disk-explorer.css";
+export type DiskEntry = {
+  name: string;
+  folder: boolean;
+  mode: string;
+  modified: string;
+  bytes?: number;
+  locked: boolean;
+};
+type Listing = { items: DiskEntry[]; limited: boolean; bytes?: number };
+type Props = {
+  root: string;
+  model: string;
+  path: string[];
+  data?: Listing;
+  busy: boolean;
+  owner?: string;
+  scan: (path: string[], measure?: boolean) => Promise<boolean>;
+};
+const locationKey = (parts: string[]) => JSON.stringify(parts);
+const date = new Intl.DateTimeFormat("es", { dateStyle: "short", timeStyle: "short" });
+const compare = new Intl.Collator("es", { numeric: true, sensitivity: "base" });
+function FileIcon({ entry, open = false }: { entry: DiskEntry; open?: boolean }) {
+  if (entry.locked) return <LockKeyhole className="locked-icon" />;
+  if (!entry.folder) return <FileText />;
+  const Icon = open ? FolderOpen : Folder;
+  return <Icon className="folder-icon" />;
+}
+export function DiskExplorer({ root, model, path, data, busy, owner, scan }: Props) {
+  const [back, setBack] = useState<string[][]>([]);
+  const [ahead, setAhead] = useState<string[][]>([]);
+  const [query, setQuery] = useState("");
+  const [selected, select] = useState<string>();
+  const [tiles, setTiles] = useState(false);
+  const [side, toggle] = useState(() => window.innerWidth > 740);
+  const [order, setOrder] = useState({ key: "name", direction: 1 });
+  const [tree, setTree] = useState<Record<string, DiskEntry[]>>({});
+  const [folded, setFolded] = useState<string[]>([]);
+  const surface = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!data) return;
+    setTree((t) => ({ ...t, [locationKey(path)]: data.items.filter((f) => f.folder) }));
+  }, [path, data]);
+  const entries = useMemo(
+    () =>
+      data?.items
+        .filter((f) => f.name.toLocaleLowerCase("es").includes(query.trim().toLocaleLowerCase("es")))
+        .sort((a, b) => {
+          const by =
+            order.key === "size"
+              ? (a.bytes ?? -1) - (b.bytes ?? -1)
+              : order.key === "modified"
+                ? a.modified.localeCompare(b.modified)
+                : order.key === "type"
+                  ? Number(b.folder) - Number(a.folder)
+                  : 0;
+          return (
+            Number(b.folder) - Number(a.folder) ||
+            order.direction * (by || compare.compare(a.name, b.name))
+          );
+        }) ?? [],
+    [data, order, query],
+  );
+  const item = entries.find((x) => x.name === selected);
+  async function go(to: string[], how: "back" | "forward" | "visit" | "refresh" = "visit") {
+    if (busy) return;
+    if (locationKey(to) === locationKey(path) && how !== "refresh") return;
+    if (!(await scan(to))) return;
+    if (how === "back") {
+      setBack((b) => b.slice(0, -1));
+      setAhead((a) => [...a, path]);
+    }
+    if (how === "forward") {
+      setAhead((a) => a.slice(0, -1));
+      setBack((b) => [...b, path]);
+    }
+    if (how === "visit") {
+      setAhead([]);
+      setBack((b) => [...b.slice(-59), path]);
+    }
+    setFolded((old) =>
+      old.filter((key) => !to.some((_, i) => locationKey(to.slice(0, i + 1)) === key) && key !== "[]"),
+    );
+    setQuery("");
+    select(undefined);
+    surface.current?.scrollTo(0, 0);
+  }
+  function branch(parts: string[], title: string, locked = false): React.ReactNode {
+    const key = locationKey(parts);
+    const visible = parts.every((s, i) => s === path[i]);
+    const opened = Boolean(tree[key]) && !folded.includes(key);
+    const child = tree[key];
+    return (
+      <div key={key} className="tree-group">
+        <div
+          style={{ paddingLeft: parts.length * 14 }}
+          data-current={visible && parts.length === path.length}
+        >
+          <button
+            type="button"
+            disabled={busy || locked || child?.length === 0}
+            aria-expanded={opened}
+            aria-label={(opened ? "Contraer " : "Expandir ") + title}
+            onClick={() =>
+              child
+                ? setFolded((list) => (opened ? [...list, key] : list.filter((k) => k !== key)))
+                : void go(parts)
+            }
+          >
+            <ChevronRight size={14} />
+          </button>
+          <button type="button" disabled={busy || locked} title={title} onClick={() => void go(parts)}>
+            {!parts.length ? (
+              <HardDrive />
+            ) : locked ? (
+              <LockKeyhole />
+            ) : (
+              <Folder className="folder-icon" />
+            )}
+            <span>{title}</span>
+          </button>
+        </div>
+        {opened && child?.map((f) => branch([...parts, f.name], f.name, f.locked))}
+      </div>
+    );
+  }
+  function sort(key: string) {
+    setOrder({ key, direction: order.key === key ? -order.direction : 1 });
+  }
+  const full = root + "/" + path.join("/");
+  return (
+    <section
+      className="file-browser"
+      aria-label="Explorador de carpetas"
+      onKeyDown={(event) => {
+        if (!event.altKey || busy) return;
+        if (event.key === "ArrowLeft" && back.length) {
+          event.preventDefault();
+          void go(back.at(-1) ?? [], "back");
+        }
+        if (event.key === "ArrowRight" && ahead.length) {
+          event.preventDefault();
+          void go(ahead.at(-1) ?? [], "forward");
+        }
+        if (event.key === "ArrowUp" && path.length) {
+          event.preventDefault();
+          void go(path.slice(0, -1));
+        }
+      }}
+    >
+      <div className="file-nav">
+        <div className="file-tools">
+          <button
+            type="button"
+            aria-label="Mostrar árbol"
+            aria-pressed={side}
+            title="Mostrar u ocultar árbol"
+            onClick={() => toggle(!side)}
+          >
+            <PanelLeft />
+          </button>
+          <button
+            type="button"
+            title="Atrás"
+            aria-keyshortcuts="Alt+ArrowLeft"
+            aria-label="Atrás"
+            disabled={busy || !back.length}
+            onClick={() => void go(back.at(-1) ?? [], "back")}
+          >
+            <ArrowLeft />
+          </button>
+          <button
+            type="button"
+            title="Adelante"
+            aria-keyshortcuts="Alt+ArrowRight"
+            aria-label="Adelante"
+            disabled={busy || !ahead.length}
+            onClick={() => void go(ahead.at(-1) ?? [], "forward")}
+          >
+            <ArrowRight />
+          </button>
+          <button
+            type="button"
+            title="Subir una carpeta"
+            aria-keyshortcuts="Alt+ArrowUp"
+            aria-label="Subir"
+            disabled={busy || !path.length}
+            onClick={() => void go(path.slice(0, -1))}
+          >
+            <ArrowUp />
+          </button>
+          <button
+            type="button"
+            title="Volver a leer esta carpeta"
+            aria-label="Actualizar carpeta"
+            disabled={busy}
+            onClick={() => void go(path, "refresh")}
+          >
+            <RefreshCw />
+          </button>
+        </div>
+        <nav className="file-crumbs" aria-label="Ruta de la carpeta" title={full}>
+          <button type="button" disabled={busy} onClick={() => void go([])}>
+            <HardDrive />
+            TerraMaster
+          </button>
+          {path.map((part, index) => (
+            <span key={index + part}>
+              <ChevronRight size={14} />
+              <button
+                type="button"
+                disabled={busy}
+                aria-current={index === path.length - 1 ? "location" : undefined}
+                onClick={() => void go(path.slice(0, index + 1))}
+              >
+                {part}
+              </button>
+            </span>
+          ))}
+        </nav>
+        <label className="file-find">
+          <Search />
+          <input
+            aria-label="Buscar en la carpeta actual"
+            type="search"
+            value={query}
+            placeholder="Buscar aquí"
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </label>
+      </div>
+      <div className={"file-split" + (side ? " with-side" : "")}>
+        {side && (
+          <section className="file-tree" aria-label="Directorios">
+            <small>Esta unidad</small>
+            {branch([], model)}
+          </section>
+        )}
+        <div className="file-list" aria-busy={busy}>
+          <div className="file-actions">
+            <span>
+              <LockKeyhole />
+              Solo lectura
+            </span>
+            <button type="button" disabled={busy} onClick={() => void scan(path, true)}>
+              {busy
+                ? "Leyendo…"
+                : data?.bytes !== undefined
+                  ? formatSize(data.bytes)
+                  : "Calcular tamaño"}
+            </button>
+            <button
+              type="button"
+              title="Detalles"
+              aria-label="Detalles"
+              aria-pressed={!tiles}
+              onClick={() => setTiles(false)}
+            >
+              <List />
+            </button>
+            <button
+              type="button"
+              title="Iconos"
+              aria-label="Iconos"
+              aria-pressed={tiles}
+              onClick={() => setTiles(true)}
+            >
+              <LayoutGrid />
+            </button>
+          </div>
+          <div className="file-scroll" ref={surface}>
+            {!tiles && (
+              <div className="file-cols file-titles">
+                {Object.entries({
+                  name: "Nombre",
+                  modified: "Modificación",
+                  type: "Tipo",
+                  size: "Tamaño",
+                }).map(([k, v]) => (
+                  <button type="button" key={k} onClick={() => sort(k)}>
+                    {v}
+                    {order.key === k ? (order.direction === 1 ? " ↑" : " ↓") : ""}
+                  </button>
+                ))}
+              </div>
+            )}
+            <div className={tiles ? "file-tiles" : "file-rows"}>
+              {entries.map((f) => (
+                <div key={f.name} data-selected={selected === f.name} className="file-cols file-row">
+                  <button
+                    type="button"
+                    className="file-name"
+                    title={f.locked ? "Carpeta protegida" : f.name}
+                    onClick={() => {
+                      if (f.folder && !f.locked) void go([...path, f.name]);
+                      else select(f.name);
+                    }}
+                  >
+                    <FileIcon entry={f} />
+                    <span>{f.name}</span>
+                  </button>
+                  {!tiles && (
+                    <>
+                      <span>{date.format(new Date(f.modified))}</span>
+                      <span>{f.locked ? "Protegida" : f.folder ? "Carpeta" : "Archivo"}</span>
+                      <span>{f.bytes !== undefined ? formatSize(f.bytes) : "—"}</span>
+                    </>
+                  )}
+                </div>
+              ))}
+            </div>
+            {!entries.length && !busy && (
+              <div className="no-files">
+                <FolderSearch />
+                {query ? "Sin coincidencias en esta carpeta" : "No hay entradas visibles"}
+              </div>
+            )}
+          </div>
+          <footer>
+            <span>
+              {entries.length} elementos{data?.limited ? " · Vista parcial" : ""}
+              {owner ? " · " + owner : ""}
+            </span>
+            <code>
+              {full}
+              {item ? "/" + item.name + " · " + item.mode : ""}
+            </code>
+          </footer>
+        </div>
+      </div>
+    </section>
+  );
+}

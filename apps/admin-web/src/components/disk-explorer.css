@@ -1,0 +1,318 @@
+.disk-files {
+  min-width: 0;
+  display: grid;
+  gap: 16px;
+}
+.disk-files > aside {
+  width: 100%;
+  position: static;
+}
+.file-browser {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  min-width: 0;
+  background: var(--panel);
+  overflow: hidden;
+  --wash: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.file-browser button {
+  display: inline-flex;
+  gap: 7px;
+  align-items: center;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 500;
+  line-height: 1.35;
+  padding: 7px;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+  width: auto;
+  white-space: nowrap;
+}
+.file-browser button:hover:not(:disabled),
+.file-browser [aria-pressed="true"],
+.file-browser [data-current="true"],
+.file-browser [data-selected="true"] {
+  background: var(--wash);
+  color: var(--accent);
+}
+.file-browser button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.file-browser button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.file-browser svg {
+  display: inline-block;
+  width: 17px;
+  height: 17px;
+  flex-shrink: 0;
+  color: currentColor;
+}
+.file-nav,
+.file-tools,
+.file-crumbs,
+.file-crumbs span,
+.file-find,
+.file-actions,
+.file-actions span,
+.file-browser footer,
+.file-cols,
+.tree-group > div:first-child {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.file-nav {
+  padding: 10px;
+  gap: 10px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--border);
+}
+.file-crumbs,
+.file-find {
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg);
+  height: 38px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.file-crumbs {
+  flex: 1 1 255px;
+  padding-inline: 5px;
+}
+.file-crumbs span {
+  flex-shrink: 0;
+}
+.file-crumbs button {
+  font-weight: 500;
+}
+.file-crumbs button[aria-current="location"] {
+  font-weight: 700;
+  color: var(--accent);
+}
+.file-find {
+  padding-inline: 10px;
+  flex: 0 1 190px;
+  gap: 6px;
+  color: var(--muted);
+}
+.file-browser .file-find input {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  margin: 0;
+  padding: 5px 0;
+  background: none;
+  color: var(--ink);
+  font-size: 14px;
+}
+.file-find:focus-within {
+  border-color: var(--accent);
+}
+.file-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.file-split.with-side {
+  grid-template-columns: minmax(174px, 24%) minmax(0, 1fr);
+}
+.file-tree {
+  background: var(--panel2);
+  padding: 16px 9px;
+  border-right: 1px solid var(--border);
+  overflow: auto;
+  max-height: 510px;
+}
+.file-tree small {
+  display: block;
+  color: var(--muted);
+  font-weight: 600;
+  margin: 0 7px 10px;
+}
+.tree-group > div:first-child {
+  border-radius: 7px;
+}
+.tree-group button:first-child {
+  padding: 4px;
+  flex-shrink: 0;
+}
+.tree-group button[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+.tree-group button + button {
+  flex: 1;
+  padding: 8px 4px;
+  min-width: 85px;
+}
+.tree-group span,
+.file-row span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.file-browser .folder-icon {
+  color: #e9b547;
+  fill: #e9b54738;
+}
+:root[data-theme="light"] .file-browser .folder-icon {
+  color: #b07207;
+}
+.file-browser .locked-icon {
+  color: var(--muted);
+}
+.file-list {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.file-actions,
+.file-browser footer {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 12px;
+  color: var(--muted);
+  font-size: 13px;
+  flex-wrap: wrap;
+}
+.file-actions span {
+  gap: 6px;
+  margin-right: auto;
+}
+.file-scroll {
+  overflow: auto;
+  min-height: 320px;
+  max-height: 440px;
+  flex: 1;
+}
+.file-cols {
+  display: grid;
+  grid-template-columns: minmax(120px, 1fr) 145px 95px 103px;
+  gap: 6px;
+  min-width: 510px;
+  padding: 0 8px;
+}
+.file-titles {
+  position: sticky;
+  top: 0;
+  background: var(--panel2);
+  border-block: 1px solid var(--border);
+  z-index: 1;
+}
+.file-titles button {
+  font-weight: 600;
+  color: var(--muted);
+  border-radius: 0;
+}
+.file-row {
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+  min-height: 40px;
+}
+.file-row:hover {
+  background: var(--wash);
+}
+.file-row > span {
+  padding-inline: 7px;
+  color: var(--muted);
+}
+.file-row button {
+  font-size: 14px;
+}
+.file-row button:hover span {
+  text-decoration: underline;
+}
+.file-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(106px, 1fr));
+  gap: 7px;
+  padding: 10px;
+}
+.file-tiles .file-row {
+  display: block;
+  min-width: 0;
+  border: 0;
+  overflow: hidden;
+  border-radius: 8px;
+}
+.file-tiles button {
+  flex-direction: column;
+  width: 100%;
+  padding: 12px 3px;
+}
+.file-tiles button svg {
+  width: 44px;
+  height: 44px;
+  stroke-width: 1.5;
+}
+.file-tiles span {
+  max-width: 100%;
+}
+.file-browser footer {
+  justify-content: space-between;
+  border-top: 1px solid var(--border);
+  gap: 10px;
+}
+.file-browser footer code {
+  overflow-wrap: anywhere;
+  white-space: normal;
+  font-size: 12px;
+}
+.no-files {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 15px;
+  min-height: 215px;
+  color: var(--muted);
+}
+.no-files svg {
+  width: 46px;
+  height: 46px;
+}
+@media (max-width: 740px) {
+  .file-split.with-side {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .file-tree {
+    max-height: 175px;
+    border-bottom: 1px solid var(--border);
+  }
+  .file-nav {
+    gap: 6px;
+  }
+  .file-crumbs {
+    flex-basis: 100%;
+    order: 3;
+  }
+  .file-find {
+    flex: 1 1 115px;
+  }
+  .file-scroll {
+    min-height: 245px;
+  }
+  .file-cols {
+    min-width: 0;
+    grid-template-columns: minmax(0, 1fr) 80px;
+  }
+  .file-cols > :nth-child(2),
+  .file-cols > :nth-child(3) {
+    display: none;
+  }
+  .file-browser .file-tools button {
+    padding: 6px;
+  }
+  .file-actions span {
+    font-size: 12px;
+  }
+  .file-tiles {
+    grid-template-columns: repeat(auto-fill, minmax(90px, 1fr));
+  }
+}

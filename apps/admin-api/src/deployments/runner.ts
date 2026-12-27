@@ -1,5 +1,5 @@
 ﻿import { diskQuery, inspectDisk } from "../disk-center.js";
-import { networkInterfaces } from "node:os";
+
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { chmod, lstat, mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
@@ -69,14 +69,14 @@ let accepting = false;
 function directory(name: string) {
   return join(state, deploymentName.parse(name));
 }
-function publicAddress(port?: number) {
-  const lan = Object.values(networkInterfaces())
-    .flat()
-    .find(
-      (address) =>
-        address?.family === "IPv4" && !address.internal && address.address.startsWith("192.168."),
-    )?.address;
-  return lan && port ? "https://" + lan + ":" + port + "/" : undefined;
+async function publicationLinks(){
+ const config=await readFile("/etc/private-server/nginx.conf","utf8").catch(()=>"")
+ const links=new Map<number,string>()
+ for(const m of config.matchAll(/^\s*listen\s+(\d+\.\d+\.\d+\.\d+):(\d+)\s+ssl;/gm)){
+  const port=Number(m[2])
+  if(m[1]&&port>1023)links.set(port,"https://"+m[1]+":"+port+"/")
+ }
+ return links
 }
 function project(name: string) {
   return `private-server-${createHash("sha256").update(name).digest("hex").slice(0, 16)}`;
@@ -475,6 +475,7 @@ export function createRunner() {
   });
   app.get("/deployments", async (_request, response) => {
     const names = (await readdir(state)).filter((name) => deploymentName.safeParse(name).success);
+    const urls=await publicationLinks();
     const entries = await Promise.all(
       names.map(async (name) => {
         try {
@@ -516,7 +517,7 @@ export function createRunner() {
             }
             return {
               ...item,
-              applicationUrl: publicAddress(item.native.port),
+              applicationUrl: item.native.port?urls.get(item.native.port):undefined,
               images,
               storageBlocked: disk.uuid !== item.native.uuid || disk.state !== "operativo",
             };
@@ -547,11 +548,12 @@ export function createRunner() {
             ...item,
             applicationUrl:
               item.status === "running" && item.name === "portal-web"
-                ? publicAddress(Number(process.env.PRIVATE_SERVER_WEB_PORT))
+                ? urls.get(Number(process.env.PRIVATE_SERVER_WEB_PORT))
                 : undefined,
           };
         } catch {
-          return null;
+          const known=await load(name).catch(()=>undefined)
+          return known?{...known,status:"degraded",storageBlocked:true}:null;
         }
       }),
     );
