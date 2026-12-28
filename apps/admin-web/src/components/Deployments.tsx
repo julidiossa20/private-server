@@ -14,6 +14,7 @@ import { api } from "../services/api";
 import { Empty } from "./Dashboard";
 import { DeploymentLog, type EventLine } from "./DeploymentLog";
 import { GithubReview } from "./GithubReview";
+import { InventoryRow, Status } from "./Inventory";
 import { Variables } from "./Variables";
 
 type Deployment = {
@@ -54,6 +55,22 @@ const actions = [
 ] as const;
 
 export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: boolean }) {
+  const [focus, setFocus] = useState("");
+  const [tab, setTab] = useState("Resumen");
+  const [names, setNames] = useState<string[]>([]);
+  useEffect(() => {
+    setNames([]);
+    if (!focus || tab !== "Variables") return;
+    const controller = new AbortController();
+    void api<{ keys: string[] }>("/deployments/" + focus + "/variables", { signal: controller.signal })
+      .then((data) => {
+        if (!controller.signal.aborted) setNames(data.keys);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setNames(["Sin información disponible"]);
+      });
+    return () => controller.abort();
+  }, [focus, tab]);
   const [items, setItems] = useState<Deployment[]>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -159,6 +176,27 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
     }
   }
 
+  const current = items?.find((i) => i.name === focus) ?? items?.[0];
+  if (!allowCreate)
+    return (
+      <div className="ps-inventory">
+        {error && <p role="alert">{error}</p>}
+        {items
+          ?.filter((i) => i.status !== "retired")
+          .map((i) => (
+            <article key={i.name}>
+              <strong>{i.name}</strong>
+              <Status state={i.status}>{statusNames[i.status]}</Status>
+              {i.applicationUrl && i.status === "running" && !i.storageBlocked ? (
+                <a href={i.applicationUrl}>Abrir aplicación ↗</a>
+              ) : (
+                <span>Sin acceso web disponible</span>
+              )}
+            </article>
+          ))}
+        {items?.length === 0 && <p>Sin aplicaciones</p>}
+      </div>
+    );
   return (
     <>
       {error && (
@@ -245,127 +283,113 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
         <Empty title="Sin despliegues">Selecciona Nuevo despliegue para instalar una aplicación.</Empty>
       )}
       {items?.length ? (
-        <div className="table-box deployment-table release-list">
-          <table>
-            <thead>
-              <tr>
-                <th>Despliegue</th>
-                <th>Estado</th>
-                <th>Configuración</th>
-                <th>Acciones</th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((item) => (
-                <tr key={item.name} data-status={item.status}>
-                  <td>
-                    <strong>{item.name}</strong>
-                    {item.native?.port && item.applicationUrl && item.status === "running" && (
-                      <a href={item.applicationUrl} target="_blank" rel="noreferrer">
-                        Abrir aplicación
-                      </a>
-                    )}
-                    {item.applicationUrl &&
-                      !item.native &&
-                      item.name === "portal-web" &&
-                      item.status === "running" &&
-                      item.sources?.some(
-                        (s) =>
-                          s.name === "web" &&
-                          s.image.startsWith("docker.io/nginxinc/nginx-unprivileged:"),
-                      ) && (
-                        <a href={item.applicationUrl} target="_blank" rel="noreferrer">
-                          {" "}
-                          Abrir aplicación
-                        </a>
-                      )}
-                    <div>
-                      <small>
-                        {new Date(item.history?.at(-1)?.at ?? item.created).toLocaleString("es")} ·{" "}
-                        {item.native ? "Almacenamiento externo" : "Red interna"}
-                      </small>
-                    </div>
-                    <details>
-                      <summary>Resumen</summary>
-                      <p>
-                        {item.data
-                          ? item.data.root + "/deployments/" + item.data.folder + "/"
-                          : item.native
-                            ? "/mnt/private-storage/deployments/" + item.native.folder + "/"
-                            : "Datos temporales"}
-                      </p>
-                      {item.data?.volumes.map((v) => (
-                        <div key={v.service}>
-                          {v.service} · {v.folder} → {v.target}
-                        </div>
-                      ))}
-                      {item.history?.map((event) => (
-                        <div key={event.at}>
-                          {new Date(event.at).toLocaleString("es")} ·{" "}
-                          {event.operation === "revision"
-                            ? "Cambiar revisión"
-                            : event.operation === "boot"
-                              ? "Inicio automático"
-                              : (actions.find((a) => a.id === event.operation)?.label ??
-                                "Instalar")}{" "}
-                          · {statusNames[event.status] ?? event.status}
-                        </div>
-                      ))}
-                    </details>
-                    {item.source && (
-                      <div>
-                        <small title={item.source.commit}>
-                          {item.source.reference} · {item.source.commit.slice(0, 9)}
-                        </small>
-                      </div>
-                    )}
-                  </td>
-                  <td>
-                    {item.storageBlocked
-                      ? "Almacenamiento no disponible. El despliegue no se ha iniciado para proteger sus datos."
-                      : (statusNames[item.status] ?? item.status)}
-                  </td>
-                  <td>
-                    {item.native?.port && (
-                      <div className="project-dns">
-                        <b>Dominios</b>
-                        {item.applicationUrl && (
-                          <a href={item.applicationUrl}>{new URL(item.applicationUrl).host}</a>
-                        )}
+        <div className="ps-inventory">
+          <div className="ps-grid">
+            <div className="ps-row">
+              <b>Aplicación</b>
+              <b>Estado</b>
+              <b>Dominio</b>
+              <b>Acciones</b>
+            </div>
+            {items.map((i) => (
+              <InventoryRow
+                key={i.name}
+                selected={i.name === current?.name}
+                select={() => {
+                  setFocus(i.name);
+                  setTab("Resumen");
+                }}
+              >
+                <strong>{i.name}</strong>
+                <Status state={i.storageBlocked ? "failed" : i.status}>
+                  {i.storageBlocked ? "Disco bloqueado" : statusNames[i.status]}
+                </Status>
+                <span>
+                  {i.applicationUrl ? new URL(i.applicationUrl, location.origin).host : "Sin asignar"}
+                </span>
+                <span title="Ver acciones y detalles">•••</span>
+              </InventoryRow>
+            ))}
+          </div>
+          {items
+            .filter((i) => i === current)
+            .map((item) => (
+              <section key={item.name}>
+                <h2>{item.name}</h2>
+                {item.source && (
+                  <small>
+                    {item.source.reference} · {item.source.commit.slice(0, 10)}
+                  </small>
+                )}
+                {item.storageBlocked && (
+                  <p role="alert">Almacenamiento no disponible. Comprueba el montaje y UUID.</p>
+                )}
+                <div className="ps-buttons">
+                  {item.applicationUrl && item.status === "running" && !item.storageBlocked && (
+                    <a className="primary" href={item.applicationUrl} target="_blank" rel="noreferrer">
+                      Abrir aplicación ↗
+                    </a>
+                  )}
+                  {allowCreate &&
+                    actions
+                      .filter(
+                        (a) =>
+                          a.id !== "retire" &&
+                          (a.id !== "start" || item.status !== "running") &&
+                          (a.id !== "stop" || item.status === "running") &&
+                          !(
+                            a.id === "update" &&
+                            ((item.native && !["running", "failed"].includes(item.status)) ||
+                              item.data ||
+                              (!item.native &&
+                                item.source &&
+                                !["running", "stopped"].includes(item.status)))
+                          ) &&
+                          (!item.storageBlocked || ["stop", "retire"].includes(a.id)),
+                      )
+                      .map(({ id, label, icon: Icon }) => (
                         <button
                           type="button"
+                          key={id}
                           className="secondary"
+                          disabled={
+                            busy ||
+                            item.status === "installing" ||
+                            (item.status === "retired" && !(item.native && id === "start")) ||
+                            (id === "update" && !item.native && !item.sources?.length)
+                          }
+                          aria-label={`${label} ${item.name}`}
+                          title={
+                            item.native && item.status === "failed" && id === "start"
+                              ? "Reintentar instalación o inicio"
+                              : item.native && item.status === "retired" && id === "start"
+                                ? "Recuperar instalación con sus datos"
+                                : label
+                          }
                           onClick={() => {
-                            history.replaceState(null, "", "#dominios?project=" + item.name);
-                            window.dispatchEvent(new Event("assign-domain"));
+                            if (id === "update" && item.source) {
+                              setUpgrade(item);
+                              setShowForm(true);
+                              requestAnimationFrame(() =>
+                                document
+                                  .querySelector(".project-wizard")
+                                  ?.scrollIntoView({ block: "start" }),
+                              );
+                              return;
+                            }
+                            void change(item.name, id, label);
                           }}
                         >
-                          Asignar dominio
+                          <Icon size={16} /> {label}
                         </button>
-                      </div>
-                    )}
-                    {item.native && (
-                      <>
-                        <strong>Docker Compose</strong>
-                        <p>{item.source?.file}</p>
-                        <small>/mnt/private-storage/deployments/{item.native.folder}</small>
-                      </>
-                    )}
-                    <details>
-                      <summary>Servicios ({Object.keys(item.images).length})</summary>
-                      {Object.entries(item.images).map(([name, reference]) => (
-                        <div key={name}>
-                          <strong>{name}</strong> ·{" "}
-                          <small title={reference}>{reference.slice(0, 52)}</small>
-                        </div>
                       ))}
-                    </details>
-                  </td>
-                  <td>
-                    <div className="toolbar">
+
+                  <details>
+                    <summary>Más ▾</summary>
+                    <div className="ps-menu">
                       <button
                         type="button"
-                        className="icon-button"
+                        className="secondary"
                         title="Registros"
                         aria-label={"Registros de " + item.name}
                         onClick={() => {
@@ -373,12 +397,12 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
                           setSelectedLog(item.name);
                         }}
                       >
-                        <ScrollText size={16} />
+                        <ScrollText size={16} /> Registros
                       </button>
                       {allowCreate && item.status === "retired" && (
                         <button
                           type="button"
-                          className="icon-button"
+                          className="secondary"
                           disabled={busy}
                           title="Eliminar del panel"
                           aria-label={"Eliminar " + item.name}
@@ -399,76 +423,126 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
                               setSelectedLog(undefined);
                           }}
                         >
-                          <Trash2 size={16} />
+                          <Trash2 size={16} /> Eliminar del panel
                         </button>
                       )}
                       {allowCreate && !item.native && (
                         <button
                           type="button"
-                          className="icon-button"
+                          className="secondary"
                           aria-label={`Variables de ${item.name}`}
                           title="Variables"
                           onClick={() => setVariables(item.name)}
                         >
-                          <KeyRound size={16} />
+                          <KeyRound size={16} /> Variables
                         </button>
                       )}
-                      {allowCreate &&
-                        actions
-                          .filter(
-                            (a) =>
-                              !(
-                                a.id === "update" &&
-                                ((item.native && !["running", "failed"].includes(item.status)) ||
-                                  item.data ||
-                                  (!item.native &&
-                                    item.source &&
-                                    !["running", "stopped"].includes(item.status)))
-                              ) &&
-                              (!item.storageBlocked || ["stop", "retire"].includes(a.id)),
-                          )
-                          .map(({ id, label, icon: Icon }) => (
-                            <button
-                              type="button"
-                              key={id}
-                              className="icon-button"
-                              disabled={
-                                busy ||
-                                item.status === "installing" ||
-                                (item.status === "retired" && !(item.native && id === "start")) ||
-                                (id === "update" && !item.native && !item.sources?.length)
-                              }
-                              aria-label={`${label} ${item.name}`}
-                              title={
-                                item.native && item.status === "failed" && id === "start"
-                                  ? "Reintentar instalación o inicio"
-                                  : item.native && item.status === "retired" && id === "start"
-                                    ? "Recuperar instalación con sus datos"
-                                    : label
-                              }
-                              onClick={() => {
-                                if (id === "update" && item.source) {
-                                  setUpgrade(item);
-                                  setShowForm(true);
-                                  requestAnimationFrame(() =>
-                                    document
-                                      .querySelector(".project-wizard")
-                                      ?.scrollIntoView({ block: "start" }),
-                                  );
-                                  return;
-                                }
-                                void change(item.name, id, label);
-                              }}
-                            >
-                              <Icon size={16} />
-                            </button>
-                          ))}
+
+                      {item.native?.port && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            history.replaceState(null, "", "#dominios?project=" + item.name);
+                            window.dispatchEvent(new Event("assign-domain"));
+                          }}
+                        >
+                          Asignar dominio
+                        </button>
+                      )}
+                      {item.status !== "retired" && (
+                        <button
+                          type="button"
+                          disabled={busy || item.status === "installing"}
+                          onClick={() => void change(item.name, "retire", "Retirar")}
+                        >
+                          Retirar
+                        </button>
+                      )}
                     </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+                  </details>
+                </div>
+                <nav className="ps-tabs" aria-label="Detalles del despliegue">
+                  {["Resumen", "Servicios", "Variables", "Historial"].map((t) => (
+                    <button
+                      type="button"
+                      aria-pressed={tab === t}
+                      key={t}
+                      onClick={() => {
+                        setTab(t);
+                        setFocus(item.name);
+                      }}
+                    >
+                      {t}
+                    </button>
+                  ))}
+                </nav>
+                {tab === "Resumen" && (
+                  <div className="ps-facts">
+                    <div>
+                      <b>Aplicación</b>
+                      {item.name}
+                    </div>
+                    <div>
+                      <b>Estado</b>
+                      {statusNames[item.status]}
+                    </div>
+                    <div>
+                      <b>Servicios</b>
+                      {Object.keys(item.images).length}
+                    </div>
+                    <div>
+                      <b>Dominio</b>
+                      {item.applicationUrl
+                        ? new URL(item.applicationUrl, location.origin).host
+                        : "Sin asignar"}
+                    </div>
+                    <div>
+                      <b>Almacenamiento</b>
+                      {item.native
+                        ? "/mnt/private-storage/deployments/" + item.native.folder
+                        : (item.data?.folder ?? "Temporal")}
+                    </div>
+                    <div>
+                      <b>Última operación</b>
+                      {new Date(item.history?.at(-1)?.at ?? item.created).toLocaleString("es")}
+                    </div>
+                    {item.data?.volumes.map((v) => (
+                      <div key={v.service}>
+                        {v.service} · {v.folder} → {v.target}
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {tab === "Servicios" &&
+                  Object.entries(item.images).map(([key, image]) => (
+                    <p key={key}>
+                      <b>{key}</b> · {image}
+                    </p>
+                  ))}
+                {tab === "Variables" &&
+                  (item.native ? (
+                    <p>{names.join(", ") || "Sin variables guardadas"}</p>
+                  ) : (
+                    <button type="button" onClick={() => setVariables(item.name)}>
+                      Consultar variables
+                    </button>
+                  ))}
+                {tab === "Historial" && (
+                  <>
+                    {item.history?.map((h) => (
+                      <p key={h.at}>
+                        {new Date(h.at).toLocaleString("es")} ·{" "}
+                        {actions.find((a) => a.id === h.operation)?.label ?? h.operation} ·{" "}
+                        {statusNames[h.status]}
+                      </p>
+                    ))}
+                    <button type="button" onClick={() => setSelectedLog(item.name)}>
+                      Ver registros
+                    </button>
+                  </>
+                )}
+              </section>
+            ))}
         </div>
       ) : null}
       {selectedLog &&

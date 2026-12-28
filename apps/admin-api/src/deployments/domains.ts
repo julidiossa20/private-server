@@ -1,4 +1,4 @@
-﻿import { execFile } from "node:child_process";
+import { execFile } from "node:child_process";
 import { randomBytes, X509Certificate } from "node:crypto";
 import { open, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -100,7 +100,7 @@ export async function installedDomains() {
     const pinned = /^\s*ssl_certificate (\/etc\/private-server\/domains\/[a-z0-9.-]+\.crt);/m.exec(
       conf,
     )?.[1];
-    if (!pinned || !pinned.startsWith(join(base, host.data + "-")))
+    if (!pinned?.startsWith(join(base, host.data + "-")))
       throw Error("La ruta TLS no pertenece al dominio.");
     const cert = new X509Certificate(await read(pinned));
     if (!cert.checkHost(host.data)) throw Error("La identidad publicada no coincide.");
@@ -123,7 +123,7 @@ export async function suspendDomains(project: string) {
   if (!routes.length) return;
   await applyRoutes(Object.fromEntries(routes.map((r) => [r.host, null])));
 }
-export async function issueDomain(host: string, project: string, port: number) {
+export async function issueDomain(host: string, project: string, port: number, previous?: string) {
   const route = await webRoute(port);
   if (
     !route ||
@@ -207,7 +207,7 @@ server {
  }
 }`;
   await applyRoutes(
-    { [host]: conf },
+    { ...(previous ? { [privateName.parse(previous)]: null } : {}), [host]: conf },
     { ip, host, fingerprint: new X509Certificate(await read(pub)).fingerprint256 },
   );
   return route;
@@ -272,6 +272,7 @@ export async function recoverDomains() {
   await syncFolder();
 }
 async function applyRoutes(changes: Routes, check?: { ip: string; host: string; fingerprint: string }) {
+  await recoverDomains();
   const saved: Routes = {};
   for (const key of Object.keys(changes)) {
     saved[key] = await read(join(base, privateName.parse(key) + ".conf")).catch((err) => {

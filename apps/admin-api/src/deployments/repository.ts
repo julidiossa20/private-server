@@ -302,6 +302,11 @@ async function github(path: string, fetcher: Fetch) {
   return JSON.parse(Buffer.concat(parts).toString("utf8")) as unknown;
 }
 
+function declaresContract(body: Buffer) {
+  return /^(?:"x-private-server"|'x-private-server'|x-private-server)[ \t]*:/m.test(
+    body.toString("utf8"),
+  );
+}
 export async function inspectRepository(input: z.infer<typeof repositoryInput>, fetcher: Fetch = fetch) {
   const source = parseRepository(input);
   const overall = AbortSignal.timeout(24000);
@@ -361,7 +366,7 @@ export async function inspectRepository(input: z.infer<typeof repositoryInput>, 
     return 2;
   };
   files.sort((a, b) => rank(a.path) - rank(b.path));
-  const selected = source.file
+  let selected = source.file
     ? files.find((item) => item.path === source.file)
     : (files.find((item) =>
         ["compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"].includes(item.path),
@@ -379,14 +384,38 @@ export async function inspectRepository(input: z.infer<typeof repositoryInput>, 
     file: selected?.path ?? null,
   };
   if (!selected) return { ...info, review: null };
-  if (selected.size === undefined || selected.size > maxFileSize) {
-    throw new Error("El archivo Compose supera el tamaño permitido.");
+  async function composeBlob(selected: (typeof files)[number]) {
+    if (selected.size === undefined || selected.size > maxFileSize) {
+      throw new Error("El archivo Compose supera el tamaño permitido.");
+    }
+    const blob = z
+      .object({ encoding: z.literal("base64"), content: z.string() })
+      .parse(await request(`${base}/git/blobs/${selected.sha}`));
+    const raw = Buffer.from(blob.content, "base64");
+    if (raw.length !== selected.size) throw Error("El tamaño del archivo no corresponde a la revisión.");
+
+    return raw;
   }
-  const blob = z
-    .object({ encoding: z.literal("base64"), content: z.string() })
-    .parse(await request(`${base}/git/blobs/${selected.sha}`));
-  const raw = Buffer.from(blob.content, "base64");
-  if (raw.length !== selected.size) throw Error("El tamaño del archivo no corresponde a la revisión.");
+  let raw = await composeBlob(selected);
+  // Prefer an explicitly declared production contract over a development default.
+  if (!source.file && !info.unsafeTree && !declaresContract(raw)) {
+    const production = files.filter((f) => !f.path.includes("/") && rank(f.path) === 1);
+    const candidate = production[0];
+    if (
+      production.length === 1 &&
+      candidate &&
+      candidate !== selected &&
+      candidate.size !== undefined &&
+      candidate.size <= maxFileSize
+    ) {
+      const alternate = await composeBlob(candidate);
+      if (declaresContract(alternate)) {
+        selected = candidate;
+        info.file = selected.path;
+        raw = alternate;
+      }
+    }
+  }
   function blocked(message: string) {
     return {
       ...info,

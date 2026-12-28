@@ -1,4 +1,4 @@
-# Desplegar desde un repositorio
+﻿# Desplegar desde un repositorio
 
 **Pegar URL → Completar configuración → Seleccionar almacenamiento → Desplegar.**
 
@@ -7,6 +7,8 @@
 En **Despliegues → Nuevo despliegue** pega una URL HTTPS pública de GitHub, incluida una URL con `/tree/develop`. Pulsa **Analizar proyecto**. Para una rama distinta usa Configuración avanzada. Comprueba el archivo recomendado, la revisión y las alternativas antes de seguir. Las definiciones se inspeccionan por separado. Un override puede depender de una base. Revisa los bloqueos cuando haya más de una definición. Las revisiones caducan a los diez minutos. Una rama que haya avanzado requiere un nuevo análisis.
 
 El panel lee el árbol de la revisión y el contenido del Compose elegido. Localiza documentación, Dockerfiles y ejemplos. La lectura de archivos complementarios está acotada y solo extrae nombres de variables. No ejecuta comandos de la documentación, no descarga secretos desde un archivo de entorno real y no compila durante el análisis. La API solo consulta github.com a través de la API de GitHub. El acceso a repositorios privados sigue pendiente.
+
+Si hay un único Compose de producción con `x-private-server` en la raíz y el archivo predeterminado carece de contrato, el panel lo propone automáticamente. Una selección explícita tiene prioridad. El contrato de Photos en `develop` define el perfil, las tareas, la entrada HTTPS y los permisos de PostgreSQL en `docker-compose.prod.yml`. La instalación nueva obtiene estas instrucciones de la revisión publicada.
 
 ## Configuración
 
@@ -39,12 +41,23 @@ Para el proyecto `web-demo` se usa `/mnt/private-storage/deployments/web-demo/ca
 Comprueba SHA, proyecto, servicios, rutas y advertencias. Confirma la operación y pulsa **Desplegar**. El ejecutor procesa la operación después de aceptar la solicitud y el panel actualiza la lista. Revisa el estado antes de reintentar. El registro incluye versión, fecha, fuentes y hasta 25 resultados de operación sin valores de entorno. La red de prueba es interna. No se asigna un dominio automáticamente ni se habilita un puerto entrante para estos servicios.
 
 - **Iniciar** usa el digest instalado. **Reiniciar** reutiliza la versión local. **Detener** conserva el proyecto.
-- **Actualizar** en pruebas manuales consulta etiquetas admitidas. En proyectos de GitHub sin datos persistentes, Actualizar muestra el asistente con el repositorio y archivo fijados y exige aprobar el nuevo commit. No hay migración automática en el sitio.
-- **Retirar** conserva los datos y la revisión. Las operaciones interrumpidas requieren diagnóstico antes de reintentarlas.
-- Las recetas de Photos y las imágenes manuales están en opciones avanzadas. La receta histórica prepara valores para revisión, sin autorizar compilaciones ni ejecutar migraciones.
+- **Actualizar** analiza la nueva revisión del mismo proyecto y archivo. Revisa las variables nuevas, los montajes y los servicios. En Compose se comprueban los volúmenes existentes antes de detener los servicios. El ejecutor conserva las imágenes activas y una copia de los datos antes de ejecutar las migraciones.
+- **Retirar** conserva los datos y la revisión. Si se interrumpe una actualización, el ejecutor usa el diario de la aplicación para recuperar su estado al arrancar. Comprueba Servicios e Historial antes de iniciar otro cambio.
+- Las revisiones instaladas con el contrato anterior conservan su configuración local. Comprueba las variables detectadas al actualizar desde GitHub.
 
 ## PostgreSQL y compatibilidad
 
 Un servicio con PostgreSQL 17 compatible conserva el volumen en `/var/lib/postgresql/data`. Se requiere una imagen permitida por API y ejecutor, una carpeta nueva en el disco y una contraseña de inicialización explícita. Los campos de usuario y base se asignan al mismo servicio declarado. El contenedor usa usuario sin privilegios, memoria limitada, red aislada y comprobación con pg_isready. No se publican puertos ni se crea una segunda instancia.
 
 Las imágenes permitidas se limitan a las definidas en la instalación. Comprueba la lista efectiva antes de autorizar una imagen adicional. Un PostgreSQL 18, una construcción, un montaje del equipo, una red del host, un trabajo de migración o un volumen compartido requieren revisión. Ninguna migración se deduce del README. No se ha certificado Photos.
+
+### Conservación de revisiones
+
+El ejecutor comprueba el UUID, los bloques y los inodos disponibles antes de detener los servicios y otra vez antes de copiar. Las copias quedan en `.revisions` de la unidad externa. Se conservan las imágenes etiquetadas y el catálogo de cada actualización. La recuperación aparta los datos de la revisión fallida antes de restaurar los anteriores. Iniciar y Reiniciar respetan las imágenes fijadas. Si falta espacio se bloquea la actualización. Conserva los puntos de recuperación hasta verificar la aplicación y sus datos.
+
+### Dominios y acceso
+
+En Dominios, elige la aplicación y comprueba el nombre y la IP antes de publicar. Copia el registro DNS mostrado por el panel. El certificado CA público se distribuye por separado del certificado HTTPS de la aplicación. La huella y la vigencia están en los detalles de cada certificado.
+
+La prueba del servidor comprueba la respuesta HTTP por HTTPS con SNI, la CA y la huella publicada. El indicador DNS exige que todas las direcciones devueltas correspondan al servidor. Abre el enlace desde la red local y repite desde un cliente externo por WireGuard. Las confirmaciones de cliente son manuales y se guardan en ese navegador durante 24 horas, asociadas al dominio, la aplicación, la IP y el certificado.
+

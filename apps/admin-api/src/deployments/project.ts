@@ -1,5 +1,5 @@
-﻿import { execFile } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
+import { execFile } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { chown, lstat, mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
@@ -260,7 +260,10 @@ export async function projectOperation(
   ];
   if (
     operation === "restore" ||
-    (operation === "start" && (await readFile(join(dir, "pinned.json"), "utf8").catch(() => undefined)))
+    (["start", "restart"].includes(operation) &&
+      (await readFile(join(dir, "pinned.json"), "utf8").catch((e) => {
+        if (e.code !== "ENOENT") throw e;
+      })))
   ) {
     args.push("-f", join(dir, operation === "restore" ? "rollback-images.json" : "pinned.json"));
   }
@@ -300,7 +303,13 @@ export async function projectOperation(
     await log(stage);
     const child = execute("/usr/bin/docker", [...args, ...command], {
       cwd: source,
-      env: { ...spec.values, PATH: "/usr/bin:/bin", HOME: dir, COMPOSE_PARALLEL_LIMIT: "1",BUILDKIT_NO_CLIENT_TOKEN:"1" },
+      env: {
+        ...spec.values,
+        PATH: "/usr/bin:/bin",
+        HOME: dir,
+        COMPOSE_PARALLEL_LIMIT: "1",
+        BUILDKIT_NO_CLIENT_TOKEN: "1",
+      },
       timeout: 3600000,
       maxBuffer: 4194304,
     });
@@ -332,15 +341,23 @@ export async function projectOperation(
     const done = await child.catch(async (err) => {
       const reason = typeof err.code === "number" ? "salida " + err.code : "ejecución interrumpida";
       await updates;
-      const why=String(err.stderr??"")
-      const safe=/dial tcp: lookup|name resolution|no such host/i.test(why)?" · DNS del registro o del contenedor inaccesible":
-       /no space left/i.test(why)?" · Falta espacio en disco":
-       /permission denied|access denied/i.test(why)?" · Verifica el usuario, el propietario del volumen y los permisos":
-       /does not exist|not found|no such file/i.test(why)?" · Falta un recurso del proyecto":
-       /unhealthy|healthcheck/i.test(why)?" · Falló la comprobación de salud":
-       /connection refused/i.test(why)?" · Una dependencia rechazó la conexión":
-       /failed to authorize/i.test(why)?" · El registro rechazó la descarga":""
-      await log(stage + " · " + reason+safe);
+      const why = String(err.stderr ?? "");
+      const safe = /dial tcp: lookup|name resolution|no such host/i.test(why)
+        ? " · DNS del registro o del contenedor inaccesible"
+        : /no space left/i.test(why)
+          ? " · Falta espacio en disco"
+          : /permission denied|access denied/i.test(why)
+            ? " · Verifica el usuario, el propietario del volumen y los permisos"
+            : /does not exist|not found|no such file/i.test(why)
+              ? " · Falta un recurso del proyecto"
+              : /unhealthy|healthcheck/i.test(why)
+                ? " · Falló la comprobación de salud"
+                : /connection refused/i.test(why)
+                  ? " · Una dependencia rechazó la conexión"
+                  : /failed to authorize/i.test(why)
+                    ? " · El registro rechazó la descarga"
+                    : "";
+      await log(stage + " · " + reason + safe);
       throw err;
     });
     await updates;
@@ -454,7 +471,10 @@ export async function projectOperation(
             throw Error("Origen de solo lectura sin verificar.");
           continue;
         }
-        if (volume.type !== "volume" || !volume.source) throw Error("Volumen sin autorización · El montaje debe ser administrado o de solo lectura y pertenecer a la revisión.");
+        if (volume.type !== "volume" || !volume.source)
+          throw Error(
+            "Volumen sin autorización · El montaje debe ser administrado o de solo lectura y pertenecer a la revisión.",
+          );
         const key = serviceName.parse(volume.source);
         if (Object.hasOwn(mounts, key)) continue;
         const path = join(base, key);
@@ -503,7 +523,7 @@ export async function projectOperation(
     if (operation === "install" || operation === "update") {
       const database = spec.compose?.postgres ?? project.plan.postgres;
       const connection = database ? new URL(spec.values[database.connection] ?? "") : undefined;
-      let dbOwner=""
+      let dbOwner = "";
       async function databaseInput(script: string) {
         if (!database || !connection) throw Error("Falta configuración de permisos.");
         if (
@@ -531,8 +551,9 @@ export async function projectOperation(
       }
       if (database && connection) {
         await compose(["up", "-d", "--wait", "--wait-timeout", "120", database.service]);
-        dbOwner=(await compose(["exec","-T",database.service,"printenv","POSTGRES_USER"])).trim()
-        if(!/^[a-z][a-z_0-9]{0,62}$/.test(dbOwner))throw Error("La identidad PostgreSQL no es válida.")
+        dbOwner = (await compose(["exec", "-T", database.service, "printenv", "POSTGRES_USER"])).trim();
+        if (!/^[a-z][a-z_0-9]{0,62}$/.test(dbOwner))
+          throw Error("La identidad PostgreSQL no es válida.");
         const user = connection.username;
         const pass = connection.password;
         if (
@@ -734,7 +755,7 @@ export async function upgradeProject(
   )
     throw Error("Revisión sin proteger.");
   const old = await verify(current, dir);
-  const candidate:Spec = {
+  const candidate: Spec = {
     ...next,
     compose: { ...current.compose, ...next.compose },
     upstream:
@@ -832,15 +853,39 @@ async function allocateNetwork() {
   }
   throw Error("No hay una red privada disponible.");
 }
-export async function runtimeHealthy(dir: string, active: string[]) {
+export async function expectedServices(dir: string) {
   const spec = nativeRequest.parse(JSON.parse(await readFile(join(dir, "project.json"), "utf8")));
-  const { project } = await verify(spec, dir);
-  if (!project) return false;
-  return project.required.every((key) => {
-    const rows = active.filter((row) => row.startsWith(key + " "));
-    return (
-      rows.length > 0 &&
-      rows.every((row) => row.includes(" Up ") && !/starting|unhealthy|restarting/i.test(row))
-    );
-  });
+  const { project, policy, source } = await verify(spec, dir);
+  if (project) return project.required;
+  const services = await inspectNativeCompose(
+    dirname(join(source, spec.source.file)),
+    join(source, spec.source.file),
+    spec.values,
+  );
+  return services
+    .filter(
+      (s) =>
+        s.name !== policy.migration &&
+        (!s.profiles.length || s.profiles.some((profile) => policy.profiles.includes(profile))),
+    )
+    .map((s) => s.name);
+}
+export function servicesReady(keys: string[], active: string[]) {
+  return (
+    keys.length > 0 &&
+    keys.every((key) => {
+      const rows = active.filter((row) => row.startsWith(key + " "));
+      return (
+        rows.length > 0 &&
+        rows.every(
+          (row) =>
+            /^Up(?:\s|$)/.test(row.slice(key.length + 1)) &&
+            !/starting|unhealthy|restarting|paused/i.test(row),
+        )
+      );
+    })
+  );
+}
+export async function runtimeHealthy(dir: string, active: string[]) {
+  return servicesReady(await expectedServices(dir), active);
 }

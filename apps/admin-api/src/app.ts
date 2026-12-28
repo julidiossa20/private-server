@@ -1,4 +1,4 @@
-﻿import { resolve4 } from "node:dns/promises";
+﻿import { resolve4, resolve6 } from "node:dns/promises";
 import type { DatabaseSync } from "node:sqlite";
 import express, { type ErrorRequestHandler } from "express";
 import helmet from "helmet";
@@ -131,7 +131,16 @@ export function createApp(
     const host = publishDomain.shape.host.safeParse(req.params.host);
     if (!host.success) return res.sendStatus(400);
     const addresses = await Promise.race([
-      resolve4(host.data).catch(() => []),
+      Promise.all(
+        [resolve4(host.data), resolve6(host.data)].map((req) =>
+          req.catch((error: NodeJS.ErrnoException) => {
+            if (["ENODATA", "ENOTFOUND"].includes(error.code ?? "")) return [];
+            throw error;
+          }),
+        ),
+      )
+        .then(([a, aaaa]) => [...(a ?? []), ...(aaaa ?? [])])
+        .catch(() => []),
       new Promise<string[]>((done) => setTimeout(() => done([]), 2500)),
     ]);
     res.json({ addresses });

@@ -2,6 +2,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { Request, Response } from "express";
 import { record } from "../database.js";
+import { inspectInventory } from "./domain-health.js";
 
 export async function transferSource(
   repository: string,
@@ -107,6 +108,21 @@ export function runnerProxy(
           response.locals.session.username,
         );
       response.status(status).type("application/json");
+      if (req.path === "/domains/inventory" && status === 200) {
+        let body = "";
+        reply.setEncoding("utf8");
+        reply.on("data", (chunk) => {
+          body += chunk;
+          if (body.length > 4194304) reply.destroy();
+        });
+        reply.on("error", () => response.sendStatus(502));
+        reply.once("end", () => {
+          void inspectInventory(body)
+            .then((result) => response.json(result))
+            .catch(() => response.sendStatus(502));
+        });
+        return;
+      }
       reply.pipe(response);
     });
     call.on("timeout", () => call.destroy(new Error("timeout")));

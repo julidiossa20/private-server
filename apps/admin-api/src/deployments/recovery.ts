@@ -1,6 +1,6 @@
 ﻿import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { lstat, mkdir, open, readFile, rename, writeFile } from "node:fs/promises";
+import { lstat, mkdir, open, readFile, rename, statfs } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
@@ -71,6 +71,27 @@ async function exists(path: string, dev: number) {
     throw Error(storageError);
   return true;
 }
+export function checkCapacity(bytes: bigint, available: bigint, entries: bigint, free: bigint) {
+  if (available < bytes + bytes / 10n + 536870912n || (free >= 0n && free < entries + 1024n))
+    throw Error(
+      "No hay espacio suficiente para conservar la revisión y sus datos. Revisa las copias del disco.",
+    );
+}
+async function checkSpace(path: string) {
+  const result = await exec("/usr/bin/du", ["-x", "--block-size=1", "--summarize", "--", path], {
+    timeout: 180000,
+  });
+  const nodes = await exec("/usr/bin/du", ["-x", "--inodes", "--summarize", "--", path], {
+    timeout: 180000,
+  });
+  const stats = await statfs(path, { bigint: true });
+  checkCapacity(
+    BigInt(result.stdout.split("\t").at(0) ?? "invalid"),
+    stats.bavail * stats.bsize,
+    BigInt(nodes.stdout.split("\t").at(0) ?? "invalid"),
+    stats.ffree,
+  );
+}
 export async function beginRevision(dir: string, site: Site) {
   const job: Journal = {
     id: randomBytes(12).toString("hex"),
@@ -81,6 +102,7 @@ export async function beginRevision(dir: string, site: Site) {
   };
   const { live, dev } = await disk(job);
   if (!(await exists(live, dev))) throw Error(storageError);
+  await checkSpace(live);
   const records = await docker([
     "ps",
     "--filter",
@@ -104,6 +126,12 @@ export async function beginRevision(dir: string, site: Site) {
   }
   await saveAtomic(join(dir, "rollback-images.json"), JSON.stringify({ services }));
   await saveAtomic(join(dir, "previous.json"), await readFile(join(dir, "project.json"), "utf8"));
+  const catalog = join(dir, "revision-" + job.id + ".json");
+  await saveAtomic(
+    join(dir, "revision-" + job.id + ".spec.json"),
+    await readFile(join(dir, "previous.json"), "utf8"),
+  );
+  await saveAtomic(catalog, JSON.stringify({ ...job, created: new Date().toISOString(), services }));
   await phase(dir, job, "captured");
   return job;
 }
@@ -112,6 +140,8 @@ export async function snapshotRevision(dir: string, job: Journal) {
   const { live, copy } = await disk(job);
   if (await docker(["ps", "--filter", "label=com.docker.compose.project=ps-" + job.name, "-q"]))
     throw Error("Los servicios aún tienen escrituras activas.");
+  await checkSpace(live);
+  await disk(job);
   await exec("/usr/bin/cp", ["-ax", "--reflink=auto", "--", live, copy], { timeout: 3600000 });
   await exec("/usr/bin/sync", ["-f", copy]);
   await disk(job);
@@ -130,9 +160,9 @@ export async function restoreRevision(
   });
   if (!raw) return;
   const job = schema.parse(JSON.parse(raw));
-  if (job.stage === "complete" || job.stage === "captured") return;
+  if (job.stage === "complete") return;
   if (job.name !== deploymentName.parse(dir.split("/").at(-1))) throw Error(storageError);
-  const paths = await disk(job);
+  await disk(job);
   const previous = await readFile(join(dir, "previous.json"), "utf8");
   const identity = JSON.parse(previous);
   if (identity.name !== job.name || identity.folder !== job.folder || identity.expectedUuid !== job.uuid)

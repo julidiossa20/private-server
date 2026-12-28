@@ -1,4 +1,4 @@
-﻿import { execFile } from "node:child_process";
+import { execFile } from "node:child_process";
 import { createHash, randomUUID, X509Certificate } from "node:crypto";
 import { chmod, lstat, mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -29,7 +29,6 @@ import {
   installedDomains,
   issueDomain,
   publishDomain,
-  publishedRoutes,
   recoverDomains,
   removeDomain,
   sitePolicy,
@@ -37,11 +36,13 @@ import {
 } from "./domains.js";
 import { checkWriteAccess, ensureData, storageError, volumeOptions } from "./mounts.js";
 import {
+  expectedServices,
   nativeRequest,
   projectOperation,
   recoverUpgrade,
   runtimeHealthy,
   saveProject,
+  servicesReady,
   stageSource,
   upgradeProject,
 } from "./project.js";
@@ -344,121 +345,135 @@ async function pullImages(services: NewDeployment["services"]) {
 }
 
 export async function restorePersistent() {
-  await recoverDomains();
+  await recoverDomains().catch(() => console.error("Revisa el diario de dominios antes de publicar."));
   const names = await readdir(state);
   for (const name of names.filter((n) => deploymentName.safeParse(n).success)) {
-    const item = await load(name).catch(() => undefined);
-    if (
-      item?.native &&
-      (await readFile(join(directory(name), "origins.pending"), "utf8").catch(() => undefined))
-    ) {
-      const spec = nativeRequest.parse(
-        JSON.parse(await readFile(join(directory(name), "project.json"), "utf8")),
-      );
-      const saved = JSON.parse(await readFile(join(directory(name), "origins.pending"), "utf8"));
-      const routes = (await installedDomains())
-        .filter((d) => d.project === name)
-        .map((d) => "https://" + d.host);
-      const managed = new Set<string>(saved.managed ?? []);
-      const origins = new Set(
-        String(saved.before ?? "")
-          .split(",")
-          .map((value) => value.trim())
-          .filter((value) => value && !managed.has(value)),
-      );
-      for (const entry of routes) origins.add(entry);
-      if (!origins.size) throw Error("Falta un origen autorizado durante la recuperación.");
-      spec.values[saved.originKey] = [...origins].join(",");
-      await publish(name, "project.json", spec);
-      if (item.status === "running") await nativeAction(name, "start");
-      await rename(join(directory(name), "origins.pending"), join(directory(name), "origins.recovered"));
-    }
-    if (
-      item?.native &&
-      ["installing", "interrupted", "failed"].includes(item.status) &&
-      item.operation === "update"
-    ) {
-      const recovered = await recoverUpgrade(directory(name), (message) => reportEvent(name, message));
-      if (recovered) {
-        await publish(name, "state.json", { ...item, source: recovered.source, status: "running" });
-        continue;
-      }
-    }
-    if (item?.native && item.status === "installing") {
-      await reportEvent(
-        name,
-        "Operación interrumpida · Revisa los pasos y elige Iniciar para continuar.",
-      );
-      await publish(name, "state.json", { ...item, status: "interrupted" });
-      if (item.operation === "install") {
-        await runOperation(item, () => nativeAction(name, "install"), "running");
-      }
-      continue;
-    }
-    if (item?.native && item.status === "running") {
-      const current = await docker([
-        "ps",
-        "--filter",
-        "label=com.docker.compose.project=ps-" + name,
-        "--quiet",
-      ]);
-      if (current.trim()) {
-        const actual = (
-          await docker([
-            "ps",
-            "--filter",
-            "label=com.docker.compose.project=ps-" + name,
-            "--format",
-            '{{.Label "com.docker.compose.service"}} {{.Status}}',
-          ])
-        )
-          .trim()
-          .split("\n");
-        const saved = nativeRequest.parse(
+    try {
+      const item = await load(name).catch(() => undefined);
+      if (
+        item?.native &&
+        (await readFile(join(directory(name), "origins.pending"), "utf8").catch(() => undefined))
+      ) {
+        const spec = nativeRequest.parse(
           JSON.parse(await readFile(join(directory(name), "project.json"), "utf8")),
         );
-        if (!saved.digest || (await runtimeHealthy(directory(name), actual))) continue;
+        const saved = JSON.parse(await readFile(join(directory(name), "origins.pending"), "utf8"));
+        const routes = (await installedDomains())
+          .filter((d) => d.project === name)
+          .map((d) => "https://" + d.host);
+        const managed = new Set<string>(saved.managed ?? []);
+        const origins = new Set(
+          String(saved.before ?? "")
+            .split(",")
+            .map((value) => value.trim())
+            .filter((value) => value && !managed.has(value)),
+        );
+        for (const entry of routes) origins.add(entry);
+        if (!origins.size && saved.before !== undefined)
+          throw Error("Falta un origen autorizado durante la recuperación.");
+        if (origins.size) spec.values[saved.originKey] = [...origins].join(",");
+        else delete spec.values[saved.originKey];
+        await publish(name, "project.json", spec);
+        if (item.status === "running") await nativeAction(name, "start");
+        await rename(
+          join(directory(name), "origins.pending"),
+          join(directory(name), "origins.recovered"),
+        );
       }
-      await runOperation(item, () => projectOperation(directory(name), "start"), "running");
-      continue;
-    }
-    if (!item?.data || item.status !== "running" || !Object.keys(item.images).length) continue;
-    if (
-      !item.sources?.length ||
-      item.sources.some((s) => !imageAllowlist.has(s.image.split(":")[0] ?? ""))
-    )
-      continue;
-    const persistent = item.data;
-    try {
-      await ensureData(item.data);
-      const instances = await compose(item.name, ["ps", "--status", "running", "--quiet"]);
-      if (instances.trim()) continue;
-      item.operation = "boot";
-      await runOperation(
-        item,
-        async () => {
-          const runtime = await installedRuntime(item.name);
-          await publish(
-            item.name,
-            "compose.json",
-            composeDocument(item.images, runtime, item.data, item.name),
-          );
-          await ensureData(persistent);
-          await compose(item.name, [
-            "up",
-            "--detach",
-            "--no-build",
-            "--pull",
-            "never",
-            "--wait",
-            "--wait-timeout",
-            "45",
-          ]);
-        },
-        "running",
-      );
+      if (
+        item?.native &&
+        ["installing", "interrupted", "failed"].includes(item.status) &&
+        item.operation === "update"
+      ) {
+        const recovered = await recoverUpgrade(directory(name), (message) => reportEvent(name, message));
+        const current = nativeRequest.parse(
+          recovered ?? JSON.parse(await readFile(join(directory(name), "project.json"), "utf8")),
+        );
+        if (
+          current.name !== name ||
+          current.folder !== item.native.folder ||
+          current.expectedUuid !== item.native.uuid
+        )
+          throw Error(storageError);
+        item.source = current.source;
+        item.status = "running";
+        await publish(name, "state.json", item);
+      }
+      if (item?.native && item.status === "installing") {
+        await reportEvent(
+          name,
+          "Operación interrumpida · Revisa los pasos y elige Iniciar para continuar.",
+        );
+        await publish(name, "state.json", { ...item, status: "interrupted" });
+        if (item.operation === "install") {
+          await runOperation(item, () => nativeAction(name, "install"), "running");
+        }
+        continue;
+      }
+      if (item?.native && item.status === "running") {
+        const current = await docker([
+          "ps",
+          "--filter",
+          "label=com.docker.compose.project=ps-" + name,
+          "--quiet",
+        ]);
+        if (current.trim()) {
+          const actual = (
+            await docker([
+              "ps",
+              "--filter",
+              "label=com.docker.compose.project=ps-" + name,
+              "--format",
+              '{{.Label "com.docker.compose.service"}} {{.Status}}',
+            ])
+          )
+            .trim()
+            .split("\n");
+          if (await runtimeHealthy(directory(name), actual)) continue;
+        }
+        await runOperation(item, () => projectOperation(directory(name), "start"), "running");
+        continue;
+      }
+      if (!item?.data || item.status !== "running" || !Object.keys(item.images).length) continue;
+      if (
+        !item.sources?.length ||
+        item.sources.some((s) => !imageAllowlist.has(s.image.split(":")[0] ?? ""))
+      )
+        continue;
+      const persistent = item.data;
+      try {
+        await ensureData(item.data);
+        const instances = await compose(item.name, ["ps", "--status", "running", "--quiet"]);
+        if (instances.trim()) continue;
+        item.operation = "boot";
+        await runOperation(
+          item,
+          async () => {
+            const runtime = await installedRuntime(item.name);
+            await publish(
+              item.name,
+              "compose.json",
+              composeDocument(item.images, runtime, item.data, item.name),
+            );
+            await ensureData(persistent);
+            await compose(item.name, [
+              "up",
+              "--detach",
+              "--no-build",
+              "--pull",
+              "never",
+              "--wait",
+              "--wait-timeout",
+              "45",
+            ]);
+          },
+          "running",
+        );
+      } catch {
+        console.error("Inicio preventivo bloqueado", item.name);
+      }
     } catch {
-      console.error("Inicio preventivo bloqueado", item.name);
+      console.error("Recuperación pendiente", name);
     }
   }
 }
@@ -530,6 +545,7 @@ export function createRunner() {
     const { host, project, action, previous } = payload.data;
     try {
       const item = await load(project);
+      await recoverDomains();
       const domains = await installedDomains();
       const current = domains.find((d) => d.host === host);
       if (action === "remove" && current?.project !== project)
@@ -566,7 +582,12 @@ export function createRunner() {
         stored.compose?.origins ??
         Object.keys(stored.values).find((k) => /^(?:WEB|CORS|ALLOWED)_ORIGINS$/.test(k));
       const before = originKey ? stored.values[originKey] : undefined;
-      const updated = adjustOrigins(before, action, host, previous);
+      const updated = adjustOrigins(
+        originKey && before === undefined && action !== "remove" && action !== "renew" ? "" : before,
+        action,
+        host,
+        previous,
+      );
       const alter = Boolean(originKey && updated !== before);
       if (alter && originKey) {
         if (!updated)
@@ -583,15 +604,11 @@ export function createRunner() {
         if (alter && item.status === "running") await nativeAction(project, "start");
         if (action === "remove") await removeDomain(host, project);
         else {
-          await issueDomain(host, project, item.native.port);
+          await issueDomain(host, project, item.native.port, action === "edit" ? previous : undefined);
           if (action === "edit" && previous) {
-            try {
-              await removeDomain(previous, project);
-            } catch (err) {
-              await removeDomain(host, project);
-              throw err;
-            }
-            await auditDomain(previous, project, "Sustituido");
+            await auditDomain(previous, project, "Sustituido").catch(() =>
+              console.error("Historial de edición pendiente"),
+            );
           }
         }
       } catch (err) {
@@ -863,12 +880,18 @@ export function createRunner() {
               }
               if (item.status === "running") {
                 if (!running.trim()) item.status = "stopped";
-                else if (
-                  Object.values(images).some(
-                    (v) => !v.includes(" · Up ") || /unhealthy|starting/i.test(v),
-                  )
-                )
-                  item.status = "degraded";
+                else {
+                  const active = output
+                    .trim()
+                    .split("\n")
+                    .map((line) => {
+                      const [key, , status] = line.split("\t");
+                      return key + " " + status;
+                    });
+                  const required = await expectedServices(directory(name)).catch(() => []);
+                  for (const service of required) images[service] ??= "Ausente";
+                  if (!servicesReady(required, active)) item.status = "degraded";
+                }
               }
             }
             const host = domains.find((d) => d.project === item.name)?.host;
