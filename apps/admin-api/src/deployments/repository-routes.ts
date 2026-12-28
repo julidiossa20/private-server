@@ -1,4 +1,5 @@
-﻿import { randomBytes, randomUUID } from "node:crypto";
+﻿import {privateHostname} from "./contracts.js";import {inputIssues} from "./input-validation.js";
+import { randomBytes, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { Express } from "express";
 import { parseDocument } from "yaml";
@@ -18,7 +19,7 @@ const acceptPlan = z.strictObject({
     .regex(/^[a-f0-9]{40}$/i)
     .optional(),
   folder: deploymentName.optional(),
-  expectedUuid: z.string().uuid().optional(),
+  expectedUuid: z.string().uuid().optional(),hostname:privateHostname.optional(),
   drafts: z.enum(["test", "development", "production"]).optional(),
   compose: selection.optional(),
   extra: z
@@ -187,6 +188,12 @@ export function registerRepositoryRoutes(
     const invalid = (field: string, error: string) => response.status(400).json({ field, error });
     if ("compose" in inspection && inspection.compose) {
       const choices = input.data.compose ?? {};
+ const host=input.data.hostname
+ if(host&&(!choices.web||input.data.replaceCommit||["private-server.lan","private-server.home.arpa","private-server.internal"].includes(host))) return invalid("hostname","Elige un nombre web privado disponible para la nueva instalación.")
+ const origin=choices.origins??inspection.compose.plan.origins
+ const errors=inputIssues(inspection.review.variables,input.data.values,!!input.data.replaceCommit)
+ const key=Object.keys(errors)[0]
+ if(key)return invalid(key,errors[key]??"Comprueba el valor.")
       if (
         choices.web &&
         !inspection.compose.entries.some(
@@ -204,7 +211,7 @@ export function registerRepositoryRoutes(
         if (val.includes("@secret:")) return invalid("values." + key, "Ese marcador está reservado.");
       }
       for (const v of inspection.review.variables) {
-        if (v.required && !input.data.replaceCommit && !input.data.values[v.name]?.trim())
+        if (v.required && !v.input?.automatic && !(origin===v.name&&host) && !input.data.replaceCommit && !input.data.values[v.name]?.trim())
           return invalid("values." + v.name, "Completa esta variable obligatoria.");
       }
       if (step === 1) return check();
@@ -238,6 +245,7 @@ export function registerRepositoryRoutes(
         values: input.data.values,
         compose: input.data.compose ?? {},
         digest: inspection.compose.digest,
+        hostname: input.data.hostname,
         confirmed: true,
       };
       return runnerProxy(database, true, false, true)(request, response);

@@ -445,29 +445,6 @@ export async function inspectRepository(input: z.infer<typeof repositoryInput>, 
   }
 
   const diagnostic = reviewCompose(raw.toString("utf8"));
-  for (const path of [
-    ...info.examples.slice(0, 2),
-    ...info.dockerfiles.slice(0, 3),
-    ...info.documentation.slice(0, 2),
-  ]) {
-    const sample = regular.find((e) => e.path === path);
-    if (!sample?.size || sample.size > maxFileSize) continue;
-    const blob = z
-      .object({ content: z.string(), encoding: z.literal("base64") })
-      .parse(await request(base + "/git/blobs/" + sample.sha));
-    for (const line of Buffer.from(blob.content, "base64").toString("utf8").split("\n")) {
-      const name = /^\s*(?:ARG |export |\|\s*\x60?)?([A-Z_][A-Z_0-9]{1,94})(?:=|\x60?\s*\||$)/.exec(
-        line,
-      )?.[1];
-      if (
-        name &&
-        project.variables.length < 48 &&
-        !project.variables.some((v) => v.name === name) &&
-        runtimeKey.safeParse(name).success
-      )
-        project.variables.push({ name, uses: [path], required: false, secret: true });
-    }
-  }
   const review = {
     ...diagnostic,
     blockers: [] as string[],

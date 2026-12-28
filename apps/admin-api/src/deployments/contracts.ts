@@ -87,3 +87,10 @@ export const lifecycle = z.strictObject({
 });
 export type NewDeployment = z.infer<typeof newDeployment>;
 export type Lifecycle = z.infer<typeof lifecycle>;
+export const privateHostname = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .max(180)
+  .regex(/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:lan|home\.arpa|internal)$/);
+

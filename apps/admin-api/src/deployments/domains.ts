@@ -1,3 +1,4 @@
+﻿import {privateHostname} from "./contracts.js";
 import { execFile } from "node:child_process";
 import { randomBytes, X509Certificate } from "node:crypto";
 import { open, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
@@ -9,12 +10,7 @@ import { deploymentName } from "./contracts.js";
 
 const execute = promisify(execFile);
 const base = "/etc/private-server/domains";
-const privateName = z
-  .string()
-  .trim()
-  .toLowerCase()
-  .max(180)
-  .regex(/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:lan|home\.arpa|internal)$/);
+const privateName=privateHostname;
 export const publishDomain = z.strictObject({
   host: privateName,
   project: deploymentName,
