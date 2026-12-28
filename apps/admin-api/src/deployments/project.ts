@@ -12,8 +12,16 @@ import {
   runtimeValues,
   serviceName,
 } from "./contracts.js";
+import { installedDomains, webRoute } from "./domains.js";
 import { checkWriteAccess, storageError } from "./mounts.js";
 import { inspectNativeCompose } from "./native-compose.js";
+import {
+  beginRevision,
+  markRevision,
+  restoreRevision,
+  saveAtomic,
+  snapshotRevision,
+} from "./recovery.js";
 
 const execute = promisify(execFile);
 const approval = z.strictObject({
@@ -53,7 +61,7 @@ export const nativeRequest = z.strictObject({
     .regex(/^[0-9a-f]{64}$/)
     .optional(),
   compose: selection.optional(),
-  upstream: z.number().int().min(20000).max(49999).optional(),
+  upstream: z.number().int().min(1024).max(65535).optional(),
 });
 type Spec = z.infer<typeof nativeRequest>;
 const root = "/mnt/private-storage";
@@ -109,13 +117,13 @@ async function verify(spec: Spec, installed?: string) {
 }
 export async function projectOperation(
   dir: string,
-  operation: z.infer<typeof lifecycle>["operation"] | "install",
+  operation: z.infer<typeof lifecycle>["operation"] | "install" | "restore" | "detach",
   report: (
     message: string,
     progress?: { done: number; total: number },
   ) => Promise<void> = async () => {},
 ) {
-  const spec=nativeRequest.parse(JSON.parse(await readFile(join(dir,"project.json"),"utf8")));
+  const spec = nativeRequest.parse(JSON.parse(await readFile(join(dir, "project.json"), "utf8")));
   if (operation === "stop") {
     await report("Deteniendo contenedores por etiqueta sin acceder a los datos");
     const ids = (
@@ -136,6 +144,12 @@ export async function projectOperation(
     return;
   }
   const override = join(dir, "persistent.json");
+  if (
+    operation === "install" &&
+    spec.digest &&
+    (await readFile(join(dir, "initialized"), "utf8").catch(() => undefined))
+  )
+    operation = "start";
   if (operation === "retire" || operation === "install") {
     const label = "label=com.docker.compose.project=ps-" + spec.name;
     const existing = await execute("/usr/bin/docker", ["ps", "--all", "--quiet", "--filter", label]);
@@ -151,6 +165,65 @@ export async function projectOperation(
       throw Error("Hay contenedores anteriores. Revisa el nombre del proyecto.");
   }
   const { policy, source, project } = await verify(spec, dir);
+  if (project) {
+    const workingDir = dirname(join(source, spec.source.file));
+    for (const entry of Object.values(project.model.services)) {
+      const svc = entry as { volumes?: unknown[] };
+      for (const binding of svc.volumes ?? []) {
+        if (typeof binding !== "string" || !binding.startsWith("./") || !binding.endsWith(":ro"))
+          continue;
+        const folder = join(workingDir, binding.split(":")[0] ?? "");
+        if (!folder.startsWith(source + "/")) throw Error(storageError);
+        if (
+          !(await lstat(folder).catch((e) => {
+            if (e.code !== "ENOENT") throw e;
+          }))
+        ) {
+          await mkdir(folder, { mode: 0o755, recursive: true });
+          await execute("/usr/bin/chmod", ["755", folder]);
+        }
+      }
+    }
+  }
+  if (project?.plan.proxy) {
+    const contract = project.plan.proxy;
+    const network = join(dir, "network.json");
+    const allocation = await readFile(network, "utf8").catch((e) => {
+      if (e.code !== "ENOENT") throw e;
+    });
+    const subnet = allocation
+      ? z
+          .string()
+          .regex(/^172\.2[89]\.\d{1,3}\.(?:0|32|64|96|128|160|192|224)$/)
+          .parse(JSON.parse(allocation))
+      : await allocateNetwork();
+    if (!allocation) await saveAtomic(network, JSON.stringify(subnet));
+    const octets = subnet.split(".");
+    const ip = octets.slice(0, 3).join(".") + "." + (Number(octets[3]) + 10);
+    const net = project.model.networks[contract.network] as Record<string, unknown>;
+    net.ipam = { config: [{ subnet: subnet + "/27" }] };
+    const front = project.model.services[contract.service] as Record<string, unknown>;
+    const attach = (
+      Array.isArray(front.networks)
+        ? Object.fromEntries(front.networks.map((k) => [k, {}]))
+        : front.networks
+    ) as Record<string, object>;
+    attach[contract.network] = { ...attach[contract.network], ipv4_address: ip };
+    front.networks = attach;
+    if (contract.gateway) {
+      const gateway = octets.slice(0, 3).join(".") + "." + (Number(octets[3]) + 1);
+      const input = z.record(z.string(), z.unknown()).parse(front.environment ?? {});
+      input[contract.gateway] = gateway;
+      front.environment = input;
+    }
+    for (const target of contract.services) {
+      const service = project.model.services[target] as Record<string, unknown>;
+      const env = z.record(z.string(), z.unknown()).parse(service.environment);
+      if (!Object.hasOwn(env, contract.key)) throw Error("Falta la variable que autoriza el proxy.");
+      env[contract.key] = ip;
+      service.environment = env;
+    }
+  }
   const resolved = join(dir, "definition-" + spec.source.commit + "-" + (spec.digest ?? "") + ".json");
   if (project) {
     if (operation === "install" && !(await lstat(override).catch(() => undefined))) await logReview();
@@ -177,7 +250,7 @@ export async function projectOperation(
     "--project-name",
     "ps-" + spec.name,
     "--project-directory",
-    dirname(join(source, spec.source.file)),
+    project ? dirname(join(source, spec.source.file)) : source,
     "--env-file",
     "/dev/null",
     "-f",
@@ -185,7 +258,13 @@ export async function projectOperation(
     "-f",
     override,
   ];
-  if (policy.serviceEnvironment) {
+  if (
+    operation === "restore" ||
+    (operation === "start" && (await readFile(join(dir, "pinned.json"), "utf8").catch(() => undefined)))
+  ) {
+    args.push("-f", join(dir, operation === "restore" ? "rollback-images.json" : "pinned.json"));
+  }
+  if (policy.serviceEnvironment && !project) {
     const envOverride = join(dir, "service-environment.json");
     const services = Object.fromEntries(
       Object.entries(policy.serviceEnvironment).map(([name, environment]) => [name, { environment }]),
@@ -207,7 +286,8 @@ export async function projectOperation(
     const stage = command.includes("build")
       ? "Compilando imágenes"
       : command[0] === "run"
-        ? "Preparando el servicio " + serviceName.parse(command[3]==="--no-deps"?command[4]:command[3])
+        ? "Preparando el servicio " +
+          serviceName.parse(command[3] === "--no-deps" ? command[4] : command[3])
         : command[0] === "exec"
           ? "Configurando permisos de la base de datos"
           : command[0] === "up"
@@ -220,7 +300,7 @@ export async function projectOperation(
     await log(stage);
     const child = execute("/usr/bin/docker", [...args, ...command], {
       cwd: source,
-      env: { ...spec.values, PATH: "/usr/bin:/bin", HOME: dir, COMPOSE_PARALLEL_LIMIT: "1" },
+      env: { ...spec.values, PATH: "/usr/bin:/bin", HOME: dir, COMPOSE_PARALLEL_LIMIT: "1",BUILDKIT_NO_CLIENT_TOKEN:"1" },
       timeout: 3600000,
       maxBuffer: 4194304,
     });
@@ -252,7 +332,15 @@ export async function projectOperation(
     const done = await child.catch(async (err) => {
       const reason = typeof err.code === "number" ? "salida " + err.code : "ejecución interrumpida";
       await updates;
-      await log(stage + " · " + reason);
+      const why=String(err.stderr??"")
+      const safe=/dial tcp: lookup|name resolution|no such host/i.test(why)?" · DNS del registro o del contenedor inaccesible":
+       /no space left/i.test(why)?" · Falta espacio en disco":
+       /permission denied|access denied/i.test(why)?" · Verifica el usuario, el propietario del volumen y los permisos":
+       /does not exist|not found|no such file/i.test(why)?" · Falta un recurso del proyecto":
+       /unhealthy|healthcheck/i.test(why)?" · Falló la comprobación de salud":
+       /connection refused/i.test(why)?" · Una dependencia rechazó la conexión":
+       /failed to authorize/i.test(why)?" · El registro rechazó la descarga":""
+      await log(stage + " · " + reason+safe);
       throw err;
     });
     await updates;
@@ -260,8 +348,12 @@ export async function projectOperation(
     await log(stage + " · correcto");
     return done.stdout;
   }
+  if (operation === "detach") {
+    await compose(["--profile", "*", "down", "--timeout", "45", "--remove-orphans"]);
+    return;
+  }
   if (operation === "retire") {
-    await compose(["down", "--timeout", "30"]);
+    await compose(["--profile", "*", "down", "--timeout", "30"]);
     return;
   }
 
@@ -285,6 +377,8 @@ export async function projectOperation(
         volume.driver_opts.device !== path
       )
         throw Error(storageError);
+      if (operation === "install" && !(await lstat(join(dir, "initialized")).catch(() => undefined)))
+        continue;
       const mount = await execute("/usr/bin/docker", [
         "volume",
         "inspect",
@@ -294,6 +388,12 @@ export async function projectOperation(
           ? String((v as { name: string }).name)
           : "ps-" + spec.name + "_" + name,
       ]);
+      if (
+        operation === "install" &&
+        !(await lstat(join(dir, "initialized")).catch(() => undefined)) &&
+        !mount.stdout.trim()
+      )
+        continue;
       if (mount.stdout.trim() !== path) throw Error(storageError);
     }
   }
@@ -317,9 +417,32 @@ export async function projectOperation(
     total = 2 + builds.length + (project?.tasks.length ?? 0);
     await log("Almacenamiento verificado · preparados " + services.length + " servicios");
     const base = join(root, "deployments", spec.folder);
-    const parent=await lstat(dirname(base))
-    if(!parent.isDirectory()||parent.uid!==0||(parent.mode&0o022)!==0||parent.dev!==(await lstat(root)).dev)throw Error(storageError)
-    await mkdir(base, { mode: 0o700 });
+    const parent = await lstat(dirname(base));
+    if (
+      !parent.isDirectory() ||
+      parent.uid !== 0 ||
+      (parent.mode & 0o022) !== 0 ||
+      parent.dev !== (await lstat(root)).dev
+    )
+      throw Error(storageError);
+    const marker = join(dir, "install-folder");
+    const mark = randomBytes(16).toString("hex");
+    const intent = await readFile(marker, "utf8").catch((e) => {
+      if (e.code !== "ENOENT") throw e;
+    });
+    if (!intent) {
+      if (await lstat(base).catch(() => undefined)) throw Error("Volumen ocupado por otro proyecto.");
+      await writeFile(marker, mark, { flag: "wx", mode: 0o600 });
+    }
+    await mkdir(base, { mode: 0o700, recursive: true });
+    const meta = await lstat(base);
+    if (
+      !meta.isDirectory() ||
+      meta.uid !== 0 ||
+      meta.mode & 0o022 ||
+      meta.dev !== (await lstat(root)).dev
+    )
+      throw Error(storageError);
     const mounts: Record<string, unknown> = {};
     for (const { volumes } of services) {
       for (const volume of volumes) {
@@ -327,17 +450,31 @@ export async function projectOperation(
           if (policy.archive && !(await lstat(volume.source).catch(() => undefined)))
             await mkdir(volume.source, { mode: 0o755 });
           const info = await lstat(volume.source);
-          if ((!info.isDirectory()&&!info.isFile()) || info.uid !== 0 || info.mode & 0o022)
+          if ((!info.isDirectory() && !info.isFile()) || info.uid !== 0 || info.mode & 0o022)
             throw Error("Origen de solo lectura sin verificar.");
           continue;
         }
-        if (volume.type !== "volume" || !volume.source) throw Error("Volumen sin autorización.");
+        if (volume.type !== "volume" || !volume.source) throw Error("Volumen sin autorización · El montaje debe ser administrado o de solo lectura y pertenecer a la revisión.");
         const key = serviceName.parse(volume.source);
         if (Object.hasOwn(mounts, key)) continue;
         const path = join(base, key);
-        await mkdir(path, { mode: 0o700 });
+        await mkdir(path, { mode: 0o700, recursive: true });
+        const check = await lstat(path);
+        if (!check.isDirectory() || check.dev !== meta.dev || (await readdir(path)).length)
+          throw Error(storageError);
         const uid = policy.owners[key];
-        if (uid) await chown(path, uid, uid);
+        if (uid) {
+          await chown(path, uid, uid);
+          const owner = await lstat(path);
+          if (
+            owner.uid !== uid ||
+            owner.gid !== uid ||
+            !owner.isDirectory() ||
+            owner.dev !== parent.dev ||
+            owner.mode & 0o077
+          )
+            throw Error(storageError);
+        }
         mounts[key] = {
           name: namespace + "-" + key,
           driver: "local",
@@ -346,10 +483,7 @@ export async function projectOperation(
       }
     }
     const overrides = Object.fromEntries(services.map((s) => [s.name, { restart: "no" }]));
-    await writeFile(override, JSON.stringify({ services: overrides, volumes: mounts }), {
-      flag: "wx",
-      mode: 0o600,
-    });
+    await saveAtomic(override, JSON.stringify({ services: overrides, volumes: mounts }));
     await compose(["--profile", "*", "config", "--quiet"]);
     for (const service of builds) {
       await log("Imagen · " + service);
@@ -367,36 +501,77 @@ export async function projectOperation(
       for (const [name] of builds) await compose(["--profile", "*", "build", name]);
     }
     if (operation === "install" || operation === "update") {
-      const database=spec.compose?.postgres
-      const connection=database?new URL(spec.values[database.connection]??""):undefined
-      async function databaseInput(script:string){
-        if(!database||!connection)throw Error("Falta configuración de permisos.")
-        if(!["postgresql:","postgres:"].includes(connection.protocol)||connection.hostname!==database.service||!/^\/[a-z_][a-z0-9_]{0,62}$/.test(connection.pathname))throw Error("El proyecto debe utilizar la base de datos interna.")
-        await compose(["exec","-T",database.service,"psql","-X","-v","ON_ERROR_STOP=1","-U",spec.values.POSTGRES_USER||"postgres","-d",connection.pathname.slice(1)],script)
+      const database = spec.compose?.postgres ?? project.plan.postgres;
+      const connection = database ? new URL(spec.values[database.connection] ?? "") : undefined;
+      let dbOwner=""
+      async function databaseInput(script: string) {
+        if (!database || !connection) throw Error("Falta configuración de permisos.");
+        if (
+          !["postgresql:", "postgres:"].includes(connection.protocol) ||
+          connection.hostname !== database.service ||
+          !/^\/[a-z_][a-z0-9_]{0,62}$/.test(connection.pathname)
+        )
+          throw Error("El proyecto debe utilizar la base de datos interna.");
+        await compose(
+          [
+            "exec",
+            "-T",
+            database.service,
+            "psql",
+            "-X",
+            "-v",
+            "ON_ERROR_STOP=1",
+            "-U",
+            dbOwner,
+            "-d",
+            connection.pathname.slice(1),
+          ],
+          script,
+        );
       }
-      if(database&&connection){
-        await compose(["up","-d","--wait","--wait-timeout","120",database.service])
-        const user=connection.username
-        const pass=connection.password
-        if(!/^[a-z][a-z0-9_]{1,61}$/.test(user)||!/^([a-f0-9]{48,128})$/.test(pass)||user.startsWith("pg_")||user==="postgres"||user===spec.values.POSTGRES_USER)throw Error("El proyecto requiere una identidad de aplicación sin privilegios.")
-        if(operation==="install")await databaseInput("DO $setup$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='"+user+"') THEN CREATE ROLE "+user+" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD '"+pass+"'; END IF; END $setup$;\n")
+      if (database && connection) {
+        await compose(["up", "-d", "--wait", "--wait-timeout", "120", database.service]);
+        dbOwner=(await compose(["exec","-T",database.service,"printenv","POSTGRES_USER"])).trim()
+        if(!/^[a-z][a-z_0-9]{0,62}$/.test(dbOwner))throw Error("La identidad PostgreSQL no es válida.")
+        const user = connection.username;
+        const pass = connection.password;
+        if (
+          !/^[a-z][a-z0-9_]{1,61}$/.test(user) ||
+          !/^([a-f0-9]{48,128})$/.test(pass) ||
+          user.startsWith("pg_") ||
+          user === "postgres" ||
+          user === dbOwner
+        )
+          throw Error("El proyecto requiere una identidad de aplicación sin privilegios.");
+        if (operation === "install")
+          await databaseInput(
+            "DO $setup$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='" +
+              user +
+              "') THEN CREATE ROLE " +
+              user +
+              " LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD '" +
+              pass +
+              "'; END IF; END $setup$;\n",
+          );
       }
       for (const task of project.tasks) {
         await log("Tarea · " + task);
         await compose(["run", "-T", "--rm", task]);
       }
-      if(database){
-        const sql=join(source,database.permissions)
-        const info=await lstat(sql)
-        if(!info.isFile()||info.size>300000||info.uid!==0)throw Error("Revisión sin proteger.")
-        await databaseInput(await readFile(sql,"utf8"))
+      if (database) {
+        const sql = join(source, database.permissions);
+        const info = await lstat(sql);
+        if (!info.isFile() || info.size > 300000 || info.uid !== 0)
+          throw Error("Revisión sin proteger.");
+        await databaseInput(await readFile(sql, "utf8"));
       }
-      for(const hook of spec.compose?.prepare??[]){
-        await log("Preparación inicial · "+hook.service)
-        if(operation==="install")await compose(["run","-T","--rm","--no-deps",hook.service,...hook.args])
+      for (const hook of spec.compose?.prepare ?? project.plan.prepare ?? []) {
+        await log("Preparación inicial · " + hook.service);
+        if (operation === "install")
+          await compose(["run", "-T", "--rm", "--no-deps", hook.service, ...hook.args]);
       }
     }
-    await compose(["up","-d","--wait","--wait-timeout","180","--no-build",...project.required]);
+    await compose(["up", "-d", "--wait", "--wait-timeout", "180", "--no-build", ...project.required]);
     for (const service of project.required) {
       const ids = (await compose(["ps", "--quiet", service])).trim().split(/\s+/).filter(Boolean);
       if (!ids.length) throw Error("Servicio ausente · " + service);
@@ -412,6 +587,7 @@ export async function projectOperation(
           throw Error("Servicio sin disponibilidad · " + service);
       }
     }
+    if (operation === "install") await saveAtomic(join(dir, "initialized"), spec.source.commit);
     return;
   }
   await compose(["up", "-d", "--wait", "--wait-timeout", "180", "--no-build"]);
@@ -533,15 +709,14 @@ export async function saveProject(dir: string, spec: Spec) {
     if (value) values[key] = value;
   }
   spec.values = runtimeValues.parse(values);
+  spec.compose = { ...spec.compose, origins: project.origins };
   await inspectNativeComposeBeforeSave(spec, project, dir);
   await mkdir(dir, { mode: 0o700 });
   await writeFile(join(dir, "project.json"), JSON.stringify(spec), { flag: "wx", mode: 0o600 });
   return policy;
 }
 async function atomicSpec(dir: string, spec: Spec) {
-  const tmp = join(dir, "pending-" + randomBytes(8).toString("hex"));
-  await writeFile(tmp, JSON.stringify(spec), { mode: 0o600, flag: "wx" });
-  await rename(tmp, join(dir, "project.json"));
+  await saveAtomic(join(dir, "project.json"), JSON.stringify(spec));
 }
 export async function upgradeProject(
   dir: string,
@@ -550,7 +725,6 @@ export async function upgradeProject(
 ) {
   const current = nativeRequest.parse(JSON.parse(await readFile(join(dir, "project.json"), "utf8")));
   if (
-    !current.digest ||
     !next.digest ||
     current.source.commit !== next.replaceCommit ||
     current.expectedUuid !== next.expectedUuid ||
@@ -560,33 +734,113 @@ export async function upgradeProject(
   )
     throw Error("Revisión sin proteger.");
   const old = await verify(current, dir);
-  const candidate = {
+  const candidate:Spec = {
     ...next,
-    compose:{...current.compose,...next.compose},
-    upstream: current.upstream,
+    compose: { ...current.compose, ...next.compose },
+    upstream:
+      current.upstream ?? (old.policy.port ? (await webRoute(old.policy.port))?.upstream : undefined),
     values: {
       ...current.values,
       ...Object.fromEntries(Object.entries(next.values).filter(([, v]) => v)),
     },
   };
   const { policy, project } = await verify(candidate);
-  if (!project || Boolean(project.web) !== Boolean(old.project?.web))
+  if (!project || Boolean(project.web) !== Boolean(old.project?.web ?? old.policy.port))
     throw Error("El proyecto cambió la entrada HTTPS.");
   for (const v of project.variables)
     if (v.required && !candidate.values[v.name])
       throw Error("Falta autorización para la variable " + v.name);
-  const backup = join(dir, "previous.json");
-  await writeFile(backup, JSON.stringify(current), { mode: 0o600 });
-  await report("Actualizando revisión · " + next.source.commit.slice(0, 12));
-  await atomicSpec(dir, candidate);
-  try {
-    await projectOperation(dir, "update", report);
-  } catch (error) {
-    await atomicSpec(dir, current);
-    await report("Error de actualización · Recuperando los servicios de la revisión anterior");
-    await projectOperation(dir, "start", report);
-    await report("Revisión anterior recuperada · Se conservan los volúmenes");
-    throw error;
+
+  candidate.compose = { ...candidate.compose, origins: project.origins };
+  if (project.origins) {
+    const keys = new Set((candidate.values[project.origins] ?? "").split(",").filter(Boolean));
+    for (const entry of await installedDomains())
+      if (entry.project === current.name) keys.add("https://" + entry.host);
+    candidate.values[project.origins] = [...keys].join(",");
   }
-  return policy;
+  if (project.web && !candidate.upstream) throw Error("La entrada HTTPS anterior no es verificable.");
+  const existing = JSON.parse(await readFile(join(dir, "persistent.json"), "utf8"));
+  const priorKeys = Object.keys(existing.volumes).sort();
+  const requested = [...new Set(project.mounts.map((m) => m.source))].sort();
+  if (JSON.stringify(priorKeys) !== JSON.stringify(requested))
+    throw Error("Volumen incompatible con la revisión instalada.");
+  await report("Protegiendo revisión anterior · Comprobando imágenes y montaje");
+  const job = await beginRevision(dir, current);
+  try {
+    await projectOperation(dir, "stop", report);
+    await report("Servicios detenidos · Guardando punto de recuperación antes de migrar");
+    await snapshotRevision(dir, job);
+    await report("Aplicando revisión · " + next.source.commit.slice(0, 12));
+    await markRevision(dir, job, "replace");
+    await atomicSpec(dir, candidate);
+    await projectOperation(dir, "update", report);
+    await rename(join(dir, "pinned.json"), join(dir, "pin-" + job.id + ".used")).catch((e) => {
+      if (e.code !== "ENOENT") throw e;
+    });
+    await markRevision(dir, job, "complete");
+    return { ...policy, port: current.digest ? policy.port : old.policy.port };
+  } catch (error) {
+    await recoverUpgrade(dir, report);
+    throw Error("El proyecto no superó la actualización. Se ha vuelto al estado anterior.", {
+      cause: error,
+    });
+  }
+}
+export async function recoverUpgrade(dir: string, report: (message: string) => Promise<void>) {
+  return restoreRevision(
+    dir,
+    async (op) => {
+      if (op === "restore")
+        await saveAtomic(
+          join(dir, "pinned.json"),
+          await readFile(join(dir, "rollback-images.json"), "utf8"),
+        );
+      await projectOperation(dir, op, report);
+    },
+    report,
+  );
+}
+async function allocateNetwork() {
+  const docker = (args: string[]) => execute("/usr/bin/docker", args, { timeout: 15000 });
+  const ids = (await docker(["network", "ls", "-q"])).stdout.trim().split(/\s+/).filter(Boolean);
+  const used: string[] = [];
+  for (const id of ids) {
+    const blocks = await docker([
+      "network",
+      "inspect",
+      "--format",
+      "{{range .IPAM.Config}}{{println .Subnet}}{{end}}",
+      id,
+    ]);
+    used.push(...blocks.stdout.trim().split(/\s+/));
+  }
+  const prefix = (ip: string) => ip.split(".").reduce((n, v) => (n << 8) | Number(v), 0) >>> 0;
+  const offset = randomBytes(2).readUInt16BE() % 4096;
+  for (let n = 0; n < 4096; n++) {
+    const k = (offset + n) % 4096;
+    const network =
+      "172." + (28 + Math.floor(k / 2048)) + "." + (Math.floor(k / 8) % 256) + "." + (k % 8) * 32;
+    if (
+      !used.some((v) => {
+        const [ip, bits] = v.split("/");
+        if (!ip?.includes(".") || !bits) return false;
+        const mask = 0xffffffff << (32 - Math.min(27, Number(bits)));
+        return (prefix(ip) & mask) === (prefix(network) & mask);
+      })
+    )
+      return network;
+  }
+  throw Error("No hay una red privada disponible.");
+}
+export async function runtimeHealthy(dir: string, active: string[]) {
+  const spec = nativeRequest.parse(JSON.parse(await readFile(join(dir, "project.json"), "utf8")));
+  const { project } = await verify(spec, dir);
+  if (!project) return false;
+  return project.required.every((key) => {
+    const rows = active.filter((row) => row.startsWith(key + " "));
+    return (
+      rows.length > 0 &&
+      rows.every((row) => row.includes(" Up ") && !/starting|unhealthy|restarting/i.test(row))
+    );
+  });
 }

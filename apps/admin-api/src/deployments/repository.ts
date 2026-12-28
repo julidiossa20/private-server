@@ -387,14 +387,32 @@ export async function inspectRepository(input: z.infer<typeof repositoryInput>, 
     .parse(await request(`${base}/git/blobs/${selected.sha}`));
   const raw = Buffer.from(blob.content, "base64");
   if (raw.length !== selected.size) throw Error("El tamaño del archivo no corresponde a la revisión.");
-  function blocked(message:string){
-    return {...info,review:{...analyzeServices([]),blockers:[message],services:[],variables:[],details:[],volumes:[],bindings:{}}}
+  function blocked(message: string) {
+    return {
+      ...info,
+      review: {
+        ...analyzeServices([]),
+        blockers: [message],
+        services: [],
+        variables: [],
+        details: [],
+        volumes: [],
+        bindings: {},
+      },
+    };
   }
-  if(info.unsafeTree)return blocked("La revisión incluye enlaces o submódulos sin verificar.")
-  let project:ReturnType<typeof analyzeProject>
-  try{project=analyzeProject(raw.toString("utf8"))}catch(cause){
-    const why=cause instanceof z.ZodError?"Revisa la opción "+cause.issues[0]?.path.join("."):cause instanceof Error?cause.message:"Definición no admitida."
-    return blocked(why)
+  if (info.unsafeTree) return blocked("La revisión incluye enlaces o submódulos sin verificar.");
+  let project: ReturnType<typeof analyzeProject>;
+  try {
+    project = analyzeProject(raw.toString("utf8"));
+  } catch (cause) {
+    const why =
+      cause instanceof z.ZodError
+        ? "Revisa la opción " + cause.issues[0]?.path.join(".")
+        : cause instanceof Error
+          ? cause.message
+          : "Definición no admitida.";
+    return blocked(why);
   }
 
   const diagnostic = reviewCompose(raw.toString("utf8"));

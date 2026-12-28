@@ -1,10 +1,11 @@
 ﻿import { randomBytes, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { Express } from "express";
+import { parseDocument } from "yaml";
 import { z } from "zod";
 import type { createVault } from "../secrets.js";
 import { registeredStorage } from "../storage.js";
-import { selection } from "./compose-review.js";
+import { contract, selection } from "./compose-review.js";
 import { deploymentName, runtimeKey, runtimeValues, serviceName } from "./contracts.js";
 import { runnerProxy, transferSource } from "./proxy.js";
 import { inspectRepository, parseRepository, repositoryInput, reviewCompose } from "./repository.js";
@@ -43,6 +44,22 @@ export function registerRepositoryRoutes(
     for (const [id, plan] of plans) if (plan.expires < now) plans.delete(id);
   }
 
+  app.post("/api/repositories/contract", (req, res) => {
+    const text = z.string().max(16384).safeParse(req.body?.contract);
+    if (!text.success) return res.status(422).json({ error: "Contrato no válido." });
+    try {
+      const doc = parseDocument(text.data, { strict: true, merge: true, uniqueKeys: true });
+      if (doc.errors.length || doc.warnings.length) throw Error();
+      const plan = contract.parse(doc.toJS({ maxAliasCount: 15 }));
+      return res.json(plan);
+    } catch {
+      return res
+        .status(422)
+        .json({
+          error: "El contrato de infraestructura contiene una clave, ruta o servicio no permitido.",
+        });
+    }
+  });
   app.post("/api/repositories/inspect", async (request, response) => {
     const input = repositoryInput.safeParse(request.body);
     if (!input.success) {
@@ -76,7 +93,7 @@ export function registerRepositoryRoutes(
       }
       response.json({
         ...inspection,
-        native: "compose" in inspection?inspection.compose:undefined,
+        native: "compose" in inspection ? inspection.compose : undefined,
         review: inspection.review
           ? {
               variables: inspection.review.variables,
@@ -168,7 +185,7 @@ export function registerRepositoryRoutes(
       return preflight(request, response);
     };
     const invalid = (field: string, error: string) => response.status(400).json({ field, error });
-    if ("compose" in inspection&&inspection.compose) {
+    if ("compose" in inspection && inspection.compose) {
       const choices = input.data.compose ?? {};
       if (
         choices.web &&

@@ -149,10 +149,12 @@ export function GithubReview({
   const [scope, setScope] = useState("");
   const [extra, setExtra] = useState<{ name: string; service: string }[]>([]);
   const [folder, setFolder] = useState("");
+  const [contract, setContract] = useState<Record<string, unknown>>({});
   const [profiles, setProfiles] = useState<string[]>([]);
   const [tasks, setTasks] = useState<string[]>([]);
   const [entry, setEntry] = useState("");
   const [origins, setOrigins] = useState("");
+  const [composeFile, setComposeFile] = useState("");
   const [name, setName] = useState(installed?.name ?? "");
   const [values, setValues] = useState<Record<string, string>>({});
   const [inspection, setInspection] = useState<Inspection>();
@@ -172,7 +174,7 @@ export function GithubReview({
         body: JSON.stringify({
           url: url.trim(),
           revision: file ? inspection?.commit : revision.trim() || undefined,
-          file: file ?? installed?.file,
+          file: file ?? installed?.file ?? (composeFile.trim() || undefined),
         }),
       });
       if (
@@ -194,6 +196,19 @@ export function GithubReview({
         (next.repository !== installed.repository || (!next.native && next.review?.volumes.length))
       )
         throw Error("La actualización requiere el mismo repositorio y datos temporales.");
+      if (installed?.folder && next.review) {
+        const known = await api<{ keys: string[]; revision: string }>(
+          "/deployments/" + installed.name + "/variables",
+        );
+        if (known.revision !== installed.commit)
+          throw Error("La versión instalada cambió. Vuelve a abrir la actualización.");
+        for (const v of next.review.variables) {
+          if (known.keys.includes(v.name)) {
+            v.required = false;
+            v.fallback = "Guardada · Dejar en blanco para conservar";
+          } else if (v.required) v.uses = ["Nueva · completa este valor", ...v.uses];
+        }
+      }
       setInspection(next);
       setDisk(undefined);
       setSelected("");
@@ -212,6 +227,7 @@ export function GithubReview({
             : ("app-" + (suggestion || "demo")).slice(0, 32),
         );
       }
+      setContract({});
       setProfiles(next.native?.plan.profiles ?? []);
       setTasks(next.native?.tasks ?? []);
       setEntry(
@@ -261,13 +277,10 @@ export function GithubReview({
     if (step === 1) {
       const errors = configurationErrors({
         name,
-        variables: installed?.folder
-          ? []
-          : review.variables.filter(
-              (v) =>
-                inspection.native ||
-                Object.values(review.bindings).some((b) => Object.hasOwn(b, v.name)),
-            ),
+        variables: review.variables.filter(
+          (v) =>
+            inspection.native || Object.values(review.bindings).some((b) => Object.hasOwn(b, v.name)),
+        ),
         extra,
         scope,
         values,
@@ -293,6 +306,7 @@ export function GithubReview({
       plan: inspection.plan,
       compose: inspection.native
         ? {
+            ...contract,
             profiles,
             tasks,
             web: inspection.native.entries[Number(entry)] ?? null,
@@ -418,6 +432,18 @@ export function GithubReview({
                   />
                   {message("revision")}
                 </label>
+                {!installed && (
+                  <label>
+                    Ruta Compose (opcional)
+                    <input
+                      {...field("file")}
+                      value={composeFile}
+                      placeholder="Detectar automáticamente"
+                      onChange={(e) => setComposeFile(e.target.value)}
+                    />
+                    {message("file")}
+                  </label>
+                )}
               </>
               <small>
                 Solo repositorios públicos de GitHub. Si es privado, el acceso de lectura aún no está
@@ -447,6 +473,51 @@ export function GithubReview({
               {inspection.native && (
                 <fieldset className="compose-contract">
                   <legend>Configuración Compose</legend>
+                  <details>
+                    <summary>Contrato de inicialización del repositorio</summary>
+                    <p>
+                      Para una revisión que aún no contiene la extensión, selecciona el Compose del
+                      proyecto. Solo se importa x-private-server. Revisa las tareas y perfiles antes de
+                      continuar.
+                    </p>
+                    <input
+                      type="file"
+                      accept=".yml,.yaml"
+                      onChange={async (event) => {
+                        const file = event.target.files?.[0];
+                        if (!file || file.size > 128 * 1024) return;
+                        const lines = (await file.text()).split(/\r?\n/);
+                        const first = lines.findIndex((l) => /^x-private-server:\s*$/.test(l));
+                        if (first < 0) return fail({ file: "El Compose no contiene x-private-server." });
+                        let end = first + 1;
+                        while (end < lines.length && /^(?:$|\s|#)/.test(lines[end] ?? "")) end++;
+                        try {
+                          const plan = await api<{
+                            tasks: string[];
+                            profiles: string[];
+                            origins?: string;
+                            web?: { service: string; target: number };
+                            owners: Record<string, number>;
+                          }>("/repositories/contract", {
+                            method: "POST",
+                            headers,
+                            body: JSON.stringify({ contract: lines.slice(first + 1, end).join("\n") }),
+                          });
+                          setContract({ ...plan });
+                          setProfiles(plan.profiles);
+                          setTasks(plan.tasks);
+                          setOrigins(plan.origins ?? "");
+                          const i = inspection.native?.entries.findIndex(
+                            (e) => e.service === plan.web?.service && e.target === plan.web?.target,
+                          );
+                          if (i !== undefined && i >= 0) setEntry(String(i));
+                        } catch {
+                          return fail({ file: "Contrato incompatible con el proyecto." });
+                        }
+                      }}
+                    />
+                    {Object.keys(contract).length > 0 && <pre>{JSON.stringify(contract, null, 2)}</pre>}
+                  </details>
                   <label>
                     Entrada web interna
                     <select value={entry} onChange={(e) => setEntry(e.target.value)}>
@@ -568,83 +639,82 @@ export function GithubReview({
                   </small>
                 </label>
               )}
-              {installed?.folder ? (
+              {installed?.folder && (
                 <p>
-                  Se conservarán las variables y los datos. Compose volverá a crear los servicios de la
-                  nueva revisión.
+                  Completa las variables nuevas. Los campos guardados permanecen ocultos. Deja su valor
+                  en blanco para conservarlo.
                 </p>
-              ) : (
-                review?.variables.map((v) => {
-                  const bound =
-                    Boolean(inspection.native) ||
-                    Object.values(review.bindings).some((b) => Object.hasOwn(b, v.name));
-                  return (
-                    <div className="runtime-field" key={v.name}>
-                      <label htmlFor={"runtime-" + v.name}>
-                        {v.name}{" "}
-                        {v.required && !scope ? (
-                          <span className="mandatory">*</span>
-                        ) : scope && v.required ? (
-                          "(borrador)"
-                        ) : (
-                          "(opcional)"
-                        )}
-                        <small>
-                          {v.uses.join(", ")} ·{" "}
-                          {/POSTGRES|SQL|DATABASE|^PG/.test(v.name)
-                            ? "Base de datos"
-                            : v.secret
-                              ? "Seguridad"
-                              : /ORIGIN|URL|PORT|HOST|DNS/.test(v.name)
-                                ? "Red"
-                                : /VOLUME|STORAGE|FILE|MEDIA/.test(v.name)
-                                  ? "Almacenamiento"
-                                  : "Aplicación"}
-                        </small>
-                      </label>
-                      {bound && inspection.plan ? (
-                        <input
-                          {...field("values." + v.name)}
-                          id={"runtime-" + v.name}
-                          type={v.secret ? "password" : "text"}
-                          required={v.required && !scope}
-                          autoComplete="new-password"
-                          placeholder={scope ? "Usar el valor guardado" : v.fallback}
-                          value={values[v.name] ?? ""}
-                          onChange={(e) => setValues({ ...values, [v.name]: e.target.value })}
-                        />
-                      ) : (
-                        <output id={"runtime-" + v.name}>Detectada para revisión</output>
-                      )}
-                      {message("values." + v.name)}
-                      {v.secret &&
-                        bound &&
-                        inspection.plan &&
-                        /(?:SECRET|TOKEN|PASSWORD|KEY)$/.test(v.name) && (
-                          <button
-                            type="button"
-                            className="secondary"
-                            onClick={() => {
-                              setIssues((old) => {
-                                const next = { ...old };
-                                delete next["values." + v.name];
-                                return next;
-                              });
-                              setValues({
-                                ...values,
-                                [v.name]: Array.from(crypto.getRandomValues(new Uint8Array(32)), (n) =>
-                                  n.toString(16).padStart(2, "0"),
-                                ).join(""),
-                              });
-                            }}
-                          >
-                            Generar para una instalación nueva
-                          </button>
-                        )}
-                    </div>
-                  );
-                })
               )}
+              {review?.variables.map((v) => {
+                const bound =
+                  Boolean(inspection.native) ||
+                  Object.values(review.bindings).some((b) => Object.hasOwn(b, v.name));
+                return (
+                  <div className="runtime-field" key={v.name}>
+                    <label htmlFor={"runtime-" + v.name}>
+                      {v.name}{" "}
+                      {v.required && !scope ? (
+                        <span className="mandatory">*</span>
+                      ) : scope && v.required ? (
+                        "(borrador)"
+                      ) : (
+                        "(opcional)"
+                      )}
+                      <small>
+                        {v.uses.join(", ")} ·{" "}
+                        {/POSTGRES|SQL|DATABASE|^PG/.test(v.name)
+                          ? "Base de datos"
+                          : v.secret
+                            ? "Seguridad"
+                            : /ORIGIN|URL|PORT|HOST|DNS/.test(v.name)
+                              ? "Red"
+                              : /VOLUME|STORAGE|FILE|MEDIA/.test(v.name)
+                                ? "Almacenamiento"
+                                : "Aplicación"}
+                      </small>
+                    </label>
+                    {bound && inspection.plan ? (
+                      <input
+                        {...field("values." + v.name)}
+                        id={"runtime-" + v.name}
+                        type={v.secret ? "password" : "text"}
+                        required={v.required && !scope}
+                        autoComplete="new-password"
+                        placeholder={scope ? "Usar el valor guardado" : v.fallback}
+                        value={values[v.name] ?? ""}
+                        onChange={(e) => setValues({ ...values, [v.name]: e.target.value })}
+                      />
+                    ) : (
+                      <output id={"runtime-" + v.name}>Detectada para revisión</output>
+                    )}
+                    {message("values." + v.name)}
+                    {v.secret &&
+                      bound &&
+                      inspection.plan &&
+                      /(?:SECRET|TOKEN|PASSWORD|KEY)$/.test(v.name) && (
+                        <button
+                          type="button"
+                          className="secondary"
+                          onClick={() => {
+                            setIssues((old) => {
+                              const next = { ...old };
+                              delete next["values." + v.name];
+                              return next;
+                            });
+                            setValues({
+                              ...values,
+                              [v.name]: Array.from(crypto.getRandomValues(new Uint8Array(32)), (n) =>
+                                n.toString(16).padStart(2, "0"),
+                              ).join(""),
+                            });
+                          }}
+                        >
+                          Generar para una instalación nueva
+                        </button>
+                      )}
+                  </div>
+                );
+              })}
               {inspection.plan && !inspection.native && review && (
                 <>
                   {extra.map((x, i) => (

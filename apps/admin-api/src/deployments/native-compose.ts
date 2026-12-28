@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+﻿import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { z } from "zod";
 import { runtimeValues, serviceName } from "./contracts.js";
@@ -32,6 +32,7 @@ export async function inspectNativeCompose(directory: string, file: string, valu
     "/usr/bin/docker",
     [
       "compose",
+      "--project-directory",directory,
       "--project-name",
       "private-server-review",
       "--env-file",
@@ -46,7 +47,7 @@ export async function inspectNativeCompose(directory: string, file: string, valu
     ],
     {
       cwd: directory,
-      env: { PATH: "/usr/bin:/bin", ...environment },
+      env: { ...environment,PATH: "/usr/bin:/bin",BUILDKIT_NO_CLIENT_TOKEN:"1" },
       timeout: 30000,
       maxBuffer: 2 * 1024 * 1024,
     },

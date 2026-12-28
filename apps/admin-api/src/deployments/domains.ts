@@ -1,6 +1,6 @@
 ﻿import { execFile } from "node:child_process";
 import { randomBytes, X509Certificate } from "node:crypto";
-import { readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { open, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
@@ -97,7 +97,13 @@ export async function installedDomains() {
     if (!host.success) continue;
     const conf = await read(join(base, file));
     const project = deploymentName.parse(conf.split("\n")[0]?.slice(2));
-    const cert = new X509Certificate(await read(join(base, host.data + ".crt")));
+    const pinned = /^\s*ssl_certificate (\/etc\/private-server\/domains\/[a-z0-9.-]+\.crt);/m.exec(
+      conf,
+    )?.[1];
+    if (!pinned || !pinned.startsWith(join(base, host.data + "-")))
+      throw Error("La ruta TLS no pertenece al dominio.");
+    const cert = new X509Certificate(await read(pinned));
+    if (!cert.checkHost(host.data)) throw Error("La identidad publicada no coincide.");
     const ip = /listen (\d+\.\d+\.\d+\.\d+):443/.exec(conf)?.[1];
     if (!ip) continue;
     results.push({
@@ -111,15 +117,11 @@ export async function installedDomains() {
   return results;
 }
 const reload = () =>
-  execute("/usr/bin/systemctl", ["reload", "private-server-nginx.service"], { timeout: 14000 });
+  execute("/usr/bin/systemctl", ["reload", "private-server-nginx.service"], { timeout: 28000 });
 export async function suspendDomains(project: string) {
   const routes = (await installedDomains()).filter((d) => d.project === project);
   if (!routes.length) return;
-  for (const { host } of routes) {
-    const file = join(base, host + ".conf");
-    await rename(file, file + "-" + randomBytes(8).toString("hex") + ".retired");
-  }
-  await reload();
+  await applyRoutes(Object.fromEntries(routes.map((r) => [r.host, null])));
 }
 export async function issueDomain(host: string, project: string, port: number) {
   const route = await webRoute(port);
@@ -204,28 +206,10 @@ server {
   proxy_pass http://127.0.0.1:${upstream};
  }
 }`;
-  const tmp = path + "-" + random + ".next";
-  await writeFile(tmp, conf, { mode: 0o600, flag: "wx" });
-  const pending = join(base, "verify.next");
-  await writeFile(
-    pending,
-    JSON.stringify({ ip, host, fingerprint: new X509Certificate(await read(pub)).fingerprint256 }),
-    { flag: "wx", mode: 0o600 },
+  await applyRoutes(
+    { [host]: conf },
+    { ip, host, fingerprint: new X509Certificate(await read(pub)).fingerprint256 },
   );
-  try {
-    await rename(tmp, file);
-    await reload();
-  } catch (err) {
-    await unlink(pending);
-    if (current) {
-      await writeFile(tmp, current, { mode: 0o600 });
-      await rename(tmp, file);
-    } else await rename(file, path + "-" + random + ".failed");
-    await reload().catch(() => undefined);
-    throw err;
-  }
-  await unlink(pending);
-  await writeFile(path + ".crt", await read(pub), { mode: 0o600 });
   return route;
 }
 export async function certificateAuthority() {
@@ -236,13 +220,93 @@ export async function removeDomain(host: string, project: string) {
   const file = join(base, privateName.parse(host) + ".conf");
   if (!(await read(file)).startsWith("# " + deploymentName.parse(project) + "\n"))
     throw Error("Ocupado");
-  const old = file + "-" + randomBytes(8).toString("hex") + ".retired";
-  await rename(file, old);
+  await applyRoutes({ [host]: null });
+}
+type Routes = Record<string, string | null>;
+const recovery = join(base, "routes.pending");
+const pending = join(base, "verify.next");
+async function syncFolder() {
+  const dir = await open(base, "r");
   try {
-    await reload();
-  } catch (cause) {
-    await rename(old, file);
-    await reload();
-    throw cause;
+    await dir.sync();
+  } finally {
+    await dir.close();
   }
+}
+async function persist(path: string, content: string) {
+  const stage = path + "-" + randomBytes(12).toString("hex") + ".next";
+  const stream = await open(stage, "wx", 0o600);
+  try {
+    await stream.writeFile(content);
+    await stream.sync();
+  } finally {
+    await stream.close();
+  }
+  await rename(stage, path);
+  await syncFolder();
+}
+async function replaceRoutes(routes: Routes) {
+  for (const [name, config] of Object.entries(routes)) {
+    const file = join(base, privateName.parse(name) + ".conf");
+    if (config !== null) await persist(file, config);
+    else if (await read(file).catch(() => ""))
+      await rename(file, file + "-" + randomBytes(8).toString("hex") + ".retired");
+  }
+  await syncFolder();
+}
+async function clearProbe() {
+  await unlink(pending).catch((err) => {
+    if (err.code !== "ENOENT") throw err;
+  });
+}
+export async function recoverDomains() {
+  const snapshot = await read(recovery).catch((err) => {
+    if (err.code !== "ENOENT") throw err;
+  });
+  await clearProbe();
+  if (!snapshot) return;
+  const old = z.record(privateName, z.string().nullable()).parse(JSON.parse(snapshot));
+  await replaceRoutes(old);
+  await reload();
+  await unlink(recovery);
+  await syncFolder();
+}
+async function applyRoutes(changes: Routes, check?: { ip: string; host: string; fingerprint: string }) {
+  const saved: Routes = {};
+  for (const key of Object.keys(changes)) {
+    saved[key] = await read(join(base, privateName.parse(key) + ".conf")).catch((err) => {
+      if (err.code !== "ENOENT") throw err;
+      return null;
+    });
+  }
+  await persist(recovery, JSON.stringify(saved));
+  try {
+    if (check) await persist(pending, JSON.stringify(check));
+    await replaceRoutes(changes);
+    await reload();
+    await clearProbe();
+    await unlink(recovery);
+    await syncFolder();
+  } catch (err) {
+    await recoverDomains();
+    throw err;
+  }
+}
+export function adjustOrigins(
+  value: string | undefined,
+  action: string,
+  host: string,
+  previous?: string,
+) {
+  if (action === "renew" || value === undefined) return value;
+  const origins = new Set(
+    value
+      .split(",")
+      .map((v) => v.trim())
+      .filter(Boolean),
+  );
+  if (action === "edit" && previous) origins.delete("https://" + previous);
+  if (action === "remove") origins.delete("https://" + host);
+  else origins.add("https://" + host);
+  return [...origins].join(",");
 }

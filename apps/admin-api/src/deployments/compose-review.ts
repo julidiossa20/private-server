@@ -14,17 +14,49 @@ const local = z
   .string()
   .regex(/^(?:\.\/)?(?:[\w-]+\/)*[\w.-]+$/)
   .refine((v) => !v.split("/").includes(".."));
-const setup=z.strictObject({
- owners:z.record(serviceName,z.number().int().min(1).max(65534)).optional(),
- prepare:z.array(z.strictObject({service:serviceName,args:z.array(z.string().max(188).regex(/^[\w.\/@-]+$/).refine(a=>!a.includes(".."))).min(1).max(12)})).max(8).optional(),
- postgres:z.strictObject({service:serviceName,connection:runtimeKey,permissions:local.refine(p=>p.endsWith(".sql"))}).optional()
-})
-const contract = z.strictObject({
+const setup = z.strictObject({
+  proxy: z
+    .strictObject({
+      network: serviceName,
+      service: serviceName,
+      services: z.array(serviceName).nonempty(),
+      key: runtimeKey,
+      gateway: runtimeKey.optional(),
+    })
+    .optional(),
+  owners: z.record(serviceName, z.number().int().min(1).max(65534)).optional(),
+  prepare: z
+    .array(
+      z.strictObject({
+        service: serviceName,
+        args: z
+          .array(
+            z
+              .string()
+              .max(188)
+              .regex(/^[\w./@-]+$/)
+              .refine((a) => !a.includes("..")),
+          )
+          .min(1)
+          .max(12),
+      }),
+    )
+    .max(8)
+    .optional(),
+  postgres: z
+    .strictObject({
+      service: serviceName,
+      connection: runtimeKey,
+      permissions: local.refine((p) => p.endsWith(".sql")),
+    })
+    .optional(),
+});
+export const contract = setup.extend({
   profiles: z.array(serviceName).default([]),
   tasks: z.array(serviceName).default([]),
   web: z.strictObject({ service: serviceName, target: z.number().int().min(1).max(65535) }).optional(),
   origins: runtimeKey.optional(),
-  owners: z.record(serviceName, z.number().int().positive()).default({}),
+  owners: z.record(serviceName, z.number().int().min(1).max(65534)).default({}),
 });
 function guard(ok: unknown, reason: string): asserts ok {
   if (!ok) throw Error(reason);
@@ -74,6 +106,7 @@ export function analyzeProject(text: string) {
   for (const [key, val] of Object.entries(services)) {
     const name = serviceName.parse(key);
     const service = object(val);
+    if (service.container_name !== undefined) delete service.container_name;
     if (service.volumes) {
       for (const volume of z.array(z.unknown()).parse(service.volumes)) {
         if (typeof volume === "string")
@@ -237,16 +270,38 @@ export const selection = setup.extend({
   origins: runtimeKey.optional(),
 });
 export function selectedProject(text: string, choice: z.infer<typeof selection>, port?: number) {
-  const review = analyzeProject(text)
-  for(const [name,uid] of Object.entries(choice.owners??{})){
-    guard(Object.hasOwn(review.model.volumes,name),"El volumen no existe.")
-    review.plan.owners[name]=uid
+  const review = analyzeProject(text);
+  choice = { ...review.plan, ...choice, tasks: choice.tasks ?? review.tasks };
+  const proxy = choice.proxy;
+  if (proxy) review.plan.proxy = proxy;
+  if (proxy) {
+    guard(Object.hasOwn(review.model.networks, proxy.network), "Falta la red del proxy.");
+    for (const name of [proxy.service, ...proxy.services]) {
+      const networks = object(review.model.services[name]).networks;
+      guard(
+        Array.isArray(networks)
+          ? networks.includes(proxy.network)
+          : Object.hasOwn(object(networks), proxy.network),
+        "El proxy y el servicio deben compartir la red declarada.",
+      );
+    }
   }
-  for(const hook of choice.prepare??[])guard(Object.hasOwn(review.model.services,hook.service),"Servicio de preparación desconocido.")
-  if(choice.postgres){
-    const svc=object(review.model.services[choice.postgres.service])
-    guard(/^((docker\.io\/)?library\/)?postgres:\d+(?:[.-][\w.-]+)*$/.test(String(svc.image)),"El servicio de permisos debe declarar PostgreSQL.")
-    guard(review.variables.some(v=>v.name===choice.postgres?.connection&&v.secret),"Selecciona la URL con los permisos limitados de la aplicación.")
+  for (const [name, uid] of Object.entries(choice.owners ?? {})) {
+    guard(Object.hasOwn(review.model.volumes, name), "El volumen no existe.");
+    review.plan.owners[name] = uid;
+  }
+  for (const hook of choice.prepare ?? [])
+    guard(Object.hasOwn(review.model.services, hook.service), "Servicio de preparación desconocido.");
+  if (choice.postgres) {
+    const svc = object(review.model.services[choice.postgres.service]);
+    guard(
+      /^((docker\.io\/)?library\/)?postgres:\d+(?:[.-][\w.-]+)*$/.test(String(svc.image)),
+      "El servicio de permisos debe declarar PostgreSQL.",
+    );
+    guard(
+      review.variables.some((v) => v.name === choice.postgres?.connection && v.secret),
+      "Selecciona la URL con los permisos limitados de la aplicación.",
+    );
   }
   const profiles = choice.profiles ?? review.plan.profiles;
   const tasks = choice.tasks ?? review.tasks;
