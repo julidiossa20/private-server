@@ -1,15 +1,14 @@
-﻿import {privateHostname} from "./contracts.js";import {inputIssues} from "./input-validation.js";
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { Express } from "express";
 import { parseDocument } from "yaml";
 import { z } from "zod";
 import type { createVault } from "../secrets.js";
-import { registeredStorage } from "../storage.js";
 import { contract, selection } from "./compose-review.js";
-import { deploymentName, runtimeKey, runtimeValues, serviceName } from "./contracts.js";
+import { deploymentName, privateHostname, runtimeKey, runtimeValues, serviceName } from "./contracts.js";
+import { inputIssues } from "./input-validation.js";
 import { runnerProxy, transferSource } from "./proxy.js";
-import { inspectRepository, parseRepository, repositoryInput, reviewCompose } from "./repository.js";
+import { inspectRepository, repositoryInput } from "./repository.js";
 
 const acceptPlan = z.strictObject({
   plan: z.string().regex(/^[a-f\d]{48}$/),
@@ -19,7 +18,8 @@ const acceptPlan = z.strictObject({
     .regex(/^[a-f0-9]{40}$/i)
     .optional(),
   folder: deploymentName.optional(),
-  expectedUuid: z.string().uuid().optional(),hostname:privateHostname.optional(),
+  expectedUuid: z.string().uuid().optional(),
+  hostname: privateHostname.optional(),
   drafts: z.enum(["test", "development", "production"]).optional(),
   compose: selection.optional(),
   extra: z
@@ -33,7 +33,7 @@ const acceptPlan = z.strictObject({
 export function registerRepositoryRoutes(
   app: Express,
   database: DatabaseSync,
-  vault?: ReturnType<typeof createVault>,
+  _vault?: ReturnType<typeof createVault>,
 ) {
   const plans = new Map<
     string,
@@ -54,11 +54,9 @@ export function registerRepositoryRoutes(
       const plan = contract.parse(doc.toJS({ maxAliasCount: 15 }));
       return res.json(plan);
     } catch {
-      return res
-        .status(422)
-        .json({
-          error: "El contrato de infraestructura contiene una clave, ruta o servicio no permitido.",
-        });
+      return res.status(422).json({
+        error: "El contrato de infraestructura contiene una clave, ruta o servicio no permitido.",
+      });
     }
   });
   app.post("/api/repositories/inspect", async (request, response) => {
@@ -188,12 +186,22 @@ export function registerRepositoryRoutes(
     const invalid = (field: string, error: string) => response.status(400).json({ field, error });
     if ("compose" in inspection && inspection.compose) {
       const choices = input.data.compose ?? {};
- const host=input.data.hostname
- if(host&&(!choices.web||input.data.replaceCommit||["private-server.lan","private-server.home.arpa","private-server.internal"].includes(host))) return invalid("hostname","Elige un nombre web privado disponible para la nueva instalación.")
- const origin=choices.origins??inspection.compose.plan.origins
- const errors=inputIssues(inspection.review.variables,input.data.values,!!input.data.replaceCommit)
- const key=Object.keys(errors)[0]
- if(key)return invalid(key,errors[key]??"Comprueba el valor.")
+      const host = input.data.hostname;
+      if (
+        host &&
+        (!choices.web ||
+          input.data.replaceCommit ||
+          ["private-server.lan", "private-server.home.arpa", "private-server.internal"].includes(host))
+      )
+        return invalid("hostname", "Elige un nombre web privado disponible para la nueva instalación.");
+      const origin = choices.origins ?? inspection.compose.plan.origins;
+      const errors = inputIssues(
+        inspection.review.variables,
+        input.data.values,
+        !!input.data.replaceCommit,
+      );
+      const key = Object.keys(errors)[0];
+      if (key) return invalid(key, errors[key] ?? "Comprueba el valor.");
       if (
         choices.web &&
         !inspection.compose.entries.some(
@@ -211,7 +219,13 @@ export function registerRepositoryRoutes(
         if (val.includes("@secret:")) return invalid("values." + key, "Ese marcador está reservado.");
       }
       for (const v of inspection.review.variables) {
-        if (v.required && !v.input?.automatic && !(origin===v.name&&host) && !input.data.replaceCommit && !input.data.values[v.name]?.trim())
+        if (
+          v.required &&
+          !v.input?.automatic &&
+          !(origin === v.name && host) &&
+          !input.data.replaceCommit &&
+          !input.data.values[v.name]?.trim()
+        )
           return invalid("values." + v.name, "Completa esta variable obligatoria.");
       }
       if (step === 1) return check();

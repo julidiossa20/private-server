@@ -39,26 +39,9 @@ Con WireGuard activo, abre https://private-server.lan/ y ve a **Despliegues → 
 3. Deja **Pruebas sin datos persistentes**, marca la confirmación y pulsa **Crear despliegue**.
 4. Espera **En marcha**. Esta prueba solo comprueba el ciclo de los contenedores en la red Docker interna. Puedes pulsar **Detener** en la fila al terminar.
 
-## Preparar Photos Dev
+## Desplegar desde GitHub
 
-En **Despliegues → Nuevo despliegue → Photos Dev**, pega la URL del repositorio o de una rama. Escribe el nombre del despliegue. Los valores sugeridos del dominio y las carpetas se ajustan a ese nombre mientras mantengas los campos sin editar.
-
-1. En **PostgreSQL**, elige una instancia administrada indicando la carpeta de datos, o una existente indicando servidor, puerto, base, usuario y contraseña. La carpeta de datos de una instancia administrada y la de archivos deben ser distintas. Para una instancia existente, indica también los datos de migración si requiere otro usuario.
-2. En **Ruta de archivos en el Samsung**, indica la ubicación para fotos y documentos. Durante las pruebas, elige una carpeta dentro de /srv/private-server/testing/projects. El montaje externo deberá estar disponible antes de activar un plan que lo requiera.
-3. En **Dominio privado**, indica el nombre. Si quieres administrar Photos con un correo específico, introdúcelo en el campo opcional.
-4. Pulsa **Preparar aplicación y registro DNS**. El asistente guarda el plan, genera las credenciales de una instancia administrada y deja las variables como borradores en **Desarrollo**. Puedes elegir **Revisar variables** para sustituir un valor sin revelar los secretos guardados.
-
-En **Dominios** vuelve a consultar el registro para el Brume. Ejemplo en el equipo actual:
-
-| Tipo | Nombre               | Dirección     |
-| ---- | -------------------- | ------------- |
-| A    | family-dev.home.arpa | 192.168.8.195 |
-
-El usuario agrega este registro en el DNS del Brume. El dominio se marca como preparado hasta que Photos tenga servicio web, certificado para ese nombre y una ruta de proxy verificada. La configuración actual no arranca contenedores de Photos ni abre conexiones a PostgreSQL. [HTTPS en Nginx](https://nginx.org/en/docs/http/configuring_https_servers.html) · [DNS de GL.iNet](https://docs.gl-inet.com/router/en/4/interface_guide/dns/)
-
-## Siguiente validación de Photos Dev
-
-Usa una revisión exacta y prepara imágenes de Photos fuera del Samsung. Comprueba los binarios en el U9300, los roles PostgreSQL y las migraciones, y el marcador del volumen de archivos requerido por Photos. Cuando el frontend responda, genera el certificado, valida la configuración Nginx, activa el dominio y comprueba la resolución y HTTPS desde WireGuard. Conserva los datos y la operación del servidor temporal de Windows durante esas pruebas.
+El Samsung con Debian es el único servidor. Instala y actualiza las aplicaciones desde [Private Server](https://private-server.lan/) en **Despliegues**. Su dirección en la oficina es `192.168.8.195` y en WireGuard es `10.1.0.6`. Elige **Nuevo despliegue**, indica repositorio, rama, proyecto, dominio y almacenamiento. Comprueba los servicios y las tareas detectadas. Para una instalación independiente usa una carpeta vacía y un dominio libre. Para actualizar, selecciona **Actualizar** en la instalación que conserva los datos. Consulta [DNS por red](brume-3.md).
 
 ## Flujo integrado · desarrollo local
 

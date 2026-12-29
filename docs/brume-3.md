@@ -2,14 +2,9 @@
 
 ## Acceso actual
 
-El Brume 3 usa `192.168.8.1` como puerta de enlace LAN y `10.1.0.1` dentro del túnel. En Windows, el túnel **Private-Server** usa `10.1.0.4`.
+El Samsung con Debian es el único servidor. Instala y actualiza las aplicaciones desde [Private Server](https://private-server.lan/) en **Despliegues**. Su dirección en la oficina es `192.168.8.195` y en WireGuard es `10.1.0.6`. El Brume responde dentro del túnel en `10.1.0.1`. Consulta los [registros por red](#acceso-directo-del-samsung-desde-el-brume).
 
-| Acceso al Samsung      | Dirección observada                          | Interfaz y MAC                |
-| ---------------------- | -------------------------------------------- | ----------------------------- |
-| Principal por el Brume | `private-server.lan` → `192.168.8.195`       | `enp6s0`, `00:13:77:B1:FB:E7` |
-| Respaldo por DIGI      | `192.168.1.135`, última concesión comprobada | `wlp2s0`, `00:21:6A:0E:C8:A8` |
-
-El usuario confirmó la reserva de `192.168.8.195` en el Brume. Tras reconectar el cable, se comprobó la misma dirección, DNS y acceso por SSH. Tras reiniciar Debian con Ethernet conectado, el Brume volvió a conceder esa IP y SSH se recuperó por WireGuard sin inicio de sesión físico. Para acceder desde Windows con WireGuard conectado:
+Para mantenimiento mediante SSH usa la LAN y conserva la verificación de la clave del Samsung.
 
 ```powershell
 $key = "$env:USERPROFILE\.ssh\private-server\id_ed25519"
@@ -18,7 +13,7 @@ ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o HostKeyAlias=p
 
 Si falla el nombre, usa `192.168.8.195` con el mismo alias y verifica la concesión del router si la IP cambia.
 
-## Traslado y reserva DHCP
+## Traslado físico opcional y reserva DHCP
 
 1. Con el Samsung encendido y el cargador conectado, conecta su Ethernet a un puerto **LAN** del Brume 3. Accede al panel desde Windows con WireGuard si el acceso a la LAN está habilitado. Una conexión directa a la LAN es otra opción cuando el equipo dispone de un adaptador. [Guía del Brume 3](https://docs.gl-inet.com/router/en/4/user_guide/gl-mt5000/)
 2. Abre el panel del Brume en la dirección LAN obtenida. En **Clients**, identifica el Samsung por la MAC Ethernet 00:13:77:b1:fb:e7 y anota la IP que le entregó DHCP. Verifica desde Debian que la MAC activa coincide con la que muestra el router. [Clientes en GL.iNet](https://docs.gl-inet.com/router/en/4/interface_guide/clients/)
@@ -62,7 +57,7 @@ El Samsung está alimentado por el cargador y Debian informó que la batería in
 | El Brume muestra cero clientes y el conector Ethernet está sin luces                                 | Confirma alimentación y mira **Red → Puerto Ethernet** para ver el estado de enlace. Prueba otro cable conocido y otro puerto LAN, conservando el cable WAN. Desde Debian, comprueba `cat /sys/class/net/enp6s0/carrier`. El valor `0` indica ausencia de enlace.                                |
 | Hay enlace, pero falta la dirección en **Clientes**                                                  | En Debian, revisa `systemctl status ifup@enp6s0.service`, `ip -br -4 addr` y el diario de la unidad. Debe haber un proceso dhcpcd para Ethernet.                                                                                                                                                 |
 | El DNS del túnel resuelve el Samsung, pero el Brume devuelve destino inaccesible                     | Comprueba **VPN → Servidor WireGuard → Opciones → Permitir el acceso remoto a LAN**. El ajuste permite a los clientes conectados al túnel acceder a la LAN. [Opciones de WireGuard](https://docs.gl-inet.com/router/en/4/interface_guide/wireguard_server/#server-options)                       |
-| El Brume responde por WireGuard y SSH al Samsung agota el tiempo                                     | Desde el acceso de respaldo, ejecuta `ip route get 10.1.0.4`. En este equipo debe mostrar `via 192.168.8.1 dev enp6s0`. La métrica 1000 de Ethernet prevalece sobre la 3003 de Wi-Fi. Si corriges la métrica, conserva acceso independiente por Wi-Fi y vuelve a probar una sesión por el túnel. |
+| El panel abre en oficina y no desde fuera | Comprueba el DNS del Brume, el intercambio del par del Samsung y HTTPS en el puerto 443. Usa SSH desde la LAN para el mantenimiento. |
 | Windows carece de Ethernet o devuelve `Permission denied` al intentar la IP DIGI con el túnel activo | Si Windows y el Samsung tienen alcance al DIGI, coordina una pausa breve del túnel **Private-Server** en Windows y deja el Wi-Fi conectado. Identifica la concesión por la MAC Wi-Fi y entra con clave y alias verificados. Reactiva WireGuard después de la corrección.                         |
 | La antigua IP responde con otra MAC o la huella no coincide                                          | Busca la concesión por MAC. En una reinstalación, verifica la nueva huella desde una consola de confianza antes de actualizar la clave conocida.                                                                                                                                                 |
 
@@ -88,8 +83,23 @@ En el GL-MT3600BE, la reserva de wlp2s0 (00:21:6A:0E:C8:A8) es 192.168.8.195/24.
 
 La prueba remota con ifdown dejó wlp2s0 en DOWN sin socket de control. La IP seguía visible. Desde la consola local se recuperó con `sudo ifup --force wlp2s0`. Comprobar con `ip -br -4 addr show wlp2s0` y `sudo wpa_cli -i wlp2s0 status`. El proceso cargó /etc/wpa_supplicant/office.conf. DIGI concedió anteriormente 192.168.1.132. Consultar sus clientes por MAC si la IP cambia.
 
-Al desconectar y reconectar con wpa_cli, carrier_changes pasó de 8 a 10. Se verificaron otra vez SSH con clave conocida y HTTPS desde Windows con la CA privada antes de la recuperación de respaldo. Docker, SSH, API, ejecutor y Nginx activos. El Brume respondió en 10.1.0.1. Su DNS devolvió NXDOMAIN para private-server.lan mientras el DNS de oficina devolvió .195. Pendientes el arranque en oficina y la entrada desde un par WireGuard externo.
+Al desconectar y reconectar con wpa_cli, carrier_changes pasó de 8 a 10. Se verificaron otra vez SSH con clave conocida y HTTPS desde Windows con la CA privada antes de la recuperación de respaldo. Docker, SSH, API, ejecutor y Nginx activos. El Brume respondió en 10.1.0.1. Su DNS devolvió NXDOMAIN para private-server.lan mientras el DNS de oficina devolvió .195. El arranque en oficina se comprobó posteriormente.
 
 ### Arranque en oficina por Wi-Fi (26 de diciembre de 2026)
 
-Reinicio autorizado y ejecutado por SSH con systemctl reboot. Wait-PrivateServer confirmó cambio de identificador de arranque y autenticación con la clave conocida. Sin sesión local registrada, wlp2s0 recuperó 192.168.8.195/24 por DHCP, con puerta de enlace y DNS 192.168.8.1. Windows resolvió private-server.lan a .195. SSH, Docker, API, ejecutor y Nginx activos. Portal y /api/health devolvieron HTTP 200 con la CA privada explícita. El Samsung recibió respuesta de 10.1.0.1. Esta prueba cubre la oficina desde Windows local. Queda pendiente el acceso entrante desde otro cliente WireGuard.
+Reinicio autorizado y ejecutado por SSH con systemctl reboot. Wait-PrivateServer confirmó cambio de identificador de arranque y autenticación con la clave conocida. Sin sesión local registrada, wlp2s0 recuperó 192.168.8.195/24 por DHCP, con puerta de enlace y DNS 192.168.8.1. Windows resolvió private-server.lan a .195. SSH, Docker, API, ejecutor y Nginx activos. Portal y /api/health devolvieron HTTP 200 con la CA privada explícita. El Samsung recibió respuesta de 10.1.0.1. Esta prueba cubre la oficina desde Windows local. Prueba anterior al perfil directo del Samsung.
+
+## Acceso directo del Samsung desde el Brume
+
+El Samsung se identifica con su propio par WireGuard `ps-brume` y la dirección `10.1.0.6/32`. El servicio `wg-quick@ps-brume` está habilitado y restringe las rutas a `10.1.0.0/24`. El tráfico general sigue por la puerta de enlace local. El perfil reside en /etc/wireguard, propiedad de root con modo 0600. Solo se instala la dirección pública del túnel en /etc/private-server/wireguard.address.
+
+Nginx sirve HTTPS en la IP de oficina y agrega el listener del túnel cuando aparece la interfaz. El filtro limita la entrada desde el túnel a HTTPS y diagnóstico ICMP, y bloquea el reenvío. Al perder el túnel, usa la LAN y comprueba la dirección, el último intercambio y la ruta al Brume antes de recargar Nginx. Si falla el DNS del cliente, compara los registros A de ambos resolutores. Una respuesta que mezcle las dos direcciones puede enviar el navegador por la red equivocada.
+
+| Nombre | Brume 3 (10.1.0.1) | Oficina (192.168.8.1) |
+| --- | --- | --- |
+| private-server.lan | 10.1.0.6 | 192.168.8.195 |
+| photos.home.arpa | 10.1.0.6 | 192.168.8.195 |
+| ps-lab-photos.home.arpa | 10.1.0.6 | 192.168.8.195 |
+| ps-automatic.home.arpa | 10.1.0.6 | 192.168.8.195 |
+
+El administrador gestiona ambos routers. Se consultó cada resolutor directamente. Para clientes de fuera de la oficina usa el DNS del Brume y la CA correspondiente al nombre solicitado.

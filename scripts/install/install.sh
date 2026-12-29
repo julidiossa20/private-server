@@ -13,6 +13,27 @@ host=$5
 ip=$6
 lan=$7
 vpn=$8
+config=/etc/private-server
+# A software update cannot change the approved listeners or expand the ACL.
+if [[ -f $config/nginx.conf ]];then
+    python3 - "$config/nginx.conf" "$host" "$ip" "$lan" "$vpn" <<'POLICY'
+import pathlib, sys, re, ipaddress
+path,host,address,lan,vpn=sys.argv[1:]
+raw=pathlib.Path(path).read_text()
+names=[x for x in re.split(r"\bserver\s*\{",raw) if re.search(r"^\s*listen\s+[\d.]+:443\s+ssl;",x,re.M)]
+if len(names)!=1 or not re.search(r"\bserver_name\s+"+re.escape(host)+r";",names[0]):
+    sys.exit("Se conserva la identidad HTTPS. Revisa el host del panel.")
+panel=names[0]
+if not re.search(r"\blisten\s+"+re.escape(address)+r":443\s+ssl;",panel) or set(re.findall(r"^\s*allow\s+([^;]+);", panel,re.M))!={lan,vpn} or not re.search(r"^\s*deny all;",panel,re.M):
+    sys.exit("La red instalada difiere. Se mantienen los permisos y las direcciones anteriores.")
+profile=pathlib.Path("/etc/private-server/wireguard.address")
+if profile.exists():
+    peer=ipaddress.ip_address(profile.read_text().strip())
+    if peer not in ipaddress.ip_network(vpn) or peer==ipaddress.ip_address(address):
+        sys.exit("El perfil WireGuard no pertenece a la VPN aprobada.")
+POLICY
+fi
+
 
 . /etc/os-release
 [[ $ID == debian && $VERSION_ID == 13 && $(uname -m) == x86_64 ]] || fail 'Esta versión requiere Debian 13 amd64.'
@@ -37,7 +58,6 @@ exec 9>/run/lock/private-server-install.lock
 flock 9
 
 root=/srv/private-server
-config=/etc/private-server
 if ! command -v docker >/dev/null || ! docker compose version >/dev/null 2>&1; then
     apt-get install -y --no-install-recommends docker.io docker-cli docker-compose
 fi
@@ -119,6 +139,31 @@ if [[ ! -e $authority.key && ! -e $authority.crt ]]; then
 fi
 test -s "$authority.key" && test -s "$authority.crt" || exit 1
 openssl verify -CAfile "$authority.crt" "$authority.crt"
+if [[ -s $config/wireguard.address ]];then
+ install -m 0755 "$target/infrastructure/nginx/wireguard.sh" /usr/local/sbin/private-server-vpn
+ /usr/local/sbin/private-server-vpn filter
+ /usr/local/sbin/private-server-vpn
+ install -d -m 0755 /etc/systemd/system/private-server-nginx.service.d
+ printf '%s\n' '[Service]' 'ExecStartPre=/usr/local/sbin/private-server-vpn' >/etc/systemd/system/private-server-nginx.service.d/listen.conf
+fi
+python3 - "$config/domains" <<'DOMAINS'
+import os,pathlib,sys,tempfile,re
+for path in pathlib.Path(sys.argv[1]).glob('*.conf'):
+    if not path.is_file() or path.is_symlink():raise SystemExit("Ruta no administrada.")
+    old=path.read_text()
+    include="include /run/private-server-network/https-*.inc;"
+    if include in old:continue
+    updated,total=re.subn(r"(listen [\d.]+:443 ssl;)",r"\1\n "+include,old)
+    if total!=1: raise SystemExit("Entrada HTTPS no reconocida.")
+    stat=path.stat()
+    with tempfile.NamedTemporaryFile(dir=path.parent,mode="w",delete=False) as t:
+        t.write(updated)
+        t.flush()
+        os.fchown(t.fileno(),stat.st_uid,stat.st_gid)
+        os.fchmod(t.fileno(),stat.st_mode&0o777)
+        os.fsync(t.fileno())
+    os.replace(t.name,path)
+DOMAINS
 generated=$(mktemp "$config/.nginx.XXXXXXXX")
 sed -e "s|@HOSTNAME@|$host|g" -e "s|@LAN_IP@|$ip|g" -e "s|@LAN_SUBNET@|$lan|g" -e "s|@VPN_SUBNET@|$vpn|g" "$target/infrastructure/nginx/nginx.conf.template" > "$generated"
 nginx -t -q -c "$generated"

@@ -1,4 +1,4 @@
-﻿import { execFile } from "node:child_process";
+import { execFile } from "node:child_process";
 import { createHash, randomUUID, X509Certificate } from "node:crypto";
 import { chmod, lstat, mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -520,13 +520,15 @@ export function createRunner() {
     });
   });
   app.get("/deployments/domains/inventory", async (_req, res) => {
-    const address = (await sitePolicy())?.ip;
+    const network = await sitePolicy();
+    const address = network?.ip;
     const authority = await certificateAuthority().catch(() => undefined);
     const domains = await installedDomains();
     const panel = new X509Certificate(await readFile("/etc/private-server/tls/server.crt"));
     return res.json({
       domains,
       address,
+      tunnel: network?.tunnel,
       authority,
       history: await domainHistory(),
       panel: { host: "private-server.lan", ...describe(panel) },
@@ -821,7 +823,14 @@ export function createRunner() {
         return res
           .status(409)
           .json({ field: "folder", error: "La carpeta ya existe. Elige otra para proteger los datos." });
-      if(spec.hostname&&((await installedDomains()).some(d=>d.host===spec.hostname)||["private-server.lan","private-server.home.arpa","private-server.internal"].includes(spec.hostname)))return res.status(409).json({field:"hostname",error:"Dominio ya en uso."});
+      if (
+        spec.hostname &&
+        ((await installedDomains()).some((d) => d.host === spec.hostname) ||
+          ["private-server.lan", "private-server.home.arpa", "private-server.internal"].includes(
+            spec.hostname,
+          ))
+      )
+        return res.status(409).json({ field: "hostname", error: "Dominio ya en uso." });
       const policy = await saveProject(directory(spec.name), spec);
       const item: Deployment = {
         name: spec.name,
@@ -833,14 +842,18 @@ export function createRunner() {
         source: spec.source,
         native: { folder: spec.folder, uuid: spec.expectedUuid, port: policy.port },
       };
-      void runOperation(item,async()=>{
-        await nativeAction(item.name,"install")
-        if(spec.hostname&&policy.port){
-          await reportEvent(item.name,"Comprobando HTTPS y la respuesta de la aplicación")
-          await issueDomain(spec.hostname,item.name,policy.port)
-          await auditDomain(spec.hostname,item.name,"Publicado al instalar")
-        }
-      },"running");
+      void runOperation(
+        item,
+        async () => {
+          await nativeAction(item.name, "install");
+          if (spec.hostname && policy.port) {
+            await reportEvent(item.name, "Comprobando HTTPS y la respuesta de la aplicación");
+            await issueDomain(spec.hostname, item.name, policy.port);
+            await auditDomain(spec.hostname, item.name, "Publicado al instalar");
+          }
+        },
+        "running",
+      );
       return res.status(202).json({ name: item.name, status: "installing" });
     } catch (error) {
       if (error instanceof Error && error.message.startsWith("El puerto HTTPS"))

@@ -39,7 +39,7 @@ La instalación deja la API en loopback y Nginx sirviendo HTTPS solo en la direc
 
 ## Abrir el portal
 
-Entra en https://private-server.lan/ con WireGuard conectado y usa la cuenta administrativa del panel. En el Windows utilizado durante la instalación, server.home.arpa está asociado a 127.0.0.1 en el archivo hosts y abre el servidor temporal de Windows. El Samsung responde por private-server.lan, con la dirección reservada 192.168.8.195.
+El Samsung con Debian es el único servidor. Instala y actualiza las aplicaciones desde [Private Server](https://private-server.lan/) en **Despliegues**. Su dirección en la oficina es `192.168.8.195` y en WireGuard es `10.1.0.6`. Verifica el certificado del panel y la resolución de cada red con [la guía de acceso](brume-3.md).
 
 ## Cuenta inicial y confianza
 

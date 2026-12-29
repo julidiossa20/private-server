@@ -1,16 +1,14 @@
-﻿import {privateHostname} from "./contracts.js";
 import { execFile } from "node:child_process";
 import { randomBytes, X509Certificate } from "node:crypto";
 import { open, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
-
 import { z } from "zod";
-import { deploymentName } from "./contracts.js";
+import { deploymentName, privateHostname } from "./contracts.js";
 
 const execute = promisify(execFile);
 const base = "/etc/private-server/domains";
-const privateName=privateHostname;
+const privateName = privateHostname;
 export const publishDomain = z.strictObject({
   host: privateName,
   project: deploymentName,
@@ -46,7 +44,8 @@ export async function sitePolicy() {
     (match) => "allow " + match[1] + ";",
   ).join("\n");
   if (!ip || !lan || !panel.includes("deny all;")) return;
-  return { ip, lan };
+  const wireguard = (await read("/etc/private-server/wireguard.address").catch(() => "")).trim();
+  return { ip, lan, tunnel: /^10(?:\.\d{1,3}){3}$/.test(wireguard) ? wireguard : undefined };
 }
 export async function webRoute(port: number) {
   const routes = await publishedRoutes();
@@ -184,6 +183,7 @@ export async function issueDomain(host: string, project: string, port: number, p
   const conf = `# ${project}
 server {
  listen ${ip}:443 ssl;
+ include /run/private-server-network/https-*.inc;
  server_name ${host};
  if ($host != ${host}) { return 421; }
  ${lan}

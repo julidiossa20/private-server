@@ -1,6 +1,6 @@
-﻿import {guide,type InputGuide} from "./field-guide";
 import { type FormEvent, useId, useRef, useState } from "react";
 import { ApiError, api } from "../services/api";
+import { guide, type InputGuide } from "./field-guide";
 
 import {
   configurationErrors,
@@ -38,7 +38,14 @@ type Inspection = {
   plan?: string;
   review: {
     services: { name: string; image: string | null; build: boolean }[];
-    variables: { name: string; secret: boolean; required: boolean; fallback?: string; uses: string[]; input?:InputGuide }[];
+    variables: {
+      name: string;
+      secret: boolean;
+      required: boolean;
+      fallback?: string;
+      uses: string[];
+      input?: InputGuide;
+    }[];
     volumes: { service: string; source: string; target: string; kind: string }[];
     details: {
       service: string;
@@ -164,74 +171,102 @@ export function GithubReview({
   const headers = { "Content-Type": "application/json", "X-CSRF-Token": csrf };
   const review = inspection?.review;
 
- const [hostname,setHostname]=useState("")
- const [domainEnabled,setDomainEnabled]=useState(true)
- const hasWeb=Boolean(inspection?.native&&inspection.native.entries[Number(entry)])
- const primaryHost=hasWeb&&!installed&&domainEnabled?(hostname.trim().toLowerCase()||(name.trim()?name+".home.arpa":"")):""
- const managed=(field:{name:string;input?:InputGuide})=>Boolean(field.input?.automatic||(field.name===origins&&primaryHost))
- const human=review?.variables.filter(v=>!managed(v))??[]
- const managedInputs=review?.variables.filter(managed)??[]
- const primaryFields=human.filter(v=>v.required||v.input?.group)
- const optionalFields=human.filter(v=>!primaryFields.includes(v))
+  const [hostname, setHostname] = useState("");
+  const [domainEnabled, setDomainEnabled] = useState(true);
+  const hasWeb = Boolean(inspection?.native?.entries[Number(entry)]);
+  const primaryHost =
+    hasWeb && !installed && domainEnabled
+      ? hostname.trim().toLowerCase() || (name.trim() ? name + ".home.arpa" : "")
+      : "";
+  const managed = (field: { name: string; input?: InputGuide }) =>
+    Boolean(field.input?.automatic || (field.name === origins && primaryHost));
+  const human = review?.variables.filter((v) => !managed(v)) ?? [];
+  const managedInputs = review?.variables.filter(managed) ?? [];
+  const primaryFields = human.filter((v) => v.required || v.input?.group);
+  const optionalFields = human.filter((v) => !primaryFields.includes(v));
 
- function renderField(v:NonNullable<typeof review>["variables"][number]){ const info=guide(v); const bound =
-                  Boolean(inspection?.native) ||
-                  Object.values(review?.bindings??{}).some((b) => Object.hasOwn(b, v.name));
-                return (
-                  <div className="runtime-field" key={v.name}>
-                    <label htmlFor={"runtime-" + v.name}>
-                      {inspection?.native?info.label:v.name}{" "}
-                      {v.required && !scope ? (
-                        <span className="mandatory">*</span>
-                      ) : scope && v.required ? (
-                        "(borrador)"
-                      ) : (
-                        "(opcional)"
-                      )}
-                      <small>
-                        {inspection?.native?<>{info.help} · {v.name} {info.default&&"· Predeterminado: "+info.default}</>:v.uses.join(", ")}</small>
-                    </label>
-                    {bound && inspection?.plan ? (
-                      <input
-                        {...field("values." + v.name)}
-                        id={"runtime-" + v.name}
-                        type={v.secret?"password":info.kind==="email"?"email":info.kind==="number"?"number":info.kind==="url"?"url":"text"} min={info.kind==="number"?info.min:undefined} max={info.kind==="number"?info.max:undefined} minLength={info.kind==="password"?info.min:undefined}
-                        required={v.required && !scope}
-                        autoComplete="new-password"
-                        placeholder={scope||installed?"Conservar el valor guardado":info.example??(v.secret?"Valor protegido":v.fallback)}
-                        value={values[v.name] ?? ""}
-                        onChange={(e) => setValues({ ...values, [v.name]: e.target.value })}
-                      />
-                    ) : (
-                      <output id={"runtime-" + v.name}>Detectada para revisión</output>
-                    )}
-                    {message("values." + v.name)}
-                    {v.secret &&
-                      bound &&
-                      inspection?.plan &&
-                      /(?:SECRET|TOKEN|PASSWORD|KEY)$/.test(v.name) && (
-                        <button
-                          type="button"
-                          className="secondary"
-                          onClick={() => {
-                            setIssues((old) => {
-                              const next = { ...old };
-                              delete next["values." + v.name];
-                              return next;
-                            });
-                            setValues({
-                              ...values,
-                              [v.name]: Array.from(crypto.getRandomValues(new Uint8Array(32)), (n) =>
-                                n.toString(16).padStart(2, "0"),
-                              ).join(""),
-                            });
-                          }}
-                        >
-                          Generar para una instalación nueva
-                        </button>
-                      )}
-                  </div>
-                ); }
+  function renderField(v: NonNullable<typeof review>["variables"][number]) {
+    const info = guide(v);
+    const bound =
+      Boolean(inspection?.native) ||
+      Object.values(review?.bindings ?? {}).some((b) => Object.hasOwn(b, v.name));
+    return (
+      <div className="runtime-field" key={v.name}>
+        <label htmlFor={"runtime-" + v.name}>
+          {inspection?.native ? info.label : v.name}{" "}
+          {v.required && !scope ? (
+            <span className="mandatory">*</span>
+          ) : scope && v.required ? (
+            "(borrador)"
+          ) : (
+            "(opcional)"
+          )}
+          <small>
+            {inspection?.native ? (
+              <>
+                {info.help} · {v.name} {info.default && "· Predeterminado: " + info.default}
+              </>
+            ) : (
+              v.uses.join(", ")
+            )}
+          </small>
+        </label>
+        {bound && inspection?.plan ? (
+          <input
+            {...field("values." + v.name)}
+            id={"runtime-" + v.name}
+            type={
+              v.secret
+                ? "password"
+                : info.kind === "email"
+                  ? "email"
+                  : info.kind === "number"
+                    ? "number"
+                    : info.kind === "url"
+                      ? "url"
+                      : "text"
+            }
+            min={info.kind === "number" ? info.min : undefined}
+            max={info.kind === "number" ? info.max : undefined}
+            minLength={info.kind === "password" ? info.min : undefined}
+            required={v.required && !scope}
+            autoComplete="new-password"
+            placeholder={
+              scope || installed
+                ? "Conservar el valor guardado"
+                : (info.example ?? (v.secret ? "Valor protegido" : v.fallback))
+            }
+            value={values[v.name] ?? ""}
+            onChange={(e) => setValues({ ...values, [v.name]: e.target.value })}
+          />
+        ) : (
+          <output id={"runtime-" + v.name}>Detectada para revisión</output>
+        )}
+        {message("values." + v.name)}
+        {v.secret && bound && inspection?.plan && /(?:SECRET|TOKEN|PASSWORD|KEY)$/.test(v.name) && (
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => {
+              setIssues((old) => {
+                const next = { ...old };
+                delete next["values." + v.name];
+                return next;
+              });
+              setValues({
+                ...values,
+                [v.name]: Array.from(crypto.getRandomValues(new Uint8Array(32)), (n) =>
+                  n.toString(16).padStart(2, "0"),
+                ).join(""),
+              });
+            }}
+          >
+            Generar para una instalación nueva
+          </button>
+        )}
+      </div>
+    );
+  }
   const steps = ["Repositorio", "Configuración", "Almacenamiento", "Revisar y desplegar"];
   async function inspect(file?: string) {
     setBusy(true);
@@ -279,7 +314,9 @@ export function GithubReview({
           } else if (v.required) v.uses = ["Nueva · completa este valor", ...v.uses];
         }
       }
-      setInspection(next);setHostname("");setDomainEnabled(true);
+      setInspection(next);
+      setHostname("");
+      setDomainEnabled(true);
       setDisk(undefined);
       setSelected("");
       if (!installed && (!name || inspection?.repository !== next.repository)) {
@@ -355,10 +392,23 @@ export function GithubReview({
         scope,
         values,
       });
-      if(primaryHost&&(!/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:lan|home\.arpa|internal)$/.test(primaryHost)||primaryHost.length>180||/^private-server\.(?:lan|home\.arpa|internal)$/.test(primaryHost)))return fail({hostname:"Escribe un dominio privado como galeria.home.arpa."})
-      if(!installed&&!scope){
-      const parts=primaryFields.filter(v=>v.input?.group)
-      for(const field of parts)if(!values[field.name]&&parts.some(v=>v.input?.group===field.input?.group&&values[v.name]))return fail({["values."+field.name]:"Completa el grupo o deja todos sus campos en blanco."})
+      if (
+        primaryHost &&
+        (!/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:lan|home\.arpa|internal)$/.test(primaryHost) ||
+          primaryHost.length > 180 ||
+          /^private-server\.(?:lan|home\.arpa|internal)$/.test(primaryHost))
+      )
+        return fail({ hostname: "Escribe un dominio privado como galeria.home.arpa." });
+      if (!installed && !scope) {
+        const parts = primaryFields.filter((v) => v.input?.group);
+        for (const field of parts)
+          if (
+            !values[field.name] &&
+            parts.some((v) => v.input?.group === field.input?.group && values[v.name])
+          )
+            return fail({
+              ["values." + field.name]: "Completa el grupo o deja todos sus campos en blanco.",
+            });
       }
       if (Object.keys(errors).length) return fail(errors);
     }
@@ -374,7 +424,8 @@ export function GithubReview({
       });
     const payload = {
       name,
-      hostname:primaryHost||undefined, replaceCommit: installed?.commit,
+      hostname: primaryHost || undefined,
+      replaceCommit: installed?.commit,
       drafts: scope || undefined,
       extra,
       values,
@@ -384,7 +435,7 @@ export function GithubReview({
             ...contract,
             profiles,
             tasks,
-            web: entry==="-1"?null:(inspection.native.entries[Number(entry)]??null),
+            web: entry === "-1" ? null : (inspection.native.entries[Number(entry)] ?? null),
             origins: origins || undefined,
           }
         : undefined,
@@ -546,116 +597,170 @@ export function GithubReview({
                 )}
               </label>
               {inspection.native && (
-                <><fieldset className="compose-contract"><details><summary>Ajustes técnicos de Docker Compose</summary>
-                  <legend>Configuración Compose</legend>
-                  <details>
-                    <summary>Contrato de inicialización del repositorio</summary>
-                    <p>
-                      Para una revisión que aún no contiene la extensión, selecciona el Compose del
-                      proyecto. Solo se importa x-private-server. Revisa las tareas y perfiles antes de
-                      continuar.
-                    </p>
-                    <input
-                      type="file"
-                      accept=".yml,.yaml"
-                      onChange={async (event) => {
-                        const file = event.target.files?.[0];
-                        if (!file || file.size > 128 * 1024) return;
-                        const lines = (await file.text()).split(/\r?\n/);
-                        const first = lines.findIndex((l) => /^x-private-server:\s*$/.test(l));
-                        if (first < 0) return fail({ file: "El Compose no contiene x-private-server." });
-                        let end = first + 1;
-                        while (end < lines.length && /^(?:$|\s|#)/.test(lines[end] ?? "")) end++;
-                        try {
-                          const plan = await api<{
-                            tasks: string[];
-                            profiles: string[];
-                            origins?: string;
-                            web?: { service: string; target: number };
-                            owners: Record<string, number>;
-                          }>("/repositories/contract", {
-                            method: "POST",
-                            headers,
-                            body: JSON.stringify({ contract: lines.slice(first + 1, end).join("\n") }),
-                          });
-                          setContract({ ...plan });
-                          setProfiles(plan.profiles);
-                          setTasks(plan.tasks);
-                          setOrigins(plan.origins ?? "");
-                          const i = inspection.native?.entries.findIndex(
-                            (e) => e.service === plan.web?.service && e.target === plan.web?.target,
-                          );
-                          if (i !== undefined && i >= 0) setEntry(String(i));
-                        } catch {
-                          return fail({ file: "Contrato incompatible con el proyecto." });
-                        }
-                      }}
-                    />
-                    {Object.keys(contract).length > 0 && <pre>{JSON.stringify(contract, null, 2)}</pre>}
-                  </details>
-                  <label>
-                    Entrada web interna
-                    <select value={entry} onChange={(e) => setEntry(e.target.value)}>
-                      <option value="-1">Sin entrada web</option>
-                      {inspection.native.entries.map((s, i) => (
-                        <option key={s.service + s.target} value={i}>
-                          {s.service} · TCP {s.target}
-                        </option>
+                <>
+                  <fieldset className="compose-contract">
+                    <details>
+                      <summary>Ajustes técnicos de Docker Compose</summary>
+                      <legend>Configuración Compose</legend>
+                      <details>
+                        <summary>Contrato de inicialización del repositorio</summary>
+                        <p>
+                          Para una revisión que aún no contiene la extensión, selecciona el Compose del
+                          proyecto. Solo se importa x-private-server. Revisa las tareas y perfiles antes
+                          de continuar.
+                        </p>
+                        <input
+                          type="file"
+                          accept=".yml,.yaml"
+                          onChange={async (event) => {
+                            const file = event.target.files?.[0];
+                            if (!file || file.size > 128 * 1024) return;
+                            const lines = (await file.text()).split(/\r?\n/);
+                            const first = lines.findIndex((l) => /^x-private-server:\s*$/.test(l));
+                            if (first < 0)
+                              return fail({ file: "El Compose no contiene x-private-server." });
+                            let end = first + 1;
+                            while (end < lines.length && /^(?:$|\s|#)/.test(lines[end] ?? "")) end++;
+                            try {
+                              const plan = await api<{
+                                tasks: string[];
+                                profiles: string[];
+                                origins?: string;
+                                web?: { service: string; target: number };
+                                owners: Record<string, number>;
+                              }>("/repositories/contract", {
+                                method: "POST",
+                                headers,
+                                body: JSON.stringify({
+                                  contract: lines.slice(first + 1, end).join("\n"),
+                                }),
+                              });
+                              setContract({ ...plan });
+                              setProfiles(plan.profiles);
+                              setTasks(plan.tasks);
+                              setOrigins(plan.origins ?? "");
+                              const i = inspection.native?.entries.findIndex(
+                                (e) => e.service === plan.web?.service && e.target === plan.web?.target,
+                              );
+                              if (i !== undefined && i >= 0) setEntry(String(i));
+                            } catch {
+                              return fail({ file: "Contrato incompatible con el proyecto." });
+                            }
+                          }}
+                        />
+                        {Object.keys(contract).length > 0 && (
+                          <pre>{JSON.stringify(contract, null, 2)}</pre>
+                        )}
+                      </details>
+                      <label>
+                        Entrada web interna
+                        <select value={entry} onChange={(e) => setEntry(e.target.value)}>
+                          <option value="-1">Sin entrada web</option>
+                          {inspection.native.entries.map((s, i) => (
+                            <option key={s.service + s.target} value={i}>
+                              {s.service} · TCP {s.target}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label>
+                        Variable de orígenes HTTPS
+                        <select value={origins} onChange={(e) => setOrigins(e.target.value)}>
+                          <option value="">Gestionada por la aplicación</option>
+                          {review?.variables
+                            .filter((v) => !v.secret)
+                            .map((v) => (
+                              <option key={v.name}>{v.name}</option>
+                            ))}
+                        </select>
+                      </label>
+                      <strong>Perfiles</strong>
+                      {inspection.native.profiles.length === 0 && (
+                        <small>Sin perfiles adicionales</small>
+                      )}
+                      {inspection.native.profiles.map((profile) => (
+                        <label key={profile} className="confirmation">
+                          <input
+                            type="checkbox"
+                            checked={profiles.includes(profile)}
+                            onChange={(e) =>
+                              setProfiles(
+                                e.target.checked
+                                  ? [...profiles, profile]
+                                  : profiles.filter((p) => p !== profile),
+                              )
+                            }
+                          />
+                          {profile}
+                        </label>
                       ))}
-                    </select>
-                  </label>
-                  <label>
-                    Variable de orígenes HTTPS
-                    <select value={origins} onChange={(e) => setOrigins(e.target.value)}>
-                      <option value="">Gestionada por la aplicación</option>
-                      {review?.variables
-                        .filter((v) => !v.secret)
-                        .map((v) => (
-                          <option key={v.name}>{v.name}</option>
-                        ))}
-                    </select>
-                  </label>
-                  <strong>Perfiles</strong>
-                  {inspection.native.profiles.length === 0 && <small>Sin perfiles adicionales</small>}
-                  {inspection.native.profiles.map((profile) => (
-                    <label key={profile} className="confirmation">
-                      <input
-                        type="checkbox"
-                        checked={profiles.includes(profile)}
-                        onChange={(e) =>
-                          setProfiles(
-                            e.target.checked
-                              ? [...profiles, profile]
-                              : profiles.filter((p) => p !== profile),
-                          )
-                        }
-                      />
-                      {profile}
-                    </label>
-                  ))}
-                  <strong>Tareas previas en orden de ejecución</strong>
-                  {review?.services.map((s) => (
-                    <label className="confirmation" key={s.name}>
-                      <input
-                        type="checkbox"
-                        checked={tasks.includes(s.name)}
-                        onChange={(e) =>
-                          setTasks(
-                            e.target.checked ? [...tasks, s.name] : tasks.filter((t) => t !== s.name),
-                          )
-                        }
-                      />
-                      {s.name} · Debe finalizar correctamente
-                    </label>
-                  ))}
-                  <small>
-                    El resto de servicios activos deberán permanecer en marcha. Los puertos se asignan en
-                    el servidor.
-                  </small></details></fieldset><section className="project-fields">
- {hasWeb&&!installed&&<><label className="confirmation"><input type="checkbox" checked={domainEnabled} onChange={(e)=>setDomainEnabled(e.target.checked)}/>Publicar con HTTPS al terminar</label>
- {domainEnabled&&<label>Dominio privado <span className="mandatory">*</span><input {...field("hostname")} placeholder={name+".home.arpa"} value={hostname} onChange={e=>setHostname(e.target.value)}/><small>Usaremos {primaryHost} para el certificado y el origen web. Añade el registro en el DNS del router.</small>{message("hostname")}</label>}</>}
- {managedInputs.length>0&&<div className="notice"><b>{installed?"Se conservan los datos de la instalación":"Lo prepara el servidor"}</b><p>{Array.from(new Set(managedInputs.map(v=>guide(v).label))).join(" · ")}{hasWeb?" · Puerto privado disponible":""}</p></div>}
-</section></>
+                      <strong>Tareas previas en orden de ejecución</strong>
+                      {review?.services.map((s) => (
+                        <label className="confirmation" key={s.name}>
+                          <input
+                            type="checkbox"
+                            checked={tasks.includes(s.name)}
+                            onChange={(e) =>
+                              setTasks(
+                                e.target.checked
+                                  ? [...tasks, s.name]
+                                  : tasks.filter((t) => t !== s.name),
+                              )
+                            }
+                          />
+                          {s.name} · Debe finalizar correctamente
+                        </label>
+                      ))}
+                      <small>
+                        El resto de servicios activos deberán permanecer en marcha. Los puertos se
+                        asignan en el servidor.
+                      </small>
+                    </details>
+                  </fieldset>
+                  <section className="project-fields">
+                    {hasWeb && !installed && (
+                      <>
+                        <label className="confirmation">
+                          <input
+                            type="checkbox"
+                            checked={domainEnabled}
+                            onChange={(e) => setDomainEnabled(e.target.checked)}
+                          />
+                          Publicar con HTTPS al terminar
+                        </label>
+                        {domainEnabled && (
+                          <label>
+                            Dominio privado <span className="mandatory">*</span>
+                            <input
+                              {...field("hostname")}
+                              placeholder={name + ".home.arpa"}
+                              value={hostname}
+                              onChange={(e) => setHostname(e.target.value)}
+                            />
+                            <small>
+                              Usaremos {primaryHost} para el certificado y el origen web. Añade el
+                              registro en el DNS del router.
+                            </small>
+                            {message("hostname")}
+                          </label>
+                        )}
+                      </>
+                    )}
+                    {managedInputs.length > 0 && (
+                      <div className="notice">
+                        <b>
+                          {installed
+                            ? "Se conservan los datos de la instalación"
+                            : "Lo prepara el servidor"}
+                        </b>
+                        <p>
+                          {Array.from(new Set(managedInputs.map((v) => guide(v).label))).join(" · ")}
+                          {hasWeb ? " · Puerto privado disponible" : ""}
+                        </p>
+                      </div>
+                    )}
+                  </section>
+                </>
               )}
               <p>{inspection.native ? "Docker Compose · Revisión para aprobar" : "Solo red interna"}</p>
               {review?.services.length ? (
@@ -723,10 +828,29 @@ export function GithubReview({
                   en blanco para conservarlo.
                 </p>
               )}
-              {inspection.native&&primaryFields.length>0&&<h3>Datos de la aplicación</h3>}
-              {inspection.native&&primaryFields.some(v=>v.input?.group)&&<p>Completa correo y contraseña si quieres preparar la cuenta inicial. Deja ambos en blanco para mantener la configuración existente.</p>}
-              {inspection.native&&human.length===0&&<small>El contrato incluye todo lo necesario para configurar los servicios.</small>}
-              {inspection.native?<>{primaryFields.map(renderField)}{optionalFields.length>0&&<details className="compose-options"><summary>Configuración avanzada · {optionalFields.length} opciones</summary>{optionalFields.map(renderField)}</details>}</>:review?.variables.map(renderField)}
+              {inspection.native && primaryFields.length > 0 && <h3>Datos de la aplicación</h3>}
+              {inspection.native && primaryFields.some((v) => v.input?.group) && (
+                <p>
+                  Completa correo y contraseña si quieres preparar la cuenta inicial. Deja ambos en
+                  blanco para mantener la configuración existente.
+                </p>
+              )}
+              {inspection.native && human.length === 0 && (
+                <small>El contrato incluye todo lo necesario para configurar los servicios.</small>
+              )}
+              {inspection.native ? (
+                <>
+                  {primaryFields.map(renderField)}
+                  {optionalFields.length > 0 && (
+                    <details className="compose-options">
+                      <summary>Configuración avanzada · {optionalFields.length} opciones</summary>
+                      {optionalFields.map(renderField)}
+                    </details>
+                  )}
+                </>
+              ) : (
+                review?.variables.map(renderField)
+              )}
               {inspection.plan && !inspection.native && review && (
                 <>
                   {extra.map((x, i) => (
@@ -929,7 +1053,8 @@ export function GithubReview({
           {step === 3 && inspection && (
             <>
               <h3>{name}</h3>
-              <p>{inspection.repository}</p>{primaryHost&&<p>HTTPS · https://{primaryHost}/</p>}
+              <p>{inspection.repository}</p>
+              {primaryHost && <p>HTTPS · https://{primaryHost}/</p>}
               <p>
                 {human.filter((v) => v.required).length ?? 0} variables obligatorias ·{" "}
                 {scope ? "Borrador: " + scope : "Valores de esta sesión"}

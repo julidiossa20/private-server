@@ -19,6 +19,8 @@ Versiona los archivos de configuración reutilizables, los scripts y las instruc
 
 ## Repositorio para publicación
 
-La raíz del proyecto nuevo es D:\private-server. Incluye código, pruebas, configuraciones declarativas, scripts, documentación y package-lock.json. Publícala como repositorio privado independiente de Photos. D:\Server sigue siendo el servidor temporal de Windows. El código de la aplicación Photos está en D:\photos.
+El Samsung con Debian es el único servidor. Instala y actualiza las aplicaciones desde [Private Server](https://private-server.lan/) en **Despliegues**. Su dirección en la oficina es `192.168.8.195` y en WireGuard es `10.1.0.6`.
+
+El código del panel está en `D:\private-server` y el de Photos en `D:\photos`. `D:\Server` queda solo como referencia técnica de lectura.
 
 El archivo .gitignore deja fuera dependencias, compilaciones, credenciales, bases y respaldos. Publica el directorio de trabajo con sus exclusiones. La plataforma que corre en Debian, su base SQLite y la PKI local se recuperan por sus procedimientos de instalación y respaldo, fuera del repositorio de código.

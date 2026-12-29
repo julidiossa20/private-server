@@ -100,6 +100,7 @@ http {
 
     server {
         listen @LAN_IP@:443 ssl;
+        include /run/private-server-network/https-*.inc;
         server_name @HOSTNAME@;
         allow @LAN_SUBNET@;
         allow @VPN_SUBNET@;

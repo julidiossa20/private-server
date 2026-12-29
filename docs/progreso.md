@@ -67,7 +67,7 @@ El asistente se publicó en el Samsung. Desde Windows se comprobó la interfaz s
 
 ### Traslado a la oficina — diagnóstico inicial
 
-Windows obtuvo 192.168.8.244/24 por DHCP en el GL-MT3600BE (192.168.8.1). El Brume también anuncia 192.168.8.1 para gl-mt5000.lan desde 10.1.0.1. Desde Windows respondió 10.1.0.1 por ICMP y DNS (server.home.arpa → 10.1.0.4). El servidor temporal usa además entradas locales en hosts para sus dominios. Ambos DNS devolvieron NXDOMAIN para private-server.lan. La comprobación de vecinos IPv4 de oficina encontró el router y dos móviles, sin coincidencia con la MAC Ethernet del Samsung. Para recuperar acceso, comprobar en Clientes el enlace LAN y la concesión de 00:13:77:B1:FB:E7 y seguir docs/brume-3.md con el alias SSH private-server.
+La oficina y el Brume usan la misma subred LAN. El Samsung dispone ya de su propio perfil para evitar el solapamiento.
 
 ### Oficina por Wi-Fi — 26 de diciembre de 2026
 
@@ -81,11 +81,11 @@ En el GL-MT3600BE, la reserva de wlp2s0 (00:21:6A:0E:C8:A8) es 192.168.8.195/24.
 
 La prueba remota con ifdown dejó wlp2s0 en DOWN sin socket de control. La IP seguía visible. Desde la consola local se recuperó con `sudo ifup --force wlp2s0`. Comprobar con `ip -br -4 addr show wlp2s0` y `sudo wpa_cli -i wlp2s0 status`. El proceso cargó /etc/wpa_supplicant/office.conf. DIGI concedió anteriormente 192.168.1.132. Consultar sus clientes por MAC si la IP cambia.
 
-Al desconectar y reconectar con wpa_cli, carrier_changes pasó de 8 a 10. Se verificaron otra vez SSH con clave conocida y HTTPS desde Windows con la CA privada antes de la recuperación de respaldo. Docker, SSH, API, ejecutor y Nginx activos. El Brume respondió en 10.1.0.1. Su DNS devolvió NXDOMAIN para private-server.lan mientras el DNS de oficina devolvió .195. Pendientes el arranque en oficina y la entrada desde un par WireGuard externo.
+Al desconectar y reconectar con wpa_cli, carrier_changes pasó de 8 a 10. Se verificaron otra vez SSH con clave conocida y HTTPS desde Windows con la CA privada antes de la recuperación de respaldo. Docker, SSH, API, ejecutor y Nginx activos. El Brume respondió en 10.1.0.1. Su DNS devolvió NXDOMAIN para private-server.lan mientras el DNS de oficina devolvió .195. El arranque en oficina se comprobó posteriormente.
 
 ### Arranque en oficina por Wi-Fi (26 de diciembre de 2026)
 
-Reinicio autorizado y ejecutado por SSH con systemctl reboot. Wait-PrivateServer confirmó cambio de identificador de arranque y autenticación con la clave conocida. Sin sesión local registrada, wlp2s0 recuperó 192.168.8.195/24 por DHCP, con puerta de enlace y DNS 192.168.8.1. Windows resolvió private-server.lan a .195. SSH, Docker, API, ejecutor y Nginx activos. Portal y /api/health devolvieron HTTP 200 con la CA privada explícita. El Samsung recibió respuesta de 10.1.0.1. Esta prueba cubre la oficina desde Windows local. Queda pendiente el acceso entrante desde otro cliente WireGuard.
+Reinicio autorizado y ejecutado por SSH con systemctl reboot. Wait-PrivateServer confirmó cambio de identificador de arranque y autenticación con la clave conocida. Sin sesión local registrada, wlp2s0 recuperó 192.168.8.195/24 por DHCP, con puerta de enlace y DNS 192.168.8.1. Windows resolvió private-server.lan a .195. SSH, Docker, API, ejecutor y Nginx activos. Portal y /api/health devolvieron HTTP 200 con la CA privada explícita. El Samsung recibió respuesta de 10.1.0.1. Esta prueba cubre la oficina desde Windows local. Prueba previa al nuevo perfil directo del Samsung.
 
 ### Revisión del WD y despliegues
 
@@ -110,7 +110,7 @@ Photos develop, docker-compose.prod.yml, declara seis servicios y supera el lím
 Se retiró el acceso al asistente Photos en Despliegues y el límite de cuatro servicios del contrato, análisis y formulario. Typecheck y build locales correctos. SSH con clave conocida en .195, almacenamiento montado, HTTPS 200 con panel-root.crt explícito. Brume devuelve .131 y Windows rechaza la raíz por defecto. sudo requiere contraseña. Pendientes motor Compose nativo, integración completa, instalación, Photos y persistencia.
 
 ### Red de oficina · MT3600BE
-Corrección del registro anterior. El DNS consultado en 192.168.8.1 es el MT3600BE de oficina. Devuelve .131 para private-server.lan. SSH con huella conocida confirmó private-server en .195 y wlp2s0 con MAC 00:21:6A:0E:C8:A8, coincidente con la reserva. El Samsung enruta hacia 10.1.0.4 por .1 y hacia .244 directamente. El DNS 10.1.0.1 contestó NXDOMAIN. Falta validar desde otro par.
+La reserva de oficina del Samsung se verificó por SSH. Los registros vigentes se mantienen en [la guía de acceso](brume-3.md).
 
 HTTPS /api/health en .195 con nombre private-server.lan y CA explícita devolvió 200 con TLS validado. El operador confirmó nginx -t y UUID coincidente. DNS duplicado pendiente. TerraMaster local incorpora modelo y capacidad desde sysfs tras comprobar montaje, con TypeScript correcto. Pendiente instalar y validar en el Samsung.
 
@@ -179,3 +179,9 @@ Prueba adicional en Edge local con inventario de ensayo: cuatro bahías y navega
 - Se comprobó la publicación, edición y retirada de un alias temporal en `ps-lab-flask`. Se preservaron el dominio de uso habitual y los datos de la instalación original.
 - En Windows se comentó únicamente la entrada local de Photos que apuntaba a bucle local. La huella de la CA de dominios se cotejó con el servidor antes de instalar su certificado público para el usuario. En la LAN, Edge devolvió HTTP 200 con TLS 1.3 en los tres nombres del router e inicio de sesión 204 en el laboratorio. El administrador confirmó acceso sin advertencias a `ps-lab-photos.home.arpa` desde un cliente WireGuard externo.
 - El certificado del panel y ambas CA están vigentes. El certificado del panel carece de puntos de distribución CRL y de OCSP. Schannel informó que no había un mecanismo disponible para consultar la revocación. Se conservaron las comprobaciones TLS y las autoridades existentes.
+
+## WireGuard y despliegue web desde el repositorio
+
+- Se instaló el panel en el Samsung y se habilitó el perfil propio ps-brume (10.1.0.6). Tras reiniciar el servicio WireGuard se comprobó el intercambio con el Brume y la ruta normal a Internet. Edge obtuvo HTTP 200 para los cuatro nombres de [la tabla de DNS](brume-3.md) por LAN y VPN con destino explícito. Tras la retirada del servidor temporal, se consultaron los cuatro registros A en ambos routers. El Brume devolvió 10.1.0.6 y el MT devolvió 192.168.8.195. Los cuatro nombres retirados carecían de respuesta A en ambas redes. Pendiente el cliente exterior con el perfil nuevo.
+- Despliegue aislado ps-automatic desde el formulario GitHub, rama develop, revisión b280731536, dominio ps-automatic.home.arpa. PostgreSQL 18, 46 tablas públicas, dos cuentas de base de datos, cinco servicios y montajes de base y biblioteca en el WD. Registro e inicio de sesión 204. Tras Reiniciar desde Despliegues se recuperaron los cinco servicios y se verificó la misma cuenta por HTTPS en la dirección del túnel.
+- En local se comprobó el modelo de producción simplificado de Photos con Docker Compose, el tipado y tres pruebas del formulario y generación de valores. La publicación del Compose local queda a cargo del propietario.

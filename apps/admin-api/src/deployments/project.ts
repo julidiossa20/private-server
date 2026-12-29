@@ -1,5 +1,3 @@
-﻿import {privateHostname} from "./contracts.js";import {inputIssues} from "./input-validation.js";
-import {installInputs} from "./runtime-inputs.js";
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { chown, lstat, mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
@@ -10,11 +8,13 @@ import { analyzeProject, selectedProject, selection } from "./compose-review.js"
 import {
   deploymentName,
   type lifecycle,
+  privateHostname,
   repositorySource,
   runtimeValues,
   serviceName,
 } from "./contracts.js";
 import { installedDomains, webRoute } from "./domains.js";
+import { inputIssues } from "./input-validation.js";
 import { checkWriteAccess, storageError } from "./mounts.js";
 import { inspectNativeCompose } from "./native-compose.js";
 import {
@@ -24,6 +24,7 @@ import {
   saveAtomic,
   snapshotRevision,
 } from "./recovery.js";
+import { installInputs } from "./runtime-inputs.js";
 
 const execute = promisify(execFile);
 const approval = z.strictObject({
@@ -726,15 +727,22 @@ export async function saveProject(dir: string, spec: Spec) {
         throw Error("El puerto HTTPS está reservado por otro despliegue.");
     }
   }
-  const allowed = new Set(project.variables.map(v=>v.name));
+  const allowed = new Set(project.variables.map((v) => v.name));
   const values: Record<string, string> = { ...policy.defaults };
   for (const [key, value] of Object.entries(spec.values)) {
     if (value.includes("@secret:") || !allowed.has(key)) throw Error("Variable sin autorización.");
     if (value) values[key] = value;
   }
-  if(spec.hostname&& !project.web) throw Error("Falta entrada HTTPS.")
-  if(Object.keys(inputIssues(project.variables,values,false)).length)throw Error("Variables no válidas.")
-  installInputs(project.variables,project.model,{...project.plan,origins:project.origins},values,spec.hostname)
+  if (spec.hostname && !project.web) throw Error("Falta entrada HTTPS.");
+  if (Object.keys(inputIssues(project.variables, values, false)).length)
+    throw Error("Variables no válidas.");
+  installInputs(
+    project.variables,
+    project.model,
+    { ...project.plan, origins: project.origins },
+    values,
+    spec.hostname,
+  );
   spec.values = runtimeValues.parse(values);
   spec.compose = { ...spec.compose, origins: project.origins };
   await inspectNativeComposeBeforeSave(spec, project, dir);
@@ -774,8 +782,14 @@ export async function upgradeProject(
   const { policy, project } = await verify(candidate);
   if (!project || Boolean(project.web) !== Boolean(old.project?.web ?? old.policy.port))
     throw Error("El proyecto cambió la entrada HTTPS.");
- if(!project.variables.every(v=>!v.input?.automatic||!next.values[v.name]||next.values[v.name]===current.values[v.name]))throw Error("Conserva las variables administradas de la instalación.")
- for (const v of project.variables)
+  if (
+    !project.variables.every(
+      (v) =>
+        !v.input?.automatic || !next.values[v.name] || next.values[v.name] === current.values[v.name],
+    )
+  )
+    throw Error("Conserva las variables administradas de la instalación.");
+  for (const v of project.variables)
     if (v.required && !candidate.values[v.name])
       throw Error("Falta autorización para la variable " + v.name);
 

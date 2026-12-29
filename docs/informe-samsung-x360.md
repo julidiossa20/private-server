@@ -49,15 +49,7 @@ El equipo puede funcionar con la tapa cerrada una vez encendido. Sin batería de
 
 ## Conexión al Brume 3
 
-El panel mostró al Samsung en línea por Ethernet con IP DHCP 192.168.8.195 y MAC 00:13:77:b1:fb:e7. El DNS del túnel en 10.1.0.1 devolvió esa IP para private-server.lan. La captura inicial mostraba la reserva desactivada. El usuario confirmó más tarde que quedó guardada en el panel para esa MAC.
-
-Windows salía por WireGuard con IP 10.1.0.4. Al principio el Brume devolvía destino inaccesible hasta que el usuario habilitó el acceso remoto a LAN en WireGuard. Después, Debian seguía eligiendo el Wi-Fi de DIGI para el tráfico de retorno hacia 10.1.0.4, porque Ethernet tenía la métrica 4000 y Wi-Fi la 3003.
-
-Se cambió /etc/network/interfaces.d/private-server-enp6s0 a métrica 1000 y se reinició solo su unidad ifup. Ethernet recuperó por DHCP la misma dirección, con enlace a 1 Gb/s. La ruta de retorno pasó a salir por 192.168.8.1, y Wi-Fi conservó su dirección 192.168.1.135 y su ruta local. Desde Windows se verificaron ICMP y SSH autenticado por clave desde 10.1.0.4 hacia 192.168.8.195 con el alias de host ya verificado. Debian resolvió debian.org. Queda pendiente un reinicio separado del router. En la comprobación posterior a la reserva reportada, SSH entró por el túnel y el Brume siguió resolviendo la misma IP.
-
-El 23 de diciembre a las 16:52 CET, tras la desconexión y reconexión del cable comunicada por el usuario, una sesión nueva por WireGuard entró desde 10.1.0.4 a 192.168.8.195. Debian conservó el identificador de arranque 24915bb2-21a7-4307-ab90-11b9340b0545. Ethernet volvió a indicar enlace a 1 Gb/s dúplex completo. El DNS del túnel resolvió private-server.lan a la misma IP y dhcpcd identificó 192.168.8.1 como servidor DHCP de la concesión vigente. El archivo de concesión conservaba su marca anterior, por lo que la prueba acredita recuperación con la dirección reservada y deja sin confirmar una negociación DHCP nueva.
-
-El 23 de diciembre a las 16:58 CET se reinició solo Debian, con autorización, Ethernet conectado al Brume y la tapa cerrada según las condiciones de la prueba. El identificador de arranque cambió de 24915bb2-21a7-4307-ab90-11b9340b0545 a 473cc0c9-981c-4d6a-9d90-b3e25979dc6d. A las 16:58:58 se actualizó el archivo de concesión DHCP con la misma IP reservada, 192.168.8.195, del servidor 192.168.8.1. A las 16:59 se comprobó una sesión SSH por WireGuard desde 10.1.0.4. SSH estaba habilitado, la ruta de retorno usaba Ethernet, el enlace era de 1 Gb/s y who mostraba solo la sesión por SSH. Se comprobó DNS desde Windows y Debian. Las zonas ACPI registraron 46 °C tras iniciar.
+El Samsung con Debian es el único servidor. Instala y actualiza las aplicaciones desde [Private Server](https://private-server.lan/) en **Despliegues**. Su dirección en la oficina es `192.168.8.195` y en WireGuard es `10.1.0.6`. La [guía de acceso](brume-3.md) recoge la ruta Ethernet de recuperación, la conexión Wi-Fi de oficina y los registros DNS actuales.
 
 ## Mantenimiento y ventilación
 
@@ -79,11 +71,11 @@ En el GL-MT3600BE, la reserva de wlp2s0 (00:21:6A:0E:C8:A8) es 192.168.8.195/24.
 
 La prueba remota con ifdown dejó wlp2s0 en DOWN sin socket de control. La IP seguía visible. Desde la consola local se recuperó con `sudo ifup --force wlp2s0`. Comprobar con `ip -br -4 addr show wlp2s0` y `sudo wpa_cli -i wlp2s0 status`. El proceso cargó /etc/wpa_supplicant/office.conf. DIGI concedió anteriormente 192.168.1.132. Consultar sus clientes por MAC si la IP cambia.
 
-Al desconectar y reconectar con wpa_cli, carrier_changes pasó de 8 a 10. Se verificaron otra vez SSH con clave conocida y HTTPS desde Windows con la CA privada antes de la recuperación de respaldo. Docker, SSH, API, ejecutor y Nginx activos. El Brume respondió en 10.1.0.1. Su DNS devolvió NXDOMAIN para private-server.lan mientras el DNS de oficina devolvió .195. Pendientes el arranque en oficina y la entrada desde un par WireGuard externo.
+Al desconectar y reconectar con wpa_cli, carrier_changes pasó de 8 a 10. Se verificaron otra vez SSH con clave conocida y HTTPS desde Windows con la CA privada antes de la recuperación de respaldo. Docker, SSH, API, ejecutor y Nginx activos. El Brume respondió en 10.1.0.1. Su DNS devolvió NXDOMAIN para private-server.lan mientras el DNS de oficina devolvió .195. El arranque en oficina se comprobó posteriormente.
 
 ### Arranque en oficina por Wi-Fi (26 de diciembre de 2026)
 
-Reinicio autorizado y ejecutado por SSH con systemctl reboot. Wait-PrivateServer confirmó cambio de identificador de arranque y autenticación con la clave conocida. Sin sesión local registrada, wlp2s0 recuperó 192.168.8.195/24 por DHCP, con puerta de enlace y DNS 192.168.8.1. Windows resolvió private-server.lan a .195. SSH, Docker, API, ejecutor y Nginx activos. Portal y /api/health devolvieron HTTP 200 con la CA privada explícita. El Samsung recibió respuesta de 10.1.0.1. Esta prueba cubre la oficina desde Windows local. Queda pendiente el acceso entrante desde otro cliente WireGuard.
+Reinicio autorizado y ejecutado por SSH con systemctl reboot. Wait-PrivateServer confirmó cambio de identificador de arranque y autenticación con la clave conocida. Sin sesión local registrada, wlp2s0 recuperó 192.168.8.195/24 por DHCP, con puerta de enlace y DNS 192.168.8.1. Windows resolvió private-server.lan a .195. SSH, Docker, API, ejecutor y Nginx activos. Portal y /api/health devolvieron HTTP 200 con la CA privada explícita. El Samsung recibió respuesta de 10.1.0.1. Esta prueba cubre la oficina desde Windows local. Prueba previa al nuevo perfil directo del Samsung.
 
 ## WD externo y persistencia (26 de diciembre de 2026)
 
@@ -107,3 +99,7 @@ La versión 397ba56f5be1c6c11e17a87d se instaló en el Samsung. Los cinco conten
 El administrador confirmó acceso por pantalla externa antes del reinicio. El equipo volvió por Wi-Fi y SSH con un ID de arranque nuevo. Se comprobó el UUID del volumen, las huellas de los certificados y el arranque de los servicios del panel y las aplicaciones. El ejecutor restauró cinco imágenes fijadas en el laboratorio. La aplicación existente conservó su carpeta del disco. La prueba de montaje no válido se hizo en un espacio de nombres privado.
 
 El panel tiene un certificado válido hasta junio de 2027. Su CA y la de aplicaciones vencen en diciembre de 2031 y diciembre de 2036, respectivamente. Se comprobó la vigencia de las tres identidades. En la LAN se comprobó el acceso desde Windows con validación TLS y DNS normal. El administrador confirmó la prueba externa de WireGuard.
+
+## WireGuard directo del Samsung
+
+Se habilitó el arranque autónomo del perfil de Debian. El túnel recibió respuesta del Brume tras reiniciar su servicio. La ruta pública conservó la salida por Wi-Fi. Se verificó el acceso HTTPS desde la oficina por las dos direcciones y se registraron los resultados en [progreso](progreso.md). El reinicio completo documentado anteriormente fue previo al nuevo perfil.

@@ -1,8 +1,8 @@
-﻿import {identifyInputs} from "./runtime-inputs.js";
 import { createHash } from "node:crypto";
 import { parseDocument } from "yaml";
 import { z } from "zod";
 import { runtimeKey, serviceName } from "./contracts.js";
+import { identifyInputs } from "./runtime-inputs.js";
 
 type Settings = Record<string, unknown>;
 const object = (value: unknown) => z.record(z.string(), z.unknown()).parse(value ?? {});
@@ -16,16 +16,49 @@ const local = z
   .regex(/^(?:\.\/)?(?:[\w-]+\/)*[\w.-]+$/)
   .refine((v) => !v.split("/").includes(".."));
 const setup = z.strictObject({
-  inputs:z.record(runtimeKey,z.strictObject({
-    label:z.string().min(2).max(85),
-    help:z.string().min(4).max(320),
-    example:z.string().max(180).optional(),
-    kind:z.enum(["text","email","password","secret","uuid","number","flag","origins","file","identifier","url","enum"]).default("text"),
-    options:z.array(z.string().max(90)).max(16).optional(),
-    automatic:z.enum(["token","uuid","database-owner","database-app","database-migrations","proxy","local","external-file"]).optional(),
-    default:z.string().max(210).optional(),min:z.number().int().min(0).optional(),max:z.number().int().positive().optional(),
-    group:runtimeKey.optional()
-  })).optional(),
+  inputs: z
+    .record(
+      runtimeKey,
+      z.strictObject({
+        label: z.string().min(2).max(85),
+        help: z.string().min(4).max(320),
+        example: z.string().max(180).optional(),
+        kind: z
+          .enum([
+            "text",
+            "email",
+            "password",
+            "secret",
+            "uuid",
+            "number",
+            "flag",
+            "origins",
+            "file",
+            "identifier",
+            "url",
+            "enum",
+          ])
+          .default("text"),
+        options: z.array(z.string().max(90)).max(16).optional(),
+        automatic: z
+          .enum([
+            "token",
+            "uuid",
+            "database-owner",
+            "database-app",
+            "database-migrations",
+            "proxy",
+            "local",
+            "external-file",
+          ])
+          .optional(),
+        default: z.string().max(210).optional(),
+        min: z.number().int().min(0).optional(),
+        max: z.number().int().positive().optional(),
+        group: runtimeKey.optional(),
+      }),
+    )
+    .optional(),
   proxy: z
     .strictObject({
       network: serviceName,
@@ -112,7 +145,13 @@ export function analyzeProject(text: string) {
   const bindings: Record<string, Record<string, string>> = {};
   const variables = new Map<
     string,
-    { name: string; secret: boolean; required: boolean; uses: string[]; input?: Parameters<typeof identifyInputs>[0][number]["input"] }
+    {
+      name: string;
+      secret: boolean;
+      required: boolean;
+      uses: string[];
+      input?: Parameters<typeof identifyInputs>[0][number]["input"];
+    }
   >();
   for (const [key, val] of Object.entries(services)) {
     const name = serviceName.parse(key);
@@ -267,7 +306,7 @@ export function analyzeProject(text: string) {
     tasks: [...jobs],
     plan,
     mounts,
-    variables: identifyInputs([...variables.values()],plan,{services},[...jobs]),
+    variables: identifyInputs([...variables.values()], plan, { services }, [...jobs]),
     bindings,
   };
 }

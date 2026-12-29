@@ -1,4 +1,4 @@
-﻿import { z } from "zod";
+import { z } from "zod";
 
 export const deploymentName = z.string().regex(/^[a-z][a-z0-9-]{1,30}[a-z0-9]$/);
 const image = z
@@ -93,4 +93,3 @@ export const privateHostname = z
   .toLowerCase()
   .max(180)
   .regex(/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:lan|home\.arpa|internal)$/);
-

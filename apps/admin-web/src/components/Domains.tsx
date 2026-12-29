@@ -1,4 +1,4 @@
-﻿import { Download, Globe2, Share2 } from "lucide-react";
+import { Download, Globe2, Share2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ApiError, api } from "../services/api";
 import { applicationResponse, dnsState } from "./domain-status";
@@ -30,6 +30,7 @@ type Inventory = {
   panel: Domain;
   domains: Domain[];
   address?: string;
+  tunnel?: string;
   authority?: PublicCert;
 };
 type Project = {
@@ -363,12 +364,13 @@ export function Domains({ csrf }: { csrf: string }) {
       )}
       <details className="ps-help">
         <summary>DNS e instalación del certificado CA</summary>
-        <h2>DNS del GL-MT3600BE</h2>
+        <h2>DNS de la red privada</h2>
         <p>
           En Red → DNS, abre el editor de hosts. Añade la línea y guarda los cambios. En Windows, instala
           la CA en Usuario actual → Entidades de certificación raíz de confianza. En otros dispositivos
           instala la CA en el almacén de confianza y verifica su huella.
         </p>
+        <h3>GL-MT3600BE · LAN</h3>
         {address && host && (
           <button type="button" onClick={() => void copy(address + " " + host)}>
             {copied === address + " " + host ? "Copiado" : "Copiar registro"}
@@ -378,6 +380,19 @@ export function Domains({ csrf }: { csrf: string }) {
           <code>
             {address} {host || "galeria.home.arpa"}
           </code>
+        )}
+        {inventory?.tunnel && (
+          <>
+            <h3>Brume 3 · WireGuard</h3>
+            <code>
+              {inventory.tunnel} {host || "galeria.home.arpa"}
+            </code>
+            {host && (
+              <button type="button" onClick={() => void copy(inventory.tunnel + " " + host)}>
+                {copied === inventory.tunnel + " " + host ? "Copiado" : "Copiar registro VPN"}
+              </button>
+            )}
+          </>
         )}
         <p>Si usas registros DNS, elige tipo A e indica el nombre completo y la IP del Samsung.</p>
         <h3>Confianza en otros dispositivos</h3>
@@ -446,6 +461,18 @@ export function Domains({ csrf }: { csrf: string }) {
             <button type="button" onClick={() => void copy(record.ip + " " + record.host)}>
               {copied === record.ip + " " + record.host ? "Copiado" : "Copiar registro DNS"}
             </button>
+            {inventory?.tunnel && (
+              <>
+                <code>
+                  {inventory.tunnel} {record.host}
+                </code>
+                <button type="button" onClick={() => void copy(inventory.tunnel + " " + record.host)}>
+                  {copied === inventory.tunnel + " " + record.host
+                    ? "Copiado"
+                    : "Copiar registro del Brume"}
+                </button>
+              </>
+            )}
             <button
               type="button"
               disabled={pending}
