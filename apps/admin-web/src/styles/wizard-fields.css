@@ -22,3 +22,27 @@
 :root[data-theme="light"] .project-wizard :is(.field-message, .mandatory) {
   color: #ac2525;
 }
+
+.compose-config .compose-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+  gap: 1rem;
+}
+.compose-fields label {
+  display: grid;
+  align-content: start;
+  gap: 0.35rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.compose-fields :is(input, select) {
+  width: 100%;
+  min-width: 0;
+}
+.compose-config details {
+  margin-block: 1rem;
+  overflow-wrap: anywhere;
+}
+.compose-config summary {
+  cursor: pointer;
+}

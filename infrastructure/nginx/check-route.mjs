@@ -1,4 +1,5 @@
-﻿import { readFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
+import { networkInterfaces } from "node:os";
 import { request } from "node:https";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -8,7 +9,12 @@ const pending = await readFile(join(base, "verify.next"), "utf8").catch((e) => {
   if (e.code !== "ENOENT") throw e;
 });
 if (pending) {
-  const { ip, host, fingerprint } = JSON.parse(pending);
+  const { ip: lan, host, fingerprint } = JSON.parse(pending);
+  const ip = Object.values(networkInterfaces())
+    .flat()
+    .some((a) => a?.address === lan)
+    ? lan
+    : (await readFile("/etc/private-server/wireguard.address", "utf8")).trim();
   const ca = await readFile(join(base, "authority.crt"));
   async function check() {
     return new Promise((resolve) => {

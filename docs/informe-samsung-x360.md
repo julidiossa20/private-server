@@ -103,3 +103,7 @@ El panel tiene un certificado válido hasta junio de 2027. Su CA y la de aplicac
 ## WireGuard directo del Samsung
 
 Se habilitó el arranque autónomo del perfil de Debian. El túnel recibió respuesta del Brume tras reiniciar su servicio. La ruta pública conservó la salida por Wi-Fi. Se verificó el acceso HTTPS desde la oficina por las dos direcciones y se registraron los resultados en [progreso](progreso.md). El reinicio completo documentado anteriormente fue previo al nuevo perfil.
+
+## Recuperación de la red de oficina
+
+El proxy valida la dirección LAN a través de archivos temporales preparados antes de la prueba de Nginx. Si falta la dirección, sus puertos se reservan en bucle local mientras el túnel mantiene el HTTPS privado. El perfil ps-brume y el temporizador están habilitados. Se observaron escuchas en 10.1.0.6 y 192.168.8.195, ruta interna por el túnel y ruta general por Wi-Fi. El temporizador terminó con éxito. Sigue pendiente observar un nuevo arranque y una reconexión con esta versión.

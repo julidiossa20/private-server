@@ -1,4 +1,4 @@
-﻿import {
+import {
   Archive,
   Download,
   KeyRound,
@@ -11,6 +11,7 @@
 } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { api } from "../services/api";
+import { ComposeVariables } from "./ComposeVariables";
 import { Empty } from "./Dashboard";
 import { DeploymentLog, type EventLine } from "./DeploymentLog";
 import { GithubReview } from "./GithubReview";
@@ -57,20 +58,6 @@ const actions = [
 export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: boolean }) {
   const [focus, setFocus] = useState("");
   const [tab, setTab] = useState("Resumen");
-  const [names, setNames] = useState<string[]>([]);
-  useEffect(() => {
-    setNames([]);
-    if (!focus || tab !== "Variables") return;
-    const controller = new AbortController();
-    void api<{ keys: string[] }>("/deployments/" + focus + "/variables", { signal: controller.signal })
-      .then((data) => {
-        if (!controller.signal.aborted) setNames(data.keys);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setNames(["Sin información disponible"]);
-      });
-    return () => controller.abort();
-  }, [focus, tab]);
   const [items, setItems] = useState<Deployment[]>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -521,7 +508,13 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
                   ))}
                 {tab === "Variables" &&
                   (item.native ? (
-                    <p>{names.join(", ") || "Sin variables guardadas"}</p>
+                    <ComposeVariables
+                      key={item.name}
+                      name={item.name}
+                      csrf={csrf}
+                      running={item.status === "running"}
+                      refresh={refresh}
+                    />
                   ) : (
                     <button type="button" onClick={() => setVariables(item.name)}>
                       Consultar variables

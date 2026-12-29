@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { createHash, randomUUID, X509Certificate } from "node:crypto";
-import { chmod, lstat, mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import express, { type ErrorRequestHandler } from "express";
@@ -36,7 +36,9 @@ import {
 } from "./domains.js";
 import { checkWriteAccess, ensureData, storageError, volumeOptions } from "./mounts.js";
 import {
+  changedSettings,
   expectedServices,
+  installedSettings,
   nativeRequest,
   projectOperation,
   recoverUpgrade,
@@ -104,6 +106,8 @@ function nativeAction(name: string, operation: Parameters<typeof projectOperatio
     reportEvent(name, line, progress),
   );
 }
+const settingsRevision = (spec: z.infer<typeof nativeRequest>) =>
+  createHash("sha256").update(JSON.stringify(spec)).digest("hex");
 let accepting = false;
 
 function directory(name: string) {
@@ -112,7 +116,7 @@ function directory(name: string) {
 async function publicationLinks() {
   const config = await readFile("/etc/private-server/nginx.conf", "utf8").catch(() => "");
   const links = new Map<number, string>();
-  for (const m of config.matchAll(/^\s*listen\s+(\d+\.\d+\.\d+\.\d+):(\d+)\s+ssl;/gm)) {
+  for (const m of config.matchAll(/^\s*(?:# )?listen\s+(\d+\.\d+\.\d+\.\d+):(\d+)\s+ssl;/gm)) {
     const port = Number(m[2]);
     if (m[1] && port > 1023) links.set(port, "https://" + m[1] + ":" + port + "/");
   }
@@ -350,6 +354,28 @@ export async function restorePersistent() {
   for (const name of names.filter((n) => deploymentName.safeParse(n).success)) {
     try {
       const item = await load(name).catch(() => undefined);
+      if (item?.native && item.operation === "variables") {
+        const dir = directory(name);
+        const pending = await readFile(join(dir, "variables.pending"), "utf8").catch((e) => {
+          if (e.code !== "ENOENT") throw e;
+        });
+        if (pending) {
+          const spec = nativeRequest.parse(JSON.parse(pending));
+          if (
+            spec.name !== name ||
+            spec.expectedUuid !== item.native.uuid ||
+            spec.folder !== item.native.folder ||
+            spec.source.commit !== item.source?.commit
+          )
+            throw Error(storageError);
+          await publish(name, "project.json", spec);
+          await nativeAction(name, "start");
+          await unlink(join(dir, "variables.pending"));
+          await publish(name, "state.json", { ...item, status: "running" });
+          await reportEvent(name, "Se recuperaron las variables anteriores tras una interrupción.");
+          continue;
+        }
+      }
       if (
         item?.native &&
         (await readFile(join(directory(name), "origins.pending"), "utf8").catch(() => undefined))
@@ -505,6 +531,69 @@ export function createRunner() {
     void renew().catch(() => console.error("No se pudo comprobar el vencimiento HTTPS"));
   setTimeout(scheduled, 90000).unref();
   setInterval(scheduled, 86400000).unref();
+  app.get("/deployments/:name/configuration", async (req, res) => {
+    const name = deploymentName.parse(req.params.name);
+    const item = await load(name);
+    if (!item?.native || item.status === "retired") return res.sendStatus(404);
+    const { spec, fields } = await installedSettings(directory(name), name);
+    res.set("Cache-Control", "no-store").json({ fields, revision: settingsRevision(spec) });
+  });
+  app.post("/deployments/:name/configuration", async (req, res) => {
+    const data = z
+      .strictObject({
+        revision: z.string().regex(/^[0-9a-f]{64}$/),
+        changes: runtimeValues,
+        confirmed: z.literal(true),
+      })
+      .safeParse(req.body);
+    if (!data.success || !Object.keys(data.data.changes).length)
+      return res.status(400).json({ error: "Escribe al menos un cambio válido." });
+    if (working.size || accepting)
+      return res.status(409).json({ error: "Espera a que termine la operación en curso." });
+    accepting = true;
+    try {
+      const name = deploymentName.parse(req.params.name);
+      const item = await load(name);
+      const dir = directory(name);
+      if (!item?.native || item.status !== "running")
+        return res.status(409).json({ error: "La aplicación debe estar en marcha." });
+      const installed = await installedSettings(dir, name);
+      const previous = installed.spec;
+      if (
+        previous.folder !== item.native.folder ||
+        previous.expectedUuid !== item.native.uuid ||
+        previous.source.commit !== item.source?.commit ||
+        settingsRevision(previous) !== data.data.revision
+      )
+        return res.status(409).json({ error: "Cambió la instalación. Recarga las variables." });
+      const updated = changedSettings(installed, data.data.changes);
+      item.operation = "variables";
+      void runOperation(
+        item,
+        async () => {
+          await publish(name, "variables.pending", previous);
+          try {
+            await publish(name, "project.json", updated);
+            await nativeAction(name, "start");
+            await unlink(join(dir, "variables.pending"));
+          } catch {
+            await publish(name, "project.json", previous);
+            await nativeAction(name, "start");
+            await unlink(join(dir, "variables.pending"));
+            throw Error("No se pudo aplicar la configuración. Se recuperó la anterior.");
+          }
+        },
+        "running",
+      );
+      return res.status(202).json({ name, status: "installing" });
+    } catch {
+      return res
+        .status(400)
+        .json({ error: "Revisa los valores, los campos gestionados y el almacenamiento." });
+    } finally {
+      accepting = false;
+    }
+  });
   app.get("/deployments/:name/variables", async (req, res) => {
     const id = deploymentName.parse(req.params.name);
     const item = await load(id);

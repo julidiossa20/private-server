@@ -20,7 +20,7 @@ if [[ -f $config/nginx.conf ]];then
 import pathlib, sys, re, ipaddress
 path,host,address,lan,vpn=sys.argv[1:]
 raw=pathlib.Path(path).read_text()
-names=[x for x in re.split(r"\bserver\s*\{",raw) if re.search(r"^\s*listen\s+[\d.]+:443\s+ssl;",x,re.M)]
+names=[x for x in re.split(r"\bserver\s*\{",raw) if re.search(r"^\s*(?:# )?listen\s+[\d.]+:443\s+ssl;",x,re.M)]
 if len(names)!=1 or not re.search(r"\bserver_name\s+"+re.escape(host)+r";",names[0]):
     sys.exit("Se conserva la identidad HTTPS. Revisa el host del panel.")
 panel=names[0]
@@ -49,8 +49,9 @@ for network in (lan, vpn):
 if address not in lan or lan.overlaps(vpn):
     raise SystemExit("Comprueba la dirección LAN y los límites de las redes.")
 PY
-ip -o -4 addr show | awk '{print $4}' | cut -d/ -f1 | grep -Fx "$ip" >/dev/null ||
-    fail 'La dirección LAN debe estar asignada localmente.'
+if ! ip -o -4 addr show | awk '{print $4}' | cut -d/ -f1 | grep -Fx "$ip" >/dev/null; then
+    [[ -s $config/wireguard.address && -f $config/nginx.conf ]] || fail 'La dirección LAN debe estar asignada localmente.'
+fi
 for item in "$bundle" "$node" "$certificate" "$key"; do [[ -f "$item" ]] || fail "Archivo ausente ($item)"; done
 [[ $("$node" -p 'process.versions.node.split(".")[0]') == 24 ]] || fail 'Usa Node 24 compatible y verificado.'
 "$node" --input-type=module -e 'import {DatabaseSync} from "node:sqlite"; new DatabaseSync(":memory:").prepare("SELECT 1").get()'
@@ -139,22 +140,22 @@ if [[ ! -e $authority.key && ! -e $authority.crt ]]; then
 fi
 test -s "$authority.key" && test -s "$authority.crt" || exit 1
 openssl verify -CAfile "$authority.crt" "$authority.crt"
-if [[ -s $config/wireguard.address ]];then
- install -m 0755 "$target/infrastructure/nginx/wireguard.sh" /usr/local/sbin/private-server-vpn
- /usr/local/sbin/private-server-vpn filter
- /usr/local/sbin/private-server-vpn
- install -d -m 0755 /etc/systemd/system/private-server-nginx.service.d
- printf '%s\n' '[Service]' 'ExecStartPre=/usr/local/sbin/private-server-vpn' >/etc/systemd/system/private-server-nginx.service.d/listen.conf
+if [[ -s $config/wireguard.address ]]; then
+    bash "$target/infrastructure/nginx/install-network.sh" "$ip"
 fi
-python3 - "$config/domains" <<'DOMAINS'
+python3 - "$config/domains" "$ip" <<'DOMAINS'
 import os,pathlib,sys,tempfile,re
 for path in pathlib.Path(sys.argv[1]).glob('*.conf'):
     if not path.is_file() or path.is_symlink():raise SystemExit("Ruta no administrada.")
     old=path.read_text()
     include="include /run/private-server-network/https-*.inc;"
-    if include in old:continue
-    updated,total=re.subn(r"(listen [\d.]+:443 ssl;)",r"\1\n "+include,old)
-    if total!=1: raise SystemExit("Entrada HTTPS no reconocida.")
+    if include in old and (not pathlib.Path("/etc/private-server/wireguard.address").is_file() or "lan-443.inc;" in old): continue
+    lan="listen "+sys.argv[2]+":443 ssl;"
+    if old.count(lan)!=1: raise SystemExit("Dirección de aplicación inesperada.")
+    updated=old if include in old else old.replace(lan,lan+"\n "+include)
+    if pathlib.Path("/etc/private-server/wireguard.address").is_file():
+        updated=updated.replace(lan,"# "+lan+"\n include /run/private-server-network/lan-443.inc;")
+    if updated.count(include)!=1: raise SystemExit("Entrada HTTPS no reconocida.")
     stat=path.stat()
     with tempfile.NamedTemporaryFile(dir=path.parent,mode="w",delete=False) as t:
         t.write(updated)
@@ -166,6 +167,9 @@ for path in pathlib.Path(sys.argv[1]).glob('*.conf'):
 DOMAINS
 generated=$(mktemp "$config/.nginx.XXXXXXXX")
 sed -e "s|@HOSTNAME@|$host|g" -e "s|@LAN_IP@|$ip|g" -e "s|@LAN_SUBNET@|$lan|g" -e "s|@VPN_SUBNET@|$vpn|g" "$target/infrastructure/nginx/nginx.conf.template" > "$generated"
+if [[ -s $config/wireguard.address ]]; then
+    sed -Ei "s|^( +)(listen [0-9.]+:([0-9]+) ssl;)$|\\1# \\2\\n\\1include /run/private-server-network/lan-\\3.inc;|" "$generated"
+fi
 nginx -t -q -c "$generated"
 chmod 0644 "$generated"
 if [[ -e $config/nginx.conf ]] && ! cmp -s "$config/nginx.conf" "$generated"; then
@@ -205,6 +209,9 @@ ln -s "$target" "$next/current"
 mv -Tf "$next/current" "$root/current"
 rmdir "$next"
 systemctl daemon-reload
+if [[ -s $config/wireguard.address ]]; then
+    systemctl start wg-quick@ps-brume.service private-server-network.timer
+fi
 systemctl enable private-server-api.service private-server-nginx.service private-server-executor.service
 systemctl restart private-server-api.service private-server-executor.service
 if systemctl is-active --quiet private-server-nginx.service; then

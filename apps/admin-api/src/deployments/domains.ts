@@ -128,6 +128,9 @@ export async function issueDomain(host: string, project: string, port: number, p
   )
     throw Error();
   const { ip, lan, upstream } = route;
+  const listener = (await sitePolicy())?.tunnel
+    ? `# listen ${ip}:443 ssl;\n include /run/private-server-network/lan-443.inc;`
+    : `listen ${ip}:443 ssl;`;
   const path = join(base, host);
   const file = path + ".conf";
   const current = await read(file).catch(() => "");
@@ -182,7 +185,7 @@ export async function issueDomain(host: string, project: string, port: number, p
   await run(["verify", "-CAfile", ca + ".crt", "-verify_hostname", host, pub]);
   const conf = `# ${project}
 server {
- listen ${ip}:443 ssl;
+ ${listener}
  include /run/private-server-network/https-*.inc;
  server_name ${host};
  if ($host != ${host}) { return 421; }

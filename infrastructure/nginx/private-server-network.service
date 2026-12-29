@@ -1,0 +1,7 @@
+[Unit]
+Description=Refresh private HTTPS listeners on address changes
+After=network.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/private-server-vpn refresh

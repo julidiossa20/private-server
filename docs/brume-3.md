@@ -103,3 +103,11 @@ Nginx sirve HTTPS en la IP de oficina y agrega el listener del túnel cuando apa
 | ps-automatic.home.arpa | 10.1.0.6 | 192.168.8.195 |
 
 El administrador gestiona ambos routers. Se consultó cada resolutor directamente. Para clientes de fuera de la oficina usa el DNS del Brume y la CA correspondiente al nombre solicitado.
+
+### Recuperación del perfil ps-brume
+
+En el Samsung, el instalador detecta /etc/private-server/wireguard.address. El perfil ps-brume.conf se conserva en /etc/wireguard con propietario root y modo 600. En una recuperación deposita el perfil privado por el canal protegido del operador. El instalador de red (infrastructure/nginx/install-network.sh) verifica la dirección /32 y el prefijo dividido, instala las reglas y prepara las escuchas antes de validar Nginx. El temporizador private-server-network.timer reconcilia cambios de dirección cada 30 segundos. Si se pierde el túnel, usa la LAN y consulta el último resultado del servicio privado de red y la unidad wg-quick@ps-brume. Nunca copies un perfil al repositorio.
+
+| Aplicación | Resolutor de oficina | Resolutor del Brume |
+|---|---|---|
+| ps-cierre.home.arpa | 192.168.8.195 | 10.1.0.6 |

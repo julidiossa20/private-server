@@ -119,6 +119,61 @@ async function verify(spec: Spec, installed?: string) {
     throw Error("Falta autorización para esta revisión y proyecto.");
   return { policy, source: join(revision, "source"), project: undefined };
 }
+
+export async function installedSettings(dir: string, name: string) {
+  const spec = nativeRequest.parse(JSON.parse(await readFile(join(dir, "project.json"), "utf8")));
+  if (spec.name !== name || !spec.digest) throw Error("Falta el contrato de esta revisión.");
+  const { project } = await verify(spec, dir);
+  if (!project) throw Error("Falta el contrato Compose.");
+  const fields = project.variables.map((v) => {
+    const value = spec.values[v.name];
+    const managed =
+      !!v.input?.automatic ||
+      v.name === project.origins ||
+      v.name === project.plan.postgres?.connection ||
+      v.name === project.plan.proxy?.key ||
+      v.name === project.plan.proxy?.gateway ||
+      project.tasks.some((task) => v.uses.includes(task));
+    const secret =
+      v.secret ||
+      v.input?.kind === "secret" ||
+      v.input?.kind === "password" ||
+      /PASS|PRIVATE|AUTH|SIGNING|CREDENTIAL/i.test(v.name);
+    return {
+      name: v.name,
+      secret,
+      managed,
+      required: v.required,
+      configured: Boolean(value),
+      uses: v.uses,
+      value: secret || managed ? undefined : value,
+      kind: v.input?.kind,
+      help: v.input?.help,
+      options: v.input?.options,
+    };
+  });
+  return { spec, project, fields };
+}
+export function changedSettings(
+  { spec, project, fields }: Awaited<ReturnType<typeof installedSettings>>,
+  patch: Record<string, string>,
+) {
+  const values = { ...spec.values };
+  for (const [name, v] of Object.entries(patch)) {
+    const f = fields.find((f) => f.name === name);
+    if (!f || f.managed || !v.trim() || v.includes("@secret:"))
+      throw Error("Variable protegida o sin valor permitido.");
+    values[name] = v;
+  }
+  const issues = inputIssues(project.variables, patch, true);
+  if (
+    Object.keys(issues).length ||
+    project.variables.some((v) => v.required && !v.input?.automatic && !values[v.name])
+  )
+    throw Error("Revisa las variables obligatorias y sus formatos.");
+  return nativeRequest.parse({ ...spec, values });
+}
+
 export async function projectOperation(
   dir: string,
   operation: z.infer<typeof lifecycle>["operation"] | "install" | "restore" | "detach",
