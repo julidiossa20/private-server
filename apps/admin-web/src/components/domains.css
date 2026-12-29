@@ -1,4 +1,4 @@
-﻿.domains {
+.domains {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
   gap: 18px;
@@ -217,4 +217,64 @@
   .release-list .toolbar {
     flex-wrap: wrap;
   }
+}
+.domains {
+  align-items: start;
+}
+.domains .domain-list {
+  padding: 0.75rem;
+}
+.domains .domain-line {
+  padding: 0.68rem 0.7rem;
+  align-items: center;
+}
+.domains .route-fact,
+.domains .domain-issuer {
+  border: 1px solid var(--border);
+  border-radius: 0.7rem;
+  padding: 0.85rem;
+  min-width: 0;
+}
+.domains .network-pairs {
+  display: grid;
+  gap: 0.7rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16.8rem), 1fr));
+  margin-block: 0.75rem;
+}
+.domains .route-fact {
+  display: grid;
+  align-content: start;
+  gap: 0.55rem;
+  overflow-wrap: anywhere;
+}
+.domains .route-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.42rem;
+  flex-wrap: wrap;
+}
+.domains .route-fact button {
+  font-size: 0.77rem;
+  padding: 0.42rem 0.6rem;
+}
+.domains progress {
+  width: 100%;
+  height: 0.55rem;
+  border-radius: 0.6rem;
+  accent-color: #58d4a9;
+  overflow: hidden;
+}
+.domains progress::-webkit-progress-value {
+  background: #79dfbd;
+}
+.domains .domain-issuer {
+  margin-top: 1rem;
+}
+.domains .domain-issuer h3 {
+  margin-top: 0.1rem;
+}
+.domains .domain-line strong,
+.domains .route-fact strong {
+  overflow-wrap: anywhere;
 }

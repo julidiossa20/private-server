@@ -22,6 +22,8 @@ export function ComposeVariables({ name, csrf, running, refresh }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [reset, setReset] = useState<string[]>([]);
+  const [serial, setSerial] = useState(0);
   const path = "/deployments/" + name + "/configuration";
   useEffect(() => {
     const controller = new AbortController();
@@ -38,20 +40,34 @@ export function ComposeVariables({ name, csrf, running, refresh }: Props) {
           setError("No se pudo leer el Compose instalado. Comprueba el montaje y la revisión.");
       });
     return () => controller.abort();
-  }, [path, running]);
+  }, [path, running, serial]);
+  const remove = reset.filter((key) =>
+    data?.fields.some((f) => f.name === key && f.configured && !f.managed && !f.required),
+  );
   const changes = Object.fromEntries(
     Object.entries(draft).filter(
-      ([key, value]) => value.trim() && value !== data?.fields.find((f) => f.name === key)?.value,
+      ([key, value]) =>
+        !remove.includes(key) &&
+        value.trim() &&
+        value !== data?.fields.find((f) => f.name === key)?.value,
     ),
   );
+  const count = Object.keys(changes).length + remove.length;
+  function setValue(key: string, value: string) {
+    setDraft((old) => ({ ...old, [key]: value }));
+    setReset((old) => old.filter((k) => k !== key));
+    setError("");
+    setNotice("");
+  }
   async function save(e: FormEvent) {
     e.preventDefault();
-    if (!data || busy || !running || !Object.keys(changes).length) return;
+    if (!data || busy || !running || !count) return;
     if (
       !confirm(
         "Aplicar los cambios a " +
           name +
-          " y recrear los servicios afectados. Puede haber una interrupción breve. ¿Continuar?",
+          (remove.length ? ". Se retirarán " + remove.join(", ") + ". Se van a recrear" : " y recrear") +
+          " los servicios afectados. Puede haber una interrupción breve. ¿Continuar?",
       )
     )
       return;
@@ -62,9 +78,11 @@ export function ComposeVariables({ name, csrf, running, refresh }: Props) {
       await api(path, {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
-        body: JSON.stringify({ revision: data.revision, changes, confirmed: true }),
+        body: JSON.stringify({ revision: data.revision, changes, remove, confirmed: true }),
       });
       setDraft({});
+      setReset([]);
+      setSerial((n) => n + 1);
       setData(undefined);
       setNotice("Cambios enviados. Consulta el resultado en Historial.");
       await refresh();
@@ -76,81 +94,170 @@ export function ComposeVariables({ name, csrf, running, refresh }: Props) {
   }
   return (
     <form className="compose-config" autoComplete="off" onSubmit={(e) => void save(e)}>
-      <p>
-        Variables del Compose instalado. Los secretos se pueden sustituir. Deja en blanco lo que quieras
-        conservar.
-      </p>
       {error && <p role="alert">{error}</p>}
       {notice && <p role="status">{notice}</p>}
-      {!running && <p>La edición se habilita cuando la aplicación está en marcha.</p>}
-      {data && (
-        <>
-          <div className="compose-fields">
-            {data.fields
-              .filter((v) => !v.managed)
-              .map((v) => {
-                const current = draft[v.name] ?? v.value ?? "";
-                const options = v.kind === "flag" ? ["0", "1"] : v.options;
-                return (
-                  <label key={v.name} htmlFor={"configured-" + v.name}>
-                    <b>{v.name}</b>
-                    <small>
-                      {v.uses.join(", ")} ·{" "}
-                      {v.configured ? "Configurada" : v.required ? "Obligatoria" : "Valor de Compose"}
-                      {v.secret ? " · Secreto" : ""}
-                    </small>
-                    {options ? (
-                      <select
-                        id={"configured-" + v.name}
-                        value={current}
-                        disabled={busy || !running}
-                        onChange={(e) => setDraft({ ...draft, [v.name]: e.target.value })}
-                      >
-                        <option value="">Conservar valor de Compose</option>
-                        {options.map((v) => (
-                          <option key={v} value={v}>
-                            {v === "1" ? "Activado (1)" : v === "0" ? "Desactivado (0)" : v}
-                          </option>
-                        ))}
-                      </select>
-                    ) : (
-                      <input
-                        id={"configured-" + v.name}
-                        name={v.name}
-                        type={v.secret ? "password" : v.kind === "email" ? "email" : "text"}
-                        disabled={busy || !running}
-                        autoComplete={v.secret ? "new-password" : "off"}
-                        placeholder={v.configured && v.secret ? "•••••••• · Guardada" : "Sin cambios"}
-                        maxLength={v.kind === "password" ? 128 : 2048}
-                        minLength={v.kind === "password" ? 12 : undefined}
-                        value={current}
-                        onChange={(e) => setDraft({ ...draft, [v.name]: e.target.value })}
-                      />
-                    )}
-                    {v.help && <small>{v.help}</small>}
-                  </label>
-                );
-              })}
-          </div>
-          <details>
-            <summary>Variables administradas por el servidor</summary>
-            {data.fields
-              .filter((v) => v.managed)
-              .map((v) => (
-                <p key={v.name}>
-                  {v.name} · {v.configured ? "Configurada" : "Gestionada por el contrato"}
-                </p>
-              ))}
-          </details>
-          <p>
-            Las credenciales iniciales de una aplicación no sustituyen por sí solas a las cuentas de su
-            base de datos.
-          </p>
-          <button type="submit" disabled={!running || busy || !Object.keys(changes).length}>
-            Guardar y aplicar
-          </button>
-        </>
-      )}
+      {!running && <p>La edición estará disponible cuando la aplicación esté en marcha.</p>}
+      {data &&
+        (() => {
+          const editable = data.fields.filter((f) => !f.managed);
+          const main = editable.filter((v) => v.required || v.kind === "password" || v.kind === "email");
+          const extra = editable.filter((v) => !main.includes(v));
+          const render = (v: Variable) => {
+            const current = draft[v.name] ?? v.value ?? "";
+            const removing = remove.includes(v.name);
+            const options = v.kind === "flag" ? ["0", "1"] : v.options;
+            const edited = Object.hasOwn(draft, v.name);
+            const id = "configured-" + v.name;
+            const disabled = busy || !running;
+            const password = v.secret && (v.kind === "password" || /PASSWORD$/.test(v.name));
+            return (
+              <div key={v.name} className="setting-item">
+                <label htmlFor={id}>
+                  {v.kind === "email" || v.kind === "password"
+                    ? v.kind === "email"
+                      ? "Correo del administrador"
+                      : "Contraseña de recuperación"
+                    : v.name}
+                </label>
+                <small>
+                  {v.kind === "email" || v.kind === "password" ? v.name + " · " : ""}
+                  {v.required ? "Obligatoria" : "Opcional"} · {v.uses.join(", ")}
+                </small>
+                <span className="setting-badge">
+                  {removing
+                    ? "Se retirará"
+                    : changes[v.name]
+                      ? "Nuevo valor"
+                      : v.configured
+                        ? "Configurada"
+                        : "Valor de Compose"}
+                </span>
+                {!removing && (!v.secret || !v.configured || edited) ? (
+                  options ? (
+                    <select
+                      id={id}
+                      disabled={disabled}
+                      value={current}
+                      onChange={(e) => setValue(v.name, e.target.value)}
+                    >
+                      <option value="">Conservar valor actual</option>
+                      {options.map((x) => (
+                        <option key={x} value={x}>
+                          {x === "1" ? "Activado (1)" : x === "0" ? "Desactivado (0)" : x}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      id={id}
+                      name={v.name}
+                      type={v.secret ? "password" : v.kind === "email" ? "email" : "text"}
+                      autoComplete={v.secret ? "new-password" : "off"}
+                      placeholder="Sin cambios"
+                      maxLength={password ? 128 : 2048}
+                      minLength={password ? 12 : undefined}
+                      disabled={disabled}
+                      value={current}
+                      onChange={(e) => setValue(v.name, e.target.value)}
+                    />
+                  )
+                ) : (
+                  <span>{removing ? "Se usará el valor predeterminado de Compose." : "••••••••"}</span>
+                )}
+                {v.help && <small>{v.help}</small>}
+                <div className="setting-actions">
+                  {v.secret && v.configured && !edited && !removing && (
+                    <button
+                      type="button"
+                      className="secondary"
+                      disabled={disabled}
+                      onClick={() => setValue(v.name, "")}
+                    >
+                      {password ? "Sustituir contraseña" : "Sustituir secreto"}
+                    </button>
+                  )}
+                  {(password || v.kind === "secret") && !removing && (
+                    <button
+                      type="button"
+                      className="secondary"
+                      disabled={disabled}
+                      onClick={() =>
+                        setValue(
+                          v.name,
+                          Array.from(crypto.getRandomValues(new Uint8Array(24)), (x) =>
+                            x.toString(16).padStart(2, "0"),
+                          ).join("") + "Az9!",
+                        )
+                      }
+                    >
+                      Generar
+                    </button>
+                  )}
+                  {v.configured && !v.required && !removing && (
+                    <button
+                      type="button"
+                      className="secondary"
+                      disabled={disabled}
+                      onClick={() => setReset((cur) => cur.concat(v.name))}
+                    >
+                      {password ? "Retirar contraseña" : "Retirar variable"}
+                    </button>
+                  )}
+                  {(edited || removing) && (
+                    <button
+                      type="button"
+                      disabled={disabled}
+                      className="secondary"
+                      onClick={() => {
+                        setReset((cur) => cur.filter((x) => x !== v.name));
+                        setDraft(
+                          Object.fromEntries(Object.entries(draft).filter(([k]) => k !== v.name)),
+                        );
+                      }}
+                    >
+                      Conservar actual
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          };
+          return (
+            <>
+              {main.length > 0 && (
+                <>
+                  <h3>Configuración de administración y acceso</h3>
+                  {main.map(render)}
+                </>
+              )}
+              {extra.length > 0 && (
+                <details>
+                  <summary>Configuración avanzada · {extra.length}</summary>
+                  {extra.map(render)}
+                </details>
+              )}
+              <details>
+                <summary>Variables administradas automáticamente</summary>
+                {data.fields
+                  .filter((v) => v.managed)
+                  .map((v) => (
+                    <p key={v.name}>
+                      {v.name} · {v.configured ? "Configurada" : "Gestionada por el contrato"}
+                    </p>
+                  ))}
+              </details>
+              <small>
+                Los secretos no se muestran. Retirar las credenciales de inicialización no borra cuentas
+                ni cambia sus contraseñas en la base de datos.
+              </small>
+              <div>
+                <button type="submit" disabled={!running || busy || !count}>
+                  Guardar y aplicar
+                </button>
+              </div>
+            </>
+          );
+        })()}
     </form>
   );
 }

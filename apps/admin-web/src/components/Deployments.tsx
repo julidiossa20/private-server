@@ -39,6 +39,7 @@ type Deployment = {
 };
 type Action = "start" | "stop" | "restart" | "update" | "retire";
 const statusNames: Record<string, string> = {
+  "failed-restored": "Fallida · configuración recuperada",
   installing: "En curso",
   running: "En marcha",
   stopped: "Detenido",
@@ -508,13 +509,23 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
                   ))}
                 {tab === "Variables" &&
                   (item.native ? (
-                    <ComposeVariables
-                      key={item.name}
-                      name={item.name}
-                      csrf={csrf}
-                      running={item.status === "running"}
-                      refresh={refresh}
-                    />
+                    <>
+                      {item.operation === "variables" &&
+                        item.status === "running" &&
+                        item.history?.at(-1)?.status === "failed-restored" && (
+                          <div role="status" className="settings-recovered">
+                            <b>No se aplicaron los nuevos cambios</b>
+                            <p>Se recuperó la configuración anterior. {item.name} sigue en marcha.</p>
+                          </div>
+                        )}
+                      <ComposeVariables
+                        key={item.name}
+                        name={item.name}
+                        csrf={csrf}
+                        running={item.status === "running"}
+                        refresh={refresh}
+                      />
+                    </>
                   ) : (
                     <button type="button" onClick={() => setVariables(item.name)}>
                       Consultar variables

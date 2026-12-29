@@ -122,14 +122,17 @@ async function verify(spec: Spec, installed?: string) {
 
 export async function installedSettings(dir: string, name: string) {
   const spec = nativeRequest.parse(JSON.parse(await readFile(join(dir, "project.json"), "utf8")));
-  if (spec.name !== name || !spec.digest) throw Error("Falta el contrato de esta revisión.");
-  const { project } = await verify(spec, dir);
-  if (!project) throw Error("Falta el contrato Compose.");
+  if (spec.name !== name) throw Error("No coincide el proyecto instalado.");
+  const { project: checked, policy, source } = await verify(spec, dir);
+  // A legacy approval fixes service overrides and generated inputs. Never infer new write access.
+  const legacy = new Set([...policy.generated, ...Object.keys(policy.defaults)]);
+  const project = checked ?? analyzeProject(await readFile(join(source, spec.source.file), "utf8"));
   const fields = project.variables.map((v) => {
     const value = spec.values[v.name];
     const managed =
+      (!checked && (!Object.hasOwn(spec.values, v.name) || legacy.has(v.name))) ||
       !!v.input?.automatic ||
-      v.name === project.origins ||
+      v.name === checked?.origins ||
       v.name === project.plan.postgres?.connection ||
       v.name === project.plan.proxy?.key ||
       v.name === project.plan.proxy?.gateway ||
@@ -146,7 +149,7 @@ export async function installedSettings(dir: string, name: string) {
       required: v.required,
       configured: Boolean(value),
       uses: v.uses,
-      value: secret || managed ? undefined : value,
+      value: secret || managed || value?.includes("@secret:") ? undefined : value,
       kind: v.input?.kind,
       help: v.input?.help,
       options: v.input?.options,
@@ -157,6 +160,7 @@ export async function installedSettings(dir: string, name: string) {
 export function changedSettings(
   { spec, project, fields }: Awaited<ReturnType<typeof installedSettings>>,
   patch: Record<string, string>,
+  remove: string[] = [],
 ) {
   const values = { ...spec.values };
   for (const [name, v] of Object.entries(patch)) {
@@ -164,6 +168,12 @@ export function changedSettings(
     if (!f || f.managed || !v.trim() || v.includes("@secret:"))
       throw Error("Variable protegida o sin valor permitido.");
     values[name] = v;
+  }
+  for (const key of remove) {
+    const field = fields.find((v) => v.name === key);
+    if (!field || field.managed || field.required || Object.hasOwn(patch, key) || !field.configured)
+      throw Error("Solo se pueden retirar valores opcionales configurados y editables.");
+    delete values[key];
   }
   const issues = inputIssues(project.variables, patch, true);
   if (

@@ -16,6 +16,7 @@ import {
   type NewDeployment,
   newDeployment,
   repositorySource,
+  runtimeKey,
   runtimeValues,
   service,
   serviceName,
@@ -80,6 +81,7 @@ const storedSchema = z.strictObject({
   durationMs: z.number().nullable(),
 });
 type Deployment = z.infer<typeof storedSchema>;
+class RestoredSettings extends Error {}
 const working = new Set<string>();
 async function reportEvent(name: string, message: string, progress?: { done: number; total: number }) {
   const rows = await readFile(join(directory(name), "events.json"), "utf8")
@@ -252,7 +254,7 @@ function compose(name: string, args: string[]) {
   ]);
 }
 
-function appendEvent(item: Deployment, status: Deployment["status"]) {
+function appendEvent(item: Deployment, status: Deployment["status"] | "failed-restored") {
   return [
     ...(item.history ?? []),
     { at: new Date().toISOString(), operation: item.operation, status },
@@ -300,8 +302,10 @@ async function runOperation(
       safeLines,
     );
     const cause = reason instanceof Error ? reason.message : "";
-    const hint =
-      details.code === "ENOENT"
+    const restored = reason instanceof RestoredSettings;
+    const hint = restored
+      ? cause
+      : details.code === "ENOENT"
         ? "No se encontró la revisión o su configuración persistente. Si no se crearon servicios, vuelve a intentar la instalación o retira el registro."
         : details.code === "EEXIST"
           ? "La carpeta o el archivo ya existe. Se conservaron los datos anteriores."
@@ -311,10 +315,11 @@ async function runOperation(
             ? cause.split("\n")[0]?.slice(0, 200)
             : "Consulta el último paso y comprueba el disco y los servicios.";
     await reportEvent(item.name, "Error · " + item.operation + " · " + hint).catch(() => undefined);
-    item.history = appendEvent(item, "failed");
+    item.history = appendEvent(item, restored ? "failed-restored" : "failed");
     await publish(item.name, "state.json", {
       ...item,
-      status: cause.startsWith("El proyecto no superó la actualización") ? "running" : "failed",
+      status:
+        restored || cause.startsWith("El proyecto no superó la actualización") ? "running" : "failed",
       durationMs: Date.now() - started,
     }).catch(() => undefined);
     console.error("Operación de despliegue fallida", item.name, item.operation);
@@ -371,7 +376,11 @@ export async function restorePersistent() {
           await publish(name, "project.json", spec);
           await nativeAction(name, "start");
           await unlink(join(dir, "variables.pending"));
-          await publish(name, "state.json", { ...item, status: "running" });
+          await publish(name, "state.json", {
+            ...item,
+            history: appendEvent(item, "failed-restored"),
+            status: "running",
+          });
           await reportEvent(name, "Se recuperaron las variables anteriores tras una interrupción.");
           continue;
         }
@@ -543,10 +552,11 @@ export function createRunner() {
       .strictObject({
         revision: z.string().regex(/^[0-9a-f]{64}$/),
         changes: runtimeValues,
+        remove: z.array(runtimeKey).max(48).default([]),
         confirmed: z.literal(true),
       })
       .safeParse(req.body);
-    if (!data.success || !Object.keys(data.data.changes).length)
+    if (!data.success || (!Object.keys(data.data.changes).length && !data.data.remove.length))
       return res.status(400).json({ error: "Escribe al menos un cambio válido." });
     if (working.size || accepting)
       return res.status(409).json({ error: "Espera a que termine la operación en curso." });
@@ -566,7 +576,7 @@ export function createRunner() {
         settingsRevision(previous) !== data.data.revision
       )
         return res.status(409).json({ error: "Cambió la instalación. Recarga las variables." });
-      const updated = changedSettings(installed, data.data.changes);
+      const updated = changedSettings(installed, data.data.changes, data.data.remove);
       item.operation = "variables";
       void runOperation(
         item,
@@ -580,7 +590,9 @@ export function createRunner() {
             await publish(name, "project.json", previous);
             await nativeAction(name, "start");
             await unlink(join(dir, "variables.pending"));
-            throw Error("No se pudo aplicar la configuración. Se recuperó la anterior.");
+            throw new RestoredSettings(
+              "No se aplicaron los cambios. La configuración anterior volvió a funcionar.",
+            );
           }
         },
         "running",
@@ -614,13 +626,21 @@ export function createRunner() {
     const authority = await certificateAuthority().catch(() => undefined);
     const domains = await installedDomains();
     const panel = new X509Certificate(await readFile("/etc/private-server/tls/server.crt"));
+    const panelAuthority = await readFile("/etc/private-server/tls/panel-root.crt")
+      .then((bytes) => {
+        const root = new X509Certificate(bytes);
+        if (!root.ca || !panel.verify(root.publicKey)) return;
+        return describe(root);
+      })
+      .catch(() => undefined);
     return res.json({
       domains,
       address,
       tunnel: network?.tunnel,
       authority,
       history: await domainHistory(),
-      panel: { host: "private-server.lan", ...describe(panel) },
+      panelAuthority,
+      panel: { host: "private-server.lan", ip: network?.ip, ...describe(panel) },
     });
   });
   app.post("/deployments/domains/publish", async (req, res) => {

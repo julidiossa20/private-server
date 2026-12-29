@@ -46,3 +46,45 @@
 .compose-config summary {
   cursor: pointer;
 }
+.compose-config .setting-item,
+.compose-config details,
+.settings-recovered {
+  padding: 1rem;
+  border-radius: 0.7rem;
+  border: 1px solid var(--border, #475a55);
+  margin-block: 0.65rem;
+}
+.compose-config .setting-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.3rem 0.6rem;
+  overflow-wrap: anywhere;
+  align-items: center;
+}
+.setting-item :is(input, select, small, .setting-actions) {
+  grid-column: 1 / -1;
+}
+.setting-item .setting-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+.setting-item .setting-badge {
+  grid-column: 2;
+  grid-row: 1;
+  font-size: 0.8rem;
+}
+.settings-recovered {
+  background: #e2a63218;
+  border-left: 3px solid #d59a33;
+}
+.settings-recovered p {
+  margin: 0.35rem 0 0;
+}
+@media (max-width: 600px) {
+  .compose-config .setting-item {
+    display: flex;
+    align-items: stretch;
+    flex-direction: column;
+  }
+}

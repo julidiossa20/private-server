@@ -1,4 +1,4 @@
-﻿import { request } from "node:http";
+import { request } from "node:http";
 import type { DatabaseSync } from "node:sqlite";
 import type { Request, Response } from "express";
 import { record } from "../database.js";
@@ -77,7 +77,13 @@ export function runnerProxy(
       method: req.method,
       headers: { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) },
       timeout:
-        req.path === "/domains/publish" ? 415000 : req.path === "/storage/inventory" ? 26000 : 5000,
+        req.path === "/domains/inventory"
+          ? 20000
+          : req.path === "/domains/publish"
+            ? 415000
+            : req.path === "/storage/inventory"
+              ? 26000
+              : 5000,
     });
     call.on("response", (reply) => {
       const status = reply.statusCode ?? 502;

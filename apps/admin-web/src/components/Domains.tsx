@@ -1,7 +1,7 @@
 import { Download, Globe2, Share2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ApiError, api } from "../services/api";
-import { applicationResponse, dnsState } from "./domain-status";
+import { applicationResponse } from "./domain-status";
 import { Status } from "./Inventory";
 import "./domains.css";
 
@@ -17,10 +17,17 @@ type PublicCert = {
   san: string;
   serial: string;
 };
+type NetworkReport = {
+  ip: string;
+  http?: number | null;
+  dns: "ok" | "mismatch" | "unknown";
+  addresses?: string[];
+};
 type Domain = PublicCert & {
+  office?: NetworkReport;
+  wireguard?: NetworkReport;
   host: string;
   http?: number | null;
-  dns?: string;
   project: string;
   ip: string;
   expiry: string;
@@ -28,6 +35,7 @@ type Domain = PublicCert & {
 type Inventory = {
   history: { at: string; action: string; host: string; project: string }[];
   panel: Domain;
+  panelAuthority?: PublicCert;
   domains: Domain[];
   address?: string;
   tunnel?: string;
@@ -77,10 +85,77 @@ function Certificate({ cert, name, label }: { cert: PublicCert; name: string; la
   );
 }
 
-function ClientAccess({ record, network }: { record: Domain; network: "LAN" | "WireGuard" }) {
-  const id = ["access-check", network, record.host, record.ip, record.project, record.fingerprint].join(
-    "|",
+function dnsSummary(d: Domain) {
+  const states = [d.office, d.wireguard].filter((v) => v !== undefined);
+  if (states.some((v) => v.dns === "mismatch")) return "Revisar IP";
+  if (states.length && states.every((v) => v.dns === "ok")) return "Correcto";
+  return states.some((v) => v.dns === "ok") ? "Parcial" : "Pendiente";
+}
+function Connections({
+  record,
+  copy,
+  copied,
+}: {
+  record: Domain;
+  copy: (s: string) => Promise<void>;
+  copied: string;
+}) {
+  return (
+    <div className="network-pairs">
+      {(["LAN", "WireGuard"] as const).map((network) => {
+        const check = network === "LAN" ? record.office : record.wireguard;
+        const line = check?.ip + " " + record.host;
+        return (
+          <section
+            className="route-fact"
+            key={network + record.host + record.fingerprint + (check?.ip ?? "")}
+          >
+            <div className="route-top">
+              <strong>{network === "LAN" ? "Oficina · LAN" : "Brume 3 · WireGuard"}</strong>
+              {check && (
+                <button
+                  type="button"
+                  onClick={() => void copy(line)}
+                  title={"Copiar registro A para " + network}
+                >
+                  {copied === line ? "Copiado" : "Copiar registro A"}
+                </button>
+              )}
+            </div>
+            <code>
+              {check?.ip ?? "Sin dirección configurada"} {record.host}
+            </code>
+            <div className="route-top">
+              <Status state={check?.dns === "ok" ? "running" : "waiting"}>
+                {check?.dns === "ok"
+                  ? "DNS correcto"
+                  : check?.dns === "mismatch"
+                    ? "DNS distinto"
+                    : "DNS pendiente"}
+              </Status>
+              <Status state={check?.http ? "running" : "waiting"}>
+                {check?.http ? "HTTPS válido" : "HTTPS sin verificar"}
+              </Status>
+            </div>
+            <small>{applicationResponse(check?.http)}</small>
+            {check?.dns === "mismatch" && <p>Respuesta DNS: {check.addresses?.join(", ")}</p>}
+            <ClientAccess record={record} network={network} />
+          </section>
+        );
+      })}
+    </div>
   );
+}
+
+function ClientAccess({ record, network }: { record: Domain; network: "LAN" | "WireGuard" }) {
+  const id = [
+    "access-check",
+    network,
+    record.host,
+    network === "LAN" ? record.office?.ip : record.wireguard?.ip,
+    record.project,
+    record.fingerprint,
+  ].join("|");
   const [at, setAt] = useState(() => {
     try {
       return Number(localStorage.getItem(id)) || 0;
@@ -155,14 +230,6 @@ export function Domains({ csrf }: { csrf: string }) {
         ? current
         : (data.domains[0]?.host ?? data.panel.host),
     );
-    void Promise.all(
-      [data.panel, ...data.domains].map(async (d) => {
-        const result = await api<{ addresses: string[] }>("/domains/dns/" + d.host).catch(
-          () => undefined,
-        );
-        d.dns = dnsState(result?.addresses, d.ip ?? data.address ?? "");
-      }),
-    ).then(() => setInventory((old) => (old === data ? { ...data } : old)));
     setProjects(items.filter((x) => x.status !== "retired"));
   }
   useEffect(() => {
@@ -270,26 +337,11 @@ export function Domains({ csrf }: { csrf: string }) {
                       ? "Quedan " + d.days + " días"
                       : "Vigente"}
               </Status>
-              <Status state={d.dns?.startsWith("Resuelve") ? "running" : "waiting"}>
-                {d.dns?.startsWith("Resuelve")
-                  ? "Correcto"
-                  : d.dns?.includes("distinta")
-                    ? "Dirección distinta"
-                    : "Pendiente"}
+              <Status state={dnsSummary(d) === "Correcto" ? "running" : "waiting"}>
+                {dnsSummary(d)}
               </Status>
             </button>
           ))}
-        {inventory?.panel && selected === inventory.panel.host && (
-          <details>
-            <summary>Certificado del panel · Administración</summary>
-            <CertInfo cert={inventory.panel} />
-            <Certificate
-              cert={inventory.panel}
-              name={inventory.panel.host}
-              label="certificado del panel"
-            />
-          </details>
-        )}
         {!inventory && error.message && <p role="alert">{error.message}</p>}
       </section>
       {assigning && (
@@ -429,7 +481,6 @@ export function Domains({ csrf }: { csrf: string }) {
               <summary>Detalles técnicos y huella</summary>
               <CertInfo cert={record} />
             </details>
-            <Certificate name={record.host} label="certificado del dominio" cert={record} />
             <h3>Acceso</h3>
             <p>
               Aplicación ·{" "}
@@ -437,42 +488,14 @@ export function Domains({ csrf }: { csrf: string }) {
                 ? "En marcha"
                 : "Revisar"}
             </p>
-            <p>Respuesta de la aplicación · {applicationResponse(record.http)}</p>
-            <p>
-              Nginx ·{" "}
-              {record.http
-                ? "Respuesta del servidor recibida"
-                : "Configuración registrada · sin respuesta confirmada"}
-            </p>
-            <p>
-              HTTPS · {record.http ? "Certificado verificado · HTTP " + record.http : "Sin verificar"}
-            </p>
-            <p>DNS del servidor · {record.dns ?? "Pendiente de comprobación"}</p>
-            {(["LAN", "WireGuard"] as const).map((network) => (
-              <ClientAccess
-                network={network}
-                key={network + record.host + record.fingerprint + record.ip + record.project}
-                record={record}
-              />
-            ))}
-            <code>
-              {record.ip} {record.host}
-            </code>
-            <button type="button" onClick={() => void copy(record.ip + " " + record.host)}>
-              {copied === record.ip + " " + record.host ? "Copiado" : "Copiar registro DNS"}
-            </button>
-            {inventory?.tunnel && (
-              <>
-                <code>
-                  {inventory.tunnel} {record.host}
-                </code>
-                <button type="button" onClick={() => void copy(inventory.tunnel + " " + record.host)}>
-                  {copied === inventory.tunnel + " " + record.host
-                    ? "Copiado"
-                    : "Copiar registro del Brume"}
-                </button>
-              </>
-            )}
+            <h4>Acceso por red</h4>
+            <Connections record={record} copy={copy} copied={copied} />
+            <div className="route-top">
+              <Certificate name={record.host} label="certificado del dominio" cert={record} />
+              <a href={"https://" + record.host + "/"} rel="noreferrer" target="_blank">
+                Abrir aplicación ↗
+              </a>
+            </div>
             <button
               type="button"
               disabled={pending}
@@ -495,7 +518,64 @@ export function Domains({ csrf }: { csrf: string }) {
             <p>Renovación automática · Revisión diaria a partir de 30 días antes del vencimiento.</p>
           </article>
         ) : (
-          <p>Administración del panel · La renovación del panel se gestiona por separado.</p>
+          inventory && (
+            <article>
+              <h3>{inventory.panel.host} · Administración</h3>
+              <div className="ps-facts">
+                <div>
+                  <b>Vencimiento del panel</b>
+                  {new Date(inventory.panel.expiry).toLocaleDateString("es")} · {inventory.panel.days}{" "}
+                  días
+                </div>
+                <div>
+                  <b>Renovación supervisada</b>Conservar la CA del panel
+                </div>
+              </div>
+              <progress
+                aria-label="Vigencia restante del panel"
+                value={Math.max(0, inventory.panel.days)}
+                max={Math.max(
+                  1,
+                  (Date.parse(inventory.panel.expiry) - Date.parse(inventory.panel.issued)) / 86400000,
+                )}
+              />
+              <p>
+                Antes de vencer, el administrador debe emitir un certificado para los mismos nombres con
+                la CA original del panel. Comprueba los SAN y la cadena, valida Nginx y verifica el
+                certificado servido antes de archivar el anterior. Conserva la configuración previa para
+                poder recuperarla.
+              </p>
+              <details>
+                <summary>Detalles técnicos y huella</summary>
+                <CertInfo cert={inventory.panel} />
+              </details>
+              <Certificate
+                cert={inventory.panel}
+                name={inventory.panel.host}
+                label="certificado del panel"
+              />
+              <h4>Acceso por red</h4>
+              <Connections record={inventory.panel} copy={copy} copied={copied} />
+            </article>
+          )
+        )}
+        {inventory?.panelAuthority && !record && (
+          <div className="domain-issuer">
+            <h3>Autoridad del panel</h3>
+            <p>
+              Vence el {new Date(inventory.panelAuthority.expiry).toLocaleDateString("es")} ·{" "}
+              {inventory.panelAuthority.days} días
+            </p>
+            <details>
+              <summary>Huella y emisor de la CA del panel</summary>
+              <CertInfo cert={inventory.panelAuthority} />
+            </details>
+            <Certificate
+              cert={inventory.panelAuthority}
+              name="panel-root"
+              label="certificado CA público del panel"
+            />
+          </div>
         )}
         {inventory?.authority && (
           <div className="ps-ca">
