@@ -97,6 +97,16 @@ const setup = z.strictObject({
 });
 export const contract = setup.extend({
   profiles: z.array(serviceName).default([]),
+  migrationCheck: z
+    .strictObject({
+      task: serviceName,
+      args: z
+        .array(z.string().regex(/^[a-zA-Z0-9_.-]{1,60}$/))
+        .min(1)
+        .max(8),
+      storage: z.literal("stable"),
+    })
+    .optional(),
   tasks: z.array(serviceName).default([]),
   web: z.strictObject({ service: serviceName, target: z.number().int().min(1).max(65535) }).optional(),
   origins: runtimeKey.optional(),

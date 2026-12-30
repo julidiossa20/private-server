@@ -55,8 +55,8 @@ Los secretos de la instalación se materializan en el Compose privado del ejecut
 
 Consulta [estado del disco WD](almacenamiento-wd.md) y [recuperación segura](recuperacion-almacenamiento.md). En caso de montaje incorrecto, detén los servicios de datos, revisa el motivo y valida la unidad antes de un nuevo inicio.
 
-
 ### TerraMaster y validación de despliegues
+
 En TerraMaster pulsa Actualizar para leer el inventario físico y el montaje. Cada bahía permanece sin asignar hasta comprobar su correspondencia. El indicador utiliza el tamaño del sistema de archivos. La reserva ext4 se muestra separada de los datos utilizados. El umbral es local al panel y se comprueba al consultar el inventario.
 
 En Carpetas pulsa el nombre de una carpeta o una parte de la ruta para navegar. El explorador muestra metadatos, nunca abre archivos y limita la consulta a 300 entradas. El cálculo de tamaño es manual. Las carpetas protegidas, los enlaces simbólicos y los directorios de otros dispositivos quedan fuera del recorrido de navegación. La ausencia de una asociación no es permiso para eliminar datos.
@@ -67,7 +67,9 @@ Al cambiar el proyecto o el commit, repite el análisis. Una revisión nueva con
 TerraMaster → Carpetas permite abrir un directorio por su nombre desde el panel izquierdo o la lista. La barra de ruta vuelve a cualquier nivel. Alt + izquierda, Alt + derecha y Alt + arriba vuelven, avanzan y suben respectivamente. Buscar aquí filtra la carpeta visible. Los iconos de lista y cuadrícula alternan detalles e iconos. El candado identifica una ruta protegida. En móvil el árbol se abre con el primer botón de la barra. El tamaño de una carpeta solo se solicita con Calcular tamaño.
 
 En Nuevo despliegue el asterisco identifica un campo obligatorio. Si un dato no es válido, corrígelo junto al mensaje. El nombre aprobado corresponde a la revisión de Compose. La carpeta debe ser nueva para una instalación independiente. Elige otra ruta si ya existe y conserva las carpetas archivadas para recuperación.
+
 ### 2026-12-27 · Registros y disco
+
 El diálogo Registros organiza los eventos del ejecutor a la izquierda y el resumen a la derecha. El porcentaje de Docker Compose refleja etapas cerradas, no bytes transferidos. En compilación se extraen únicamente los contadores de pasos de Docker; no se guarda la salida bruta. Sin total, el progreso se muestra indeterminado. El 100 % exige el cierre satisfactorio. El seguimiento del final se suspende al desplazar la lista y puede reanudarse.
 
 En el inventario general, Ver detalles abre el disco y las cinco vistas: Resumen, Carpetas, Aplicaciones, Salud e Historial. Volver a discos recupera el inventario. La ilustración del gabinete no implica saber qué bahía está ocupada. Los sectores, el espacio y los UUID se consultan en el sistema. Las funciones de apagado y desmontaje no se activan al abrir la verificación.

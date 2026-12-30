@@ -5,9 +5,21 @@ import { join } from "node:path";
 import { z } from "zod";
 import { diskQuery, protectedPath } from "./disk-center.js";
 import { inspectExternalStorage } from "./storage.js";
+import { mountId, walkTrashEntry } from "./trash-tree.js";
 
 const location = diskQuery.shape.segments.removeDefault().min(1);
 export const trashRequest = z.discriminatedUnion("action", [
+  z.strictObject({ action: z.literal("status"), uuid: z.string().uuid() }),
+  z.strictObject({
+    action: z.literal("purge"),
+    uuid: z.string().uuid(),
+    ids: z
+      .array(z.string().uuid())
+      .min(1)
+      .max(500)
+      .refine((keys) => new Set(keys).size === keys.length),
+    confirm: z.literal("ELIMINAR"),
+  }),
   z.strictObject({ action: z.literal("list"), uuid: z.string().uuid() }),
   z.strictObject({
     action: z.literal("trash"),
@@ -21,6 +33,7 @@ const receipt = z.object({ uuid: z.string().uuid(), segments: location, at: z.st
 export async function trashOp(
   input: z.infer<typeof trashRequest>,
   inUse: (path: string) => Promise<boolean>,
+  progress?: (done: number, files: number) => Promise<void>,
 ) {
   const disk = await inspectExternalStorage();
   if (!disk.uuid || disk.uuid !== input.uuid || !disk.path || disk.state !== "operativo") throw Error();
@@ -29,13 +42,17 @@ export async function trashOp(
   const handles = [root];
   const base = (n: number) => "/proc/self/fd/" + n + "/.";
   try {
-    const device = (await root.stat()).dev;
+    const metadata = await root.stat();
+    if (metadata.uid !== 0 || metadata.mode & 0o022) throw Error();
+    const mount = await mountId(root);
+    const device = metadata.dev;
     if (device === (await lstat("/")).dev) throw Error();
     async function child(parent: number, key: string) {
       const h = await open(join(base(parent), key), flags);
       handles.push(h);
       const info = await h.stat();
-      if (info.dev !== device || info.uid !== 0 || info.mode & 0o022) throw Error();
+      if ((await mountId(h)) !== mount || info.dev !== device || info.uid !== 0 || info.mode & 0o022)
+        throw Error();
       return h.fd;
     }
     const box = join(base(root.fd), ".panel-trash");
@@ -45,8 +62,87 @@ export async function trashOp(
       });
     if (input.action === "list" && !(await lstat(box).catch(() => undefined))) return [];
     const bin = await child(root.fd, ".panel-trash");
-    const lookup = async (id: string) =>
-      receipt.parse(JSON.parse(await readFile(join(base(bin), id, "record"), "utf8")));
+    const lookup = async (id: string) => {
+      const record = await open(
+        join(base(bin), id, "record"),
+        constants.O_NOFOLLOW | constants.O_NONBLOCK,
+      );
+      try {
+        const stat = await record.stat();
+        if (
+          stat.dev !== device ||
+          !stat.isFile() ||
+          stat.uid !== 0 ||
+          stat.mode & 0o077 ||
+          stat.size > 8192 ||
+          stat.nlink !== 1 ||
+          (await mountId(record)) !== mount
+        )
+          throw Error();
+        return receipt.parse(JSON.parse(await record.readFile("utf8")));
+      } finally {
+        await record.close();
+      }
+    };
+
+    if (input.action === "status") throw Error();
+    if (input.action === "purge") {
+      if (!progress) throw Error();
+      const currentPath = disk.path;
+      const validate = async () => {
+        const current = await inspectExternalStorage();
+        const point = await lstat(currentPath);
+        if (
+          current.uuid !== input.uuid ||
+          current.path !== currentPath ||
+          current.state !== "operativo" ||
+          point.dev !== device ||
+          point.ino !== metadata.ino ||
+          !point.isDirectory()
+        )
+          throw Error();
+      };
+      let done = 0;
+      let files = 0;
+      let lastCheck = 0;
+      const beforeRemoval = async () => {
+        if (Date.now() - lastCheck >= 1500) {
+          await validate();
+          await progress(done, files);
+          lastCheck = Date.now();
+        }
+        files++;
+      };
+      // Validate every selected entry before changing the first one.
+      for (const remove of [false, true]) {
+        for (const key of input.ids) {
+          const fd = await child(bin, key);
+          const slot = handles.at(-1);
+          if (!slot || slot.fd !== fd) throw Error();
+          try {
+            const r = await lookup(key);
+            if (
+              r.uuid !== input.uuid ||
+              r.segments.some(protectedPath) ||
+              (await inUse(join(currentPath, ...r.segments))) ||
+              (await inUse(join(currentPath, ".panel-trash", key, "entry")))
+            )
+              throw Error();
+            await validate();
+            await walkTrashEntry(slot, "entry", mount, 0, remove ? beforeRemoval : undefined);
+            if (remove) {
+              await slot.sync();
+              done++;
+              await progress(done, files);
+            }
+          } finally {
+            await slot.close();
+            handles.pop();
+          }
+        }
+      }
+      return { done, files };
+    }
     if (input.action === "list") {
       const list = [];
       for (const key of (await readdir(base(bin))).filter(
@@ -56,8 +152,29 @@ export async function trashOp(
           (await lstat(join(base(bin), key))).isDirectory() &&
           (await lstat(join(base(bin), key, "entry")).catch(() => false))
         ) {
-          const r = await lookup(key);
-          if (r.uuid === disk.uuid) list.push({ id: key, ...r });
+          const fd = await child(bin, key);
+          const slot = handles.at(-1);
+          if (!slot || slot.fd !== fd) throw Error();
+          try {
+            const r = await lookup(key);
+            if (r.uuid !== disk.uuid) continue;
+            let bytes: number | undefined;
+            let locked = r.segments.some(protectedPath);
+            try {
+              bytes = await walkTrashEntry(slot, "entry", mount);
+              if (
+                (await inUse(join(disk.path, ...r.segments))) ||
+                (await inUse(join(disk.path, ".panel-trash", key, "entry")))
+              )
+                locked = true;
+            } catch {
+              locked = true;
+            }
+            list.push({ id: key, ...r, bytes, locked });
+          } finally {
+            await slot.close();
+            handles.pop();
+          }
         }
       }
       return list;

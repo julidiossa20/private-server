@@ -1,6 +1,6 @@
 ﻿import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { lstat, mkdir, open, readFile, rename, statfs } from "node:fs/promises";
+import { lstat, mkdir, open, readFile, rename } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
@@ -14,6 +14,7 @@ const schema = z.strictObject({
   folder: deploymentName,
   uuid: z.string().uuid(),
   name: deploymentName,
+  softwareOnly: z.boolean().optional(),
   stage: z.enum(["captured", "offline", "ready", "replace", "recovering", "previous", "complete"]),
 });
 type Journal = z.infer<typeof schema>;
@@ -49,8 +50,10 @@ async function disk(job: Journal) {
   if ((await checkWriteAccess()).uuid !== job.uuid) throw Error(storageError);
   const rootDev = (await lstat(root)).dev;
   const archive = join(root, ".revisions");
-  await mkdir(archive, { recursive: true, mode: 0o700 });
-  for (const f of [archive, join(root, "deployments")]) {
+  if (!job.softwareOnly) await mkdir(archive, { recursive: true, mode: 0o700 });
+  for (const f of job.softwareOnly
+    ? [join(root, "deployments")]
+    : [archive, join(root, "deployments")]) {
     const d = await lstat(f);
     if (!d.isDirectory() || d.mode & 0o022 || d.uid !== 0 || d.dev !== rootDev)
       throw Error(storageError);
@@ -77,21 +80,6 @@ export function checkCapacity(bytes: bigint, available: bigint, entries: bigint,
       "No hay espacio suficiente para conservar la revisión y sus datos. Revisa las copias del disco.",
     );
 }
-async function checkSpace(path: string) {
-  const result = await exec("/usr/bin/du", ["-x", "--block-size=1", "--summarize", "--", path], {
-    timeout: 180000,
-  });
-  const nodes = await exec("/usr/bin/du", ["-x", "--inodes", "--summarize", "--", path], {
-    timeout: 180000,
-  });
-  const stats = await statfs(path, { bigint: true });
-  checkCapacity(
-    BigInt(result.stdout.split("\t").at(0) ?? "invalid"),
-    stats.bavail * stats.bsize,
-    BigInt(nodes.stdout.split("\t").at(0) ?? "invalid"),
-    stats.ffree,
-  );
-}
 export async function beginRevision(dir: string, site: Site) {
   const job: Journal = {
     id: randomBytes(12).toString("hex"),
@@ -99,10 +87,11 @@ export async function beginRevision(dir: string, site: Site) {
     uuid: site.expectedUuid,
     name: site.name,
     stage: "captured",
+    softwareOnly: true,
   };
   const { live, dev } = await disk(job);
   if (!(await exists(live, dev))) throw Error(storageError);
-  await checkSpace(live);
+
   const records = await docker([
     "ps",
     "--filter",
@@ -135,18 +124,6 @@ export async function beginRevision(dir: string, site: Site) {
   await phase(dir, job, "captured");
   return job;
 }
-export async function snapshotRevision(dir: string, job: Journal) {
-  await phase(dir, job, "offline");
-  const { live, copy } = await disk(job);
-  if (await docker(["ps", "--filter", "label=com.docker.compose.project=ps-" + job.name, "-q"]))
-    throw Error("Los servicios aún tienen escrituras activas.");
-  await checkSpace(live);
-  await disk(job);
-  await exec("/usr/bin/cp", ["-ax", "--reflink=auto", "--", live, copy], { timeout: 3600000 });
-  await exec("/usr/bin/sync", ["-f", copy]);
-  await disk(job);
-  await phase(dir, job, "ready");
-}
 export async function markRevision(dir: string, job: Journal, stage: "replace" | "complete") {
   await phase(dir, job, stage);
 }
@@ -167,7 +144,7 @@ export async function restoreRevision(
   const identity = JSON.parse(previous);
   if (identity.name !== job.name || identity.folder !== job.folder || identity.expectedUuid !== job.uuid)
     throw Error(storageError);
-  if (job.stage === "replace" || job.stage === "recovering") {
+  if (!job.softwareOnly && (job.stage === "replace" || job.stage === "recovering")) {
     await report("Recuperando el almacenamiento anterior a las migraciones");
     await run("detach");
     await phase(dir, job, "recovering");
@@ -187,6 +164,10 @@ export async function restoreRevision(
   await report("Comprobando las imágenes conservadas y la salud de la revisión anterior");
   await run("restore");
   await phase(dir, job, "complete");
-  await report("Revisión anterior recuperada con sus datos");
+  await report(
+    job.softwareOnly
+      ? "Software anterior operativo. Se mantiene la base activa."
+      : "Revisión anterior recuperada con sus datos",
+  );
   return identity;
 }

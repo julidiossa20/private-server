@@ -22,6 +22,7 @@ import { Domains } from "./components/Domains";
 import { Login } from "./components/Login";
 import { ActivityView } from "./components/Sections";
 import { Storage } from "./components/Storage";
+import { SystemDisk } from "./components/SystemDisk";
 import { ApiError, api, type Host, type Session } from "./services/api";
 
 const sections = [
@@ -50,6 +51,12 @@ const sections = [
     title: "TerraMaster",
     icon: Database,
     detail: "Capacidad y soporte persistente.",
+  },
+  {
+    id: "disco",
+    title: "Almacenamiento del sistema",
+    icon: Server,
+    detail: "Uso del disco interno y recursos de Docker.",
   },
   {
     id: "vpn",
@@ -252,6 +259,7 @@ export function App() {
             </table>
           </div>
         )}
+        {sectionId === "disco" && <SystemDisk csrf={session.csrf} />}
         {sectionId === "almacenamiento" && <Storage csrf={session.csrf} />}
         {sectionId === "dominios" && <Domains csrf={session.csrf} />}
         {sectionId === "configuracion" && (

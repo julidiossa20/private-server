@@ -1,7 +1,7 @@
-import { test, expect } from "vitest";
+import { expect, test } from "vitest";
+import { selectedProject } from "../apps/admin-api/src/deployments/compose-review";
 import { allowedAnswer } from "../apps/admin-api/src/deployments/domain-health";
 import { changedSettings } from "../apps/admin-api/src/deployments/project";
-import { selectedProject } from "../apps/admin-api/src/deployments/compose-review";
 
 test("DNS por contexto: las respuestas mixtas o ausentes no confirman la red", () => {
   const office = "192.168.8.195",

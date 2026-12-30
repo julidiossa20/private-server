@@ -53,11 +53,25 @@ Las imágenes permitidas se limitan a las definidas en la instalación. Comprueb
 
 ### Conservación de revisiones
 
-El ejecutor comprueba el UUID, los bloques y los inodos disponibles antes de detener los servicios y otra vez antes de copiar. Las copias quedan en `.revisions` de la unidad externa. Se conservan las imágenes etiquetadas y el catálogo de cada actualización. La recuperación aparta los datos de la revisión fallida antes de restaurar los anteriores. Iniciar y Reiniciar respetan las imágenes fijadas. Si falta espacio se bloquea la actualización. Conserva los puntos de recuperación hasta verificar la aplicación y sus datos.
+El ejecutor verifica el montaje y analiza la revisión candidata antes de detener los servicios. El contrato de Photos permite consultar migraciones pendientes. Sin cambios de permisos o del esquema se conserva el software para volver a la revisión anterior. Si cambia la base, se detienen los servicios que escriben, se comprueban las conexiones y se protege PostgreSQL en el disco interno. Una reversión del software por sí sola no deshace las escrituras. Los diarios de operaciones anteriores pueden seguir necesitando las copias externas de .revisions. Consérvalas hasta verificar la recuperación.
+
+### Recuperar un proyecto en otro equipo
+
+1. En Despliegues, abre Recuperar despliegue y elige Exportar configuración. Selecciona la aplicación e introduce una frase de al menos 16 caracteres. Guarda la descarga cifrada y la frase en lugares separados. Contiene las variables y credenciales de la aplicación. Conserva aparte los certificados y una copia verificada de la base y los archivos.
+2. Apaga el servidor de origen. Registra el disco en el servidor nuevo. Usa Identificar carpeta para consultar los volúmenes del proyecto sin iniciarlos.
+3. En Importar archivo cifrado, selecciona el archivo y escribe la frase. Comprueba la carpeta, la revisión, el UUID y la versión de PostgreSQL. Si aparece un proceso activo o una discrepancia, detén la recuperación. Evita retirar manualmente los archivos de bloqueo.
+4. Confirma la carpeta y vuelve a introducir la frase para solicitar el arranque. La operación exige la revisión original accesible, sus variables, los mismos montajes y un contrato de migraciones compatible. El arranque escribe en la base existente. Comprueba los servicios y la biblioteca antes de volver a publicar los dominios.
+
+### Revisar los proyectos retirados
+
+En Despliegues, elige Papelera de despliegues. Selecciona el proyecto y pulsa Restaurar para iniciar una instalación nativa con el disco conectado. En proyectos por imagen comprueba antes que las referencias originales siguen aprobadas y disponibles localmente. Comprueba la publicación HTTPS. Eliminar del panel archiva la configuración en el servidor y conserva los datos externos. No garantiza liberar espacio.
+
+### Revisar el espacio interno
+
+En Almacenamiento del sistema, pulsa Actualizar. Consulta el dispositivo de Docker antes de sumar sus cifras. En Descargas internas de revisiones selecciona los paquetes comprimidos, revisa el tamaño y confirma. Si otra operación cambió el inventario, actualízalo y selecciona de nuevo. El cambio de espacio disponible se mide en el sistema de archivos y puede incluir escrituras simultáneas. Las nuevas revisiones descartan el paquete tras extraer y validar el código. Los avisos de ocupación se guardan por navegador.
 
 ### Dominios y acceso
 
 En Dominios, elige la aplicación y comprueba el nombre y la IP antes de publicar. Copia el registro DNS mostrado por el panel. El certificado CA público se distribuye por separado del certificado HTTPS de la aplicación. La huella y la vigencia están en los detalles de cada certificado.
 
 La prueba del servidor comprueba la respuesta HTTP por HTTPS con SNI, la CA y la huella publicada. El indicador DNS exige que todas las direcciones devueltas correspondan al servidor. Abre el enlace desde la red local y repite desde un cliente externo por WireGuard. Las confirmaciones de cliente son manuales y se guardan en ese navegador durante 24 horas, asociadas al dominio, la aplicación, la IP y el certificado.
-

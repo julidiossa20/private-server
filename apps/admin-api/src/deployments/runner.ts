@@ -7,7 +7,9 @@ import express, { type ErrorRequestHandler } from "express";
 import { z } from "zod";
 import { diskQuery, inspectDisk } from "../disk-center.js";
 import { trashOp, trashRequest } from "../disk-trash.js";
+import { cleanArchives, inspectRevisions, platformSpace, revisionRoot } from "../revision-space.js";
 import { inspectExternalStorage } from "../storage.js";
+import { systemInventory } from "../system-inventory.js";
 import {
   type DataPlan,
   dataPlan,
@@ -42,6 +44,7 @@ import {
   installedSettings,
   nativeRequest,
   projectOperation,
+  RecoveredUpgrade,
   recoverUpgrade,
   runtimeHealthy,
   saveProject,
@@ -49,6 +52,7 @@ import {
   stageSource,
   upgradeProject,
 } from "./project.js";
+import { registerRecovery } from "./recovery-routes.js";
 
 const exec = promisify(execFile);
 const state = "/srv/private-server/testing/executor";
@@ -302,7 +306,7 @@ async function runOperation(
       safeLines,
     );
     const cause = reason instanceof Error ? reason.message : "";
-    const restored = reason instanceof RestoredSettings;
+    const restored = reason instanceof RestoredSettings || reason instanceof RecoveredUpgrade;
     const hint = restored
       ? cause
       : details.code === "ENOENT"
@@ -318,8 +322,7 @@ async function runOperation(
     item.history = appendEvent(item, restored ? "failed-restored" : "failed");
     await publish(item.name, "state.json", {
       ...item,
-      status:
-        restored || cause.startsWith("El proyecto no superó la actualización") ? "running" : "failed",
+      status: restored ? "running" : "failed",
       durationMs: Date.now() - started,
     }).catch(() => undefined);
     console.error("Operación de despliegue fallida", item.name, item.operation);
@@ -328,6 +331,27 @@ async function runOperation(
   }
 }
 
+function repositoryOf(reference: string) {
+  const repo = reference.split("@")[0] ?? "";
+  if (repo.startsWith("docker.io/")) return repo;
+  return repo.includes("/") ? "docker.io/" + repo : "docker.io/library/" + repo;
+}
+export function canRestoreImages(
+  sources: Deployment["sources"],
+  images: Deployment["images"],
+  allowed: ReadonlySet<string>,
+) {
+  const entries = Object.entries(images);
+  if (!sources?.length || entries.length !== sources.length) return false;
+  return entries.every(([name, reference]) => {
+    const repository = repositoryOf(reference);
+    return (
+      digest.safeParse(reference).success &&
+      allowed.has(repository) &&
+      sources.some((row) => row.name === name && row.image.split(":")[0] === repository)
+    );
+  });
+}
 async function pullImages(services: NewDeployment["services"]) {
   const images: Deployment["images"] = {};
   for (const service of services) {
@@ -337,16 +361,7 @@ async function pullImages(services: NewDeployment["services"]) {
     );
     const repo = service.image.split(":")[0];
     const records = z.array(digest).parse(values);
-    // Docker commonly omits the Docker Hub hostname in RepoDigests.
-    const reference = records.find((item) => {
-      const ref = item.split("@")[0];
-      const repository = ref?.startsWith("docker.io/")
-        ? ref
-        : ref?.includes("/")
-          ? "docker.io/" + ref
-          : "docker.io/library/" + ref;
-      return repository === repo;
-    });
+    const reference = records.find((item) => repositoryOf(item) === repo);
     if (!reference) throw new Error("Missing verified digest");
     images[service.name] = reference;
   }
@@ -540,6 +555,100 @@ export function createRunner() {
     void renew().catch(() => console.error("No se pudo comprobar el vencimiento HTTPS"));
   setTimeout(scheduled, 90000).unref();
   setInterval(scheduled, 86400000).unref();
+  registerRecovery(
+    app,
+    async (name) => {
+      if (working.size || accepting) throw Error();
+      const item = await load(name);
+      if (!item?.native || item.status === "retired") throw Error();
+      const { spec } = await installedSettings(directory(name), name);
+      const domains = (await installedDomains()).filter((d) => d.project === name).map((d) => d.host);
+      return { site: spec, domains };
+    },
+    async (folder) => {
+      for (const id of await readdir(state)) {
+        if (!deploymentName.safeParse(id).success) continue;
+        const app = await load(id);
+        if ((app.native ?? app.data)?.folder === folder) return true;
+      }
+      const base = join("/mnt/private-storage", "deployments", folder);
+      const containers = await docker(["ps", "--all", "--quiet"]);
+      for (const id of containers.trim().split(/\s+/).filter(Boolean)) {
+        const paths = await docker([
+          "inspect",
+          "--format",
+          "{{range .Mounts}}{{println .Source}}{{end}}",
+          id,
+        ]);
+        if (
+          paths
+            .split("\n")
+            .some(
+              (s) =>
+                s.startsWith("/") &&
+                (s === "/" || s === base || s.startsWith(base + "/") || base.startsWith(s + "/")),
+            )
+        )
+          return true;
+      }
+      return false;
+    },
+    async (spec) => {
+      if (working.size || accepting) throw Error();
+      accepting = true;
+      try {
+        if (
+          (await readdir(state)).includes(spec.name) ||
+          !spec.digest ||
+          !spec.values ||
+          spec.replaceCommit
+        )
+          throw Error();
+        const external = await inspectExternalStorage();
+        if (external.uuid !== spec.expectedUuid || external.state !== "operativo") throw Error();
+        if (spec.hostname && (await installedDomains()).some((d) => d.host === spec.hostname))
+          throw Error();
+        if (
+          (
+            await docker([
+              "ps",
+              "--all",
+              "--quiet",
+              "--filter",
+              "label=com.docker.compose.project=ps-" + spec.name,
+            ])
+          ).trim()
+        )
+          throw Error();
+        const policy = await saveProject(directory(spec.name), spec, true);
+        const deployment: Deployment = {
+          name: spec.name,
+          created: new Date().toISOString(),
+          operation: "reconnect",
+          status: "installing",
+          durationMs: null,
+          images: {},
+          source: spec.source,
+          native: { folder: spec.folder, uuid: spec.expectedUuid, port: policy.port },
+        };
+        void runOperation(
+          deployment,
+          async () => {
+            await projectOperation(directory(spec.name), "reconnect", (msg) =>
+              reportEvent(spec.name, msg),
+            );
+            await reportEvent(
+              spec.name,
+              "Datos vinculados. Revisa las publicaciones HTTPS antes de abrir el servicio.",
+            );
+          },
+          "running",
+        );
+      } finally {
+        accepting = false;
+      }
+    },
+  );
   app.get("/deployments/:name/configuration", async (req, res) => {
     const name = deploymentName.parse(req.params.name);
     const item = await load(name);
@@ -753,41 +862,129 @@ export function createRunner() {
       accepting = false;
     }
   });
-  app.post("/deployments/storage/trash", async (req, res) => {
-    const payload = trashRequest.safeParse(req.body);
-    if (!payload.success) return res.status(400).json({ error: "Ruta o confirmación incorrecta." });
-    if (working.size || accepting)
+  app.get("/deployments/storage/system", async (_req, res) => {
+    const names = new Map<string, string>();
+    for (const name of await readdir(state)) {
+      if (deploymentName.safeParse(name).success) names.set(project(name), name);
+    }
+    res.set("Cache-Control", "private, no-store");
+    const archives = await inspectRevisions(revisionRoot, 0, (await lstat("/")).dev).catch(() => null);
+    const report = await systemInventory(names);
+    const disk = await inspectExternalStorage();
+    const usage = await platformSpace(
+      state,
+      disk.uuid && disk.uuid === report.external && disk.state === "operativo" ? disk.path : undefined,
+    );
+    res.json({ ...report, archives, usage });
+  });
+  app.post("/deployments/storage/archives", async (req, res) => {
+    if (accepting || working.size)
       return res.status(409).json({ error: "Espera a que termine el despliegue." });
     accepting = true;
     try {
-      const result = await trashOp(payload.data, async (target) => {
-        const active = (await readdir(state)).filter((n) => deploymentName.safeParse(n).success);
-        const overlaps = (path: string) =>
-          path === target || path.startsWith(target + "/") || target.startsWith(path + "/");
-        for (const id of active) {
-          const app = await load(id);
-          const folder = (app.native ?? app.data)?.folder;
-          if (folder && overlaps(join("/mnt/private-storage", "deployments", folder))) return true;
-        }
-        const list = await docker(["ps", "--all", "--quiet"]);
-        for (const id of list.trim().split(/\s+/).filter(Boolean)) {
-          const sources = await docker([
-            "inspect",
-            "--format",
-            "{{range .Mounts}}{{println .Source}}{{end}}",
-            id,
-          ]);
-          if (sources.split("\n").some((s) => s.startsWith("/") && overlaps(s))) return true;
+      return res.json(await cleanArchives(revisionRoot, 0, (await lstat("/")).dev, req.body));
+    } catch {
+      return res.status(409).json({ error: "Revisa la selección y actualiza el inventario." });
+    } finally {
+      accepting = false;
+    }
+  });
+  let activeTrash: string | undefined;
+  app.post("/deployments/storage/trash", async (req, res) => {
+    const payload = trashRequest.safeParse(req.body);
+    if (!payload.success) return res.status(400).json({ error: "Ruta o confirmación incorrecta." });
+    const input = payload.data;
+    const file = join(state, ".trash-" + input.uuid + ".json");
+    if (input.action === "status") {
+      const raw = await readFile(file, "utf8").catch((e) => {
+        if (e.code !== "ENOENT") throw e;
+      });
+      if (!raw) return res.json({ phase: "idle" });
+      const saved = JSON.parse(raw);
+      if (saved.phase === "running" && activeTrash !== input.uuid) saved.phase = "interrupted";
+      return res.json(saved);
+    }
+    if (working.size || accepting)
+      return res.status(409).json({ error: "Espera a que termine el despliegue." });
+    accepting = true;
+    let detached = false;
+    try {
+      const protectedRoots = new Set<string>();
+      const active = (await readdir(state)).filter((n) => deploymentName.safeParse(n).success);
+      for (const id of active) {
+        const app = await load(id);
+        const folder = (app.native ?? app.data)?.folder;
+        if (folder) protectedRoots.add(join("/mnt/private-storage", "deployments", folder));
+      }
+      const list = await docker(["ps", "--all", "--quiet"]);
+      for (const id of list.trim().split(/\s+/).filter(Boolean)) {
+        const sources = await docker([
+          "inspect",
+          "--format",
+          "{{range .Mounts}}{{println .Source}}{{end}}",
+          id,
+        ]);
+        for (const path of sources.split("\n")) if (path.startsWith("/")) protectedRoots.add(path);
+      }
+      const inUse = async (target: string) => {
+        for (const path of protectedRoots) {
+          if (
+            path === "/" ||
+            path === target ||
+            path.startsWith(target + "/") ||
+            target.startsWith(path + "/")
+          )
+            return true;
         }
         return false;
-      });
-      res.json(result);
+      };
+      if (input.action === "purge") {
+        const progress = {
+          phase: "running",
+          done: 0,
+          files: 0,
+          total: input.ids.length,
+          started: new Date().toISOString(),
+        };
+        const persist = async () => {
+          const temp = join(state, ".trash-" + randomUUID() + ".partial");
+          await writeFile(temp, JSON.stringify(progress), { mode: 0o600, flag: "wx" });
+          await rename(temp, file);
+        };
+        await persist();
+        activeTrash = input.uuid;
+        detached = true;
+        void trashOp(input, inUse, async (done, files) => {
+          progress.done = done;
+          progress.files = files;
+          await persist();
+        })
+          .then(
+            () => {
+              progress.phase = "complete";
+            },
+            () => {
+              progress.phase = "blocked";
+            },
+          )
+          .finally(async () => {
+            try {
+              await persist();
+            } finally {
+              activeTrash = undefined;
+              accepting = false;
+            }
+          })
+          .catch(() => console.error("No se pudo guardar el resultado de la papelera."));
+        return res.status(202).json(progress);
+      }
+      res.json(await trashOp(input, inUse));
     } catch {
       res.status(409).json({
         error: "Acción bloqueada. Revisa el disco, las aplicaciones asociadas y la ruta protegida.",
       });
     } finally {
-      accepting = false;
+      if (!detached) accepting = false;
     }
   });
   app.post("/deployments/storage/inventory", async (req, res) => {
@@ -1386,7 +1583,23 @@ export function createRunner() {
         response.status(403).json({ error: "Una imagen ha perdido la autorización de ejecución." });
         return;
       }
-      if (item.status === "retired") {
+      if (item.status === "retired" && operation === "start") {
+        if (!canRestoreImages(item.sources, item.images, imageAllowlist))
+          return response
+            .status(409)
+            .json({ error: "No se puede verificar la procedencia de las imágenes retiradas." });
+        for (const reference of Object.values(item.images)) {
+          if (
+            !(
+              await docker(["image", "inspect", "--format", "{{.Id}}", reference]).catch(() => "")
+            ).trim()
+          )
+            return response.status(409).json({
+              error: "Falta una imagen instalada. Conserva los volúmenes y revisa la versión.",
+            });
+        }
+      }
+      if (item.status === "retired" && operation !== "start") {
         response.status(409).json({ error: "El despliegue fue retirado." });
         return;
       }

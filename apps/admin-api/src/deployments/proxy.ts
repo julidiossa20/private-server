@@ -81,7 +81,14 @@ export function runnerProxy(
           ? 20000
           : req.path === "/domains/publish"
             ? 415000
-            : req.path === "/storage/inventory"
+            : [
+                  "/storage/inventory",
+                  "/storage/system",
+                  "/storage/trash",
+                  "/storage/archives",
+                  "/recovery/attach",
+                  "/recovery/inspect",
+                ].includes(req.path)
               ? 26000
               : 5000,
     });
@@ -89,15 +96,31 @@ export function runnerProxy(
       const status = reply.statusCode ?? 502;
       if (req.path === "/domains/publish")
         record(database, "Publicación HTTPS · " + status, response.locals.session.username);
+      if (req.path === "/storage/archives" || req.path.startsWith("/recovery/"))
+        record(
+          database,
+          (req.path === "/storage/archives"
+            ? "Limpieza de descargas"
+            : req.path === "/recovery/export"
+              ? "Exportación cifrada"
+              : req.path === "/recovery/attach"
+                ? "Vinculación de despliegue"
+                : "Inspección de recuperación") +
+            " · " +
+            status,
+          response.locals.session.username,
+        );
       if (req.path === "/storage/trash")
         record(
           database,
           "Papelera · " +
-            (req.body?.action === "restore"
-              ? "restaurar"
-              : req.body?.action === "trash"
-                ? "mover"
-                : "consultar") +
+            (req.body?.action === "purge"
+              ? "eliminación definitiva"
+              : req.body?.action === "restore"
+                ? "restaurar"
+                : req.body?.action === "trash"
+                  ? "mover"
+                  : "consultar") +
             " · " +
             status,
           response.locals.session.username,

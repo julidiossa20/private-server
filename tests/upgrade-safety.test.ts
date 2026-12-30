@@ -10,6 +10,7 @@ const fixture = vi.hoisted(() => ({
   uuid: "d9907725-13a1-4f48-a5ab-4883138a3941",
   name: "lab-demo",
   mounted: true,
+  softwareOnly: false,
   renamed: vi.fn(),
 }));
 vi.mock("../apps/admin-api/src/deployments/mounts.js", () => ({
@@ -31,7 +32,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
       const { uuid, name, stage } = fixture;
       return JSON.stringify(
         p.endsWith("upgrade.json")
-          ? { id: "a".repeat(24), uuid, name, folder: name, stage }
+          ? { id: "a".repeat(24), uuid, name, folder: name, stage, softwareOnly: fixture.softwareOnly }
           : { expectedUuid: uuid, name, folder: name },
       );
     },
@@ -39,6 +40,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 });
 beforeEach(() => {
   fixture.mounted = true;
+  fixture.softwareOnly = false;
   fixture.renamed.mockClear();
 });
 test.each(["captured", "offline", "ready", "replace", "recovering", "previous", "complete"])(
@@ -56,6 +58,29 @@ test.each(["captured", "offline", "ready", "replace", "recovering", "previous", 
     );
   },
 );
+test("la recuperación de software conserva el volumen activo incluso después del cambio de imágenes", async () => {
+  fixture.softwareOnly = true;
+  fixture.stage = "replace";
+  const calls: string[] = [];
+  const logs: string[] = [];
+  await restoreRevision(
+    "/lab/lab-demo",
+    async (operation) => {
+      calls.push(operation);
+    },
+    async (message) => {
+      logs.push(message);
+    },
+  );
+  expect(logs.at(-1)).toContain("base activa");
+  expect(calls).toEqual(["restore"]);
+  expect(
+    fixture.renamed.mock.calls
+      .flat()
+      .map(String)
+      .some((path) => path.startsWith("/mnt/")),
+  ).toBe(false);
+});
 test("bloquea un UUID ausente antes de restaurar", async () => {
   fixture.stage = "replace";
   fixture.mounted = false;

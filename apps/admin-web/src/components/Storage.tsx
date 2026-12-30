@@ -35,8 +35,8 @@ export function Storage({ csrf }: { csrf: string }) {
   }, [attempt]);
   return (
     <section className="settings deployment-form">
-      {!disk&&<h2>TerraMaster D4-320</h2>}
-      {disk?.state!=="operativo"&&<p role="status">{disk?.state ?? "Comprobando montaje…"}</p>}
+      {!disk && <h2>TerraMaster D4-320</h2>}
+      {disk?.state !== "operativo" && <p role="status">{disk?.state ?? "Comprobando montaje…"}</p>}
       {disk && (
         <DiskCenter key={disk.uuid} csrf={csrf} disk={disk} refresh={() => setAttempt((a) => a + 1)} />
       )}

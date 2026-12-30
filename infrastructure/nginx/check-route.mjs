@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
-import { networkInterfaces } from "node:os";
 import { request } from "node:https";
+import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 

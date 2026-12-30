@@ -445,11 +445,39 @@ export async function inspectRepository(input: z.infer<typeof repositoryInput>, 
   }
 
   const diagnostic = reviewCompose(raw.toString("utf8"));
+  const variables = [...project.variables];
+  // Advisory keys only. Never copy defaults or bind documentation to a service.
+  const paths = new Set([...info.examples, ...info.documentation, ...info.dockerfiles]);
+  const hints = regular
+    .filter(
+      (entry) =>
+        paths.has(entry.path) && entry.size !== undefined && entry.size <= Math.min(65536, maxFileSize),
+    )
+    .slice(0, 6);
+  for (const entry of hints) {
+    const file = await composeBlob(entry).catch(() => undefined);
+    if (!file) continue;
+    const pattern = info.examples.includes(entry.path)
+      ? /^\s*(?:export\s+)?([A-Z][A-Z0-9_]{1,63})\s*=/gm
+      : info.dockerfiles.includes(entry.path)
+        ? /^[ \t]*ARG[ \t]+([A-Z][A-Z0-9_]{1,63})(?=[=\s]|$)/gm
+        : /^[ \t]*\|[ \t]*`?([A-Z][A-Z0-9_]{1,63})`?[ \t]*\|/gm;
+    for (const match of file.toString("utf8").matchAll(pattern)) {
+      const key = match[1];
+      if (!key || variables.length >= 100 || variables.some((v) => v.name === key)) continue;
+      variables.push({
+        name: key,
+        required: false,
+        secret: /PASSWORD|TOKEN|SECRET|KEY|URL|DSN|CREDENTIAL/i.test(key),
+        uses: ["Referencia documental"],
+      });
+    }
+  }
   const review = {
     ...diagnostic,
     blockers: [] as string[],
     bindings: { ...project.bindings, ...diagnostic.bindings },
-    variables: project.variables,
+    variables,
     volumes: project.mounts,
     details: Object.entries(project.model.services).map(([name, value]) => ({
       service: name,

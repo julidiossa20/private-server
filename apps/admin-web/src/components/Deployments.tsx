@@ -16,6 +16,7 @@ import { Empty } from "./Dashboard";
 import { DeploymentLog, type EventLine } from "./DeploymentLog";
 import { GithubReview } from "./GithubReview";
 import { InventoryRow, Status } from "./Inventory";
+import { RecoveryPanel } from "./RecoveryPanel";
 import { Variables } from "./Variables";
 
 type Deployment = {
@@ -164,7 +165,10 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
     }
   }
 
-  const current = items?.find((i) => i.name === focus) ?? items?.[0];
+  const [trash, setTrash] = useState(false);
+  const visible = items?.filter((i) => (i.status === "retired") === trash);
+  const current = visible?.find((i) => i.name === focus) ?? visible?.[0];
+  const retiredCount = items?.filter((i) => i.status === "retired").length ?? 0;
   if (!allowCreate)
     return (
       <div className="ps-inventory">
@@ -192,7 +196,48 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
           {error}
         </p>
       )}
-      {allowCreate && items && (
+      <fieldset className="ps-buttons project-tabs" aria-label="Estado de los despliegues">
+        {[false, true].map((value) => (
+          <button
+            type="button"
+            className={trash === value ? "primary" : "secondary"}
+            key={String(value)}
+            aria-pressed={trash === value}
+            onClick={() => {
+              setTrash(value);
+              setFocus("");
+              setShowForm(false);
+              setSelectedLog(undefined);
+              setVariables(undefined);
+              setUpgrade(undefined);
+            }}
+          >
+            {value ? (
+              <>
+                <Trash2 size={16} /> Papelera de despliegues ({retiredCount})
+              </>
+            ) : (
+              "Mis despliegues"
+            )}
+          </button>
+        ))}
+      </fieldset>
+      {trash && (
+        <p>
+          Al retirar un proyecto se conservan los datos. Selecciona una fila para revisar sus recursos y
+          su historial. Eliminar del panel conserva los archivos externos y archiva la configuración
+          interna.
+        </p>
+      )}
+      {allowCreate && items && !trash && (
+        <RecoveryPanel
+          csrf={csrf}
+          sites={items
+            .filter((entry) => entry.native && entry.status !== "retired")
+            .map((entry) => entry.name)}
+        />
+      )}
+      {allowCreate && items && !trash && (
         <button
           className="primary"
           type="button"
@@ -267,10 +312,13 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
         </GithubReview>
       )}
       {!items && !error && <p role="status">Consultando despliegues…</p>}
-      {items?.length === 0 && (
+      {trash && visible?.length === 0 && (
+        <Empty title="Papelera vacía">Aquí aparecerán los despliegues que retires.</Empty>
+      )}
+      {!trash && visible?.length === 0 && (
         <Empty title="Sin despliegues">Selecciona Nuevo despliegue para instalar una aplicación.</Empty>
       )}
-      {items?.length ? (
+      {visible?.length ? (
         <div className="ps-inventory">
           <div className="ps-grid">
             <div className="ps-row">
@@ -279,7 +327,7 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
               <b>Dominio</b>
               <b>Acciones</b>
             </div>
-            {items.map((i) => (
+            {visible.map((i) => (
               <InventoryRow
                 key={i.name}
                 selected={i.name === current?.name}
@@ -299,7 +347,7 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
               </InventoryRow>
             ))}
           </div>
-          {items
+          {visible
             .filter((i) => i === current)
             .map((item) => (
               <section key={item.name}>
@@ -323,6 +371,7 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
                       .filter(
                         (a) =>
                           a.id !== "retire" &&
+                          (!trash || a.id === "start") &&
                           (a.id !== "start" || item.status !== "running") &&
                           (a.id !== "stop" || item.status === "running") &&
                           !(
@@ -343,14 +392,14 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
                           disabled={
                             busy ||
                             item.status === "installing" ||
-                            (item.status === "retired" && !(item.native && id === "start")) ||
+                            (item.status === "retired" && id !== "start") ||
                             (id === "update" && !item.native && !item.sources?.length)
                           }
-                          aria-label={`${label} ${item.name}`}
+                          aria-label={`${trash ? "Restaurar" : label} ${item.name}`}
                           title={
                             item.native && item.status === "failed" && id === "start"
                               ? "Reintentar instalación o inicio"
-                              : item.native && item.status === "retired" && id === "start"
+                              : item.status === "retired" && id === "start"
                                 ? "Recuperar instalación con sus datos"
                                 : label
                           }
@@ -365,10 +414,10 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
                               );
                               return;
                             }
-                            void change(item.name, id, label);
+                            void change(item.name, id, trash ? "Restaurar" : label);
                           }}
                         >
-                          <Icon size={16} /> {label}
+                          <Icon size={16} /> {trash ? "Restaurar" : label}
                         </button>
                       ))}
 
@@ -414,7 +463,7 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
                           <Trash2 size={16} /> Eliminar del panel
                         </button>
                       )}
-                      {allowCreate && !item.native && (
+                      {allowCreate && !item.native && !trash && (
                         <button
                           type="button"
                           className="secondary"

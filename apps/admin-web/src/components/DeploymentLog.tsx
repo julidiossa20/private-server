@@ -25,7 +25,10 @@ const labels: Record<string, string> = {
 };
 function line(text: string) {
   if (text.startsWith("Inicio · ")) return "Inicio · " + (labels[text.slice(9)] ?? "Operación");
-  if (text.startsWith("Error · ")) return "Error · " + (labels[text.slice(8)] ?? "Operación");
+  if (text.startsWith("Error · ")) {
+    const [operation, ...details] = text.slice(8).split(" · ");
+    return ["Error", labels[operation ?? ""] ?? "Operación", ...details].join(" · ");
+  }
   return text;
 }
 function duration(ms: number) {
@@ -46,12 +49,14 @@ export function DeploymentLog({
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const feed = useRef<HTMLDivElement>(null);
+  const [copyStatus, setCopyStatus] = useState("");
   const [follow, setFollow] = useState(true);
   const [clock, setClock] = useState(Date.now());
   const live = item.status === "installing";
   const i = entries.findLastIndex((e) => e.message.startsWith("Inicio · "));
   const rows = entries.slice(i < 0 ? 0 : i);
   const last = rows.at(-1);
+  const diagnostic = rows.findLast((event) => event.message.startsWith("Fallo · "))?.message;
   const phase = rows.findLast((r) => r.progress)?.progress;
   const failed =
     item.status === "failed" || item.status === "interrupted" || last?.message.startsWith("Error");
@@ -146,11 +151,18 @@ export function DeploymentLog({
           </small>
           <p role="status">
             {current && live && last?.message.startsWith("Compilando") ? current + " · " : ""}
-            {last ? line(last.message) : statusNames[item.status]}
+            {failed && diagnostic ? diagnostic : last ? line(last.message) : statusNames[item.status]}
           </p>
           <dl>
             {Object.entries({
-              Estado: statusNames[item.status],
+              Aplicación: statusNames[item.status],
+              "Última operación": live
+                ? "En curso"
+                : failed
+                  ? "Fallida"
+                  : complete
+                    ? "Completada"
+                    : undefined,
               Duración:
                 live && started
                   ? duration(Math.max(0, clock - Date.parse(started)))
@@ -180,6 +192,23 @@ export function DeploymentLog({
           </details>
           <details>
             <summary>Historial de operaciones</summary>
+            <button
+              type="button"
+              className="secondary"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(
+                    rows.map((row) => row.time + " " + line(row.message)).join("\n"),
+                  );
+                  setCopyStatus("Registro copiado");
+                } catch {
+                  setCopyStatus("Selecciona y copia el registro manualmente");
+                }
+              }}
+            >
+              Copiar última operación
+            </button>
+            <span role="status">{copyStatus}</span>
             {item.history
               ?.slice()
               .reverse()

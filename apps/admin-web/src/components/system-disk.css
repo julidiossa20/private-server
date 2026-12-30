@@ -1,0 +1,154 @@
+.system-disk,
+.system-disk .disk-totals,
+.system-disk .disk-details,
+.system-disk dl {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+}
+.system-disk .disk-totals {
+  grid-template-columns: repeat(auto-fit, minmax(min(13rem, 100%), 1fr));
+}
+.system-disk .disk-details {
+  grid-template-columns: 2fr 1fr;
+}
+.system-disk article {
+  padding: 1.2rem;
+  border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+  border-radius: 12px;
+  background: color-mix(in srgb, #82d7af 6%, transparent);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.system-disk .disk-totals strong {
+  display: block;
+  font-size: clamp(1.25rem, 2vw, 2rem);
+  margin-top: 0.7rem;
+}
+.system-disk :is(header, form, h3) {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+.system-disk header {
+  justify-content: space-between;
+}
+.system-disk form {
+  align-items: flex-end;
+}
+.system-disk :is(h2, h3) {
+  margin: 0 0 0.65rem;
+}
+.system-disk progress {
+  width: 100%;
+  height: 1.4rem;
+  accent-color: #66cf99;
+}
+.system-disk dl {
+  grid-template-columns: repeat(auto-fit, minmax(min(18rem, 100%), 1fr));
+}
+.system-disk dl div {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.system-disk dd {
+  margin: 0;
+  font-weight: 600;
+}
+.system-disk .resource-list {
+  max-width: 100%;
+  overflow: auto;
+}
+.system-disk table {
+  width: 100%;
+  text-align: left;
+  border-collapse: collapse;
+}
+.system-disk :is(th, td) {
+  padding: 0.75rem;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+}
+.system-disk label {
+  display: grid;
+  gap: 0.4rem;
+}
+.system-disk input {
+  width: 6rem;
+}
+@media (max-width: 720px) {
+  .system-disk .disk-details {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .system-disk article {
+    padding: 0.875rem;
+  }
+}
+
+.restore-inspect article {
+  padding: clamp(1rem, 3vw, 2rem);
+  border-radius: 1rem;
+  margin-block: 1rem;
+  border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+  overflow-wrap: anywhere;
+}
+.restore-inspect form,
+.restore-inspect label {
+  display: grid;
+  gap: 0.65rem;
+  min-width: 0;
+  margin-block: 0.8rem;
+}
+.restore-inspect :is(input, select) {
+  max-width: 100%;
+  min-width: 0;
+  width: 100%;
+  min-height: 44px;
+}
+.restore-inspect .restore-report {
+  padding: 1rem;
+  background: color-mix(in srgb, #97e9ba 9%, transparent);
+  border-radius: 0.7rem;
+  overflow-wrap: anywhere;
+}
+
+.project-tabs {
+  border: 0;
+  padding: 0;
+  margin: 0 0 1rem;
+  min-width: 0;
+}
+.restore-inspect > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+.restore-inspect input[type="file"]::file-selector-button {
+  background: transparent;
+  color: inherit;
+  border: 1px solid currentColor;
+  border-radius: 0.5rem;
+  padding: 0.5rem;
+  margin-right: 0.5rem;
+}
+.restore-inspect input[type="password"] {
+  background: transparent;
+  color: inherit;
+  border-radius: 0.5rem;
+  border: 1px solid color-mix(in srgb, currentColor 40%, transparent);
+  padding: 0.6rem;
+}
+.system-disk .archive-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding-block: 0.65rem;
+  overflow-wrap: anywhere;
+}
+.system-disk .archive-item input {
+  width: 1.15rem;
+  height: 1.15rem;
+  accent-color: #246b53;
+  flex: none;
+}

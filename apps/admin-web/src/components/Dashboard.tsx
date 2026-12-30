@@ -12,9 +12,9 @@ import {
   Thermometer,
   Timer,
 } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
-import { api } from "../services/api";
+import { type ReactNode, useEffect, useState } from "react";
 import type { Host } from "../services/api";
+import { api } from "../services/api";
 
 export function formatSize(bytes: number | null | undefined) {
   return typeof bytes === "number"

@@ -106,10 +106,13 @@ En el Samsung, Docker ejecutó PostgreSQL 18.7 aislado, sin puertos publicados. 
 Se verificó en el Samsung la revisión instalada con API, ejecutor y Nginx activos. HTTPS del panel en 192.168.8.195 con SNI private-server.lan y CA local devolvió estado operativo. Windows resolvió el nombre a 192.168.8.131. El puerto 8443 respondió 502 antes de crear portal-web. La plantilla usa el puerto local 981 para el servicio web de nginxinc/nginx-unprivileged de ese proyecto. El WD estaba montado en /mnt/private-storage. La prueba autenticada creó portal-web con almacenamiento efímero, detuvo y arrancó el servicio. Se verificó la bienvenida de Nginx por HTTPS con la CA local y HTTP 200 tras el arranque.
 
 Photos develop, docker-compose.prod.yml, declara seis servicios y supera el límite de cuatro del ejecutor. Compose en el Samsung resolvió db, api y web por defecto. La migración requiere el perfil maintenance y PROD_MIGRATION_DATABASE_URL. El análisis local bloqueó el proyecto antes de compilar.
+
 ### 2026-12-26 · Despliegues
+
 Se retiró el acceso al asistente Photos en Despliegues y el límite de cuatro servicios del contrato, análisis y formulario. Typecheck y build locales correctos. SSH con clave conocida en .195, almacenamiento montado, HTTPS 200 con panel-root.crt explícito. Brume devuelve .131 y Windows rechaza la raíz por defecto. sudo requiere contraseña. Pendientes motor Compose nativo, integración completa, instalación, Photos y persistencia.
 
 ### Red de oficina · MT3600BE
+
 La reserva de oficina del Samsung se verificó por SSH. Los registros vigentes se mantienen en [la guía de acceso](brume-3.md).
 
 HTTPS /api/health en .195 con nombre private-server.lan y CA explícita devolvió 200 con TLS validado. El operador confirmó nginx -t y UUID coincidente. DNS duplicado pendiente. TerraMaster local incorpora modelo y capacidad desde sysfs tras comprobar montaje, con TypeScript correcto. Pendiente instalar y validar en el Samsung.
@@ -117,6 +120,7 @@ HTTPS /api/health en .195 con nombre private-server.lan y CA explícita devolvi�
 Photos develop c9a523d07421b88f97a0ced821f57b726c6c9529. En el Samsung, docker compose config con valores ficticios y perfiles maintenance y processing resolvió api, db, document-renderer, migrate, web y worker. La opción --no-interpolate falló al procesar el puerto de web. Compiló el módulo local de inspección nativa. Pendiente integrarlo al ejecutor y desplegar.
 
 ### 2026-12-26 · Panel y Compose
+
 Instalado el primer paquete Compose. API, ejecutor y proxy activos. La CA del panel se verificó contra el Samsung y se incorporó con autorización a CurrentUser/Root. Edge abrió el panel. El router de oficina sigue devolviendo dos direcciones, por lo que la prueba de Edge usó una resolución puntual a .195.
 La revisión de develop se verificó por SHA-256 y se preparó en el WD. La API autenticada del panel detectó los seis servicios en docker-compose.prod.yml y aceptó photos-dev. PostgreSQL 18 inició con los datos del disco registrado. Primera instalación incompleta por imágenes auxiliares, TTY y permisos de archivos dentro de la imagen. Se corrigieron los dos primeros en el código local. Nueva compilación en curso con fuentes legibles para el usuario del contenedor. Pruebas locales anteriores al empaquetado: 24 correctas en 13 archivos y typecheck correcto.
 
@@ -125,17 +129,23 @@ El panel aceptó Photos develop. Se completaron la migración y la inicializaci�
 Instalada la versión e1dd7f22485f4a5a803fc40a mediante sudo y paquete verificado. Edge autenticado en el panel: recuperación autorizada de photos-dev desde retirado, parada e inicio por la API del panel. Cinco servicios en ejecución, HTTPS de Photos y /api/v1/ready 200 en ambos arranques. Falta releer la fila de prueba. La revisión de GitHub todavía requiere preparación y aprobación externa. La instalación nueva desde cero con el panel no se ha validado.
 
 ### 2026-12-26 ? Despliegue independiente por formulario y registros
+
 Desde Edge se pulsó Nuevo despliegue (GitHub, develop, docker-compose.prod.yml). Se introdujeron en el formulario las cuatro variables compatibles de D:/photos/.env y se verificó la ruta /mnt/private-storage/deployments/photos-nuevo antes de confirmar. El panel recibió 202. La descarga verificada, compilación sin cach?, PostgreSQL 18, migración, permisos y medios se ejecutaron desde el panel. El repositorio está autorizado por revisión. La red de la nueva instalación es independiente. El proxy interno necesitó ajustar su puerta de enlace de confianza mediante una actualización desde el formulario.
 Versión instalada 9c5c31cff0ec4e349328c826. Registros muestra las fases de Compose y el historial. Eliminar requiere retirada previa, permisos y nombre exacto. Archiva el registro y preserva los datos y vol?menes externos. No se eliminó ninguna instalación en las pruebas.
 Edge abrió https://192.168.8.195:9444/ con TLS verificado. Alta de prueba aceptada. Detener e Iniciar desde los botones de la fila nueva, acceso posterior con la cuenta creada (204), disponibilidad 200. No se comprobó la persistencia de una foto. Para recuperar un fallo consultar Registros, verificar el UUID y comprobar que la carpeta del proyecto corresponde al montaje registrado antes de reintentar. No borrar la carpeta ni inicializar un PostgreSQL nuevo sobre datos existentes.
 
 ### 2026-12-27 · Inventario TerraMaster y validación gráfica
+
 En el Samsung se instaló la revisión da63a3f9ea2685137f16d43c. Servicios de API, ejecutor y proxy activos. Prueba con Edge: la consulta al ejecutor devolvió 200, WD de 2 TB y ext4, UUID cotejado con el montaje del servidor. Se exploraron los metadatos reales en deployments/photos-nuevo y se simuló la retirada sin desmontar. El inventario informa de un disco USB. La bahía no está confirmada. Sin smartctl ni UDisks2 en el equipo. No se desconectó el dispositivo.
 Los registros retirados se mantuvieron archivados. El asistente rechazó una URL ajena a GitHub y una carpeta ocupada. Se seleccionó una nueva carpeta externa, se completó el formulario y el panel aceptó photos-terra en develop con HTTP 202. Se observaron procesos de compilación. Pruebas locales: 30 correctas en 14 archivos, tipado y paquete correctos. La aprobación de la revisión y los parámetros de publicación se registraron durante la instalación administrativa.
+
 ### 2026-12-27 · Photos Terra, validación por pasos y explorador
+
 El formulario de Edge aceptó photos-terra con HTTP 202 después de bloquear una URL no válida y una carpeta ya ocupada. Se descargó desde GitHub la revisión de develop identificada por la huella registrada. El proceso de instalación ejecutó la compilación, preparación, migraciones y comprobación de salud. La sesión inicial de seguimiento expiró. La comprobación posterior de disponibilidad devolvió 200.
 La versión 397ba56f5be1c6c11e17a87d se instaló en el Samsung. Los cinco contenedores estaban activos. Los enlaces a db, document-jobs y media apuntaban a /mnt/private-storage/deployments/photos-terra. En Edge se verificaron navegación de árbol, enlaces de ruta, subir, atrás y adelante, cambio de vista y ausencia de desbordamiento en 390 y 1380 px. La asociación con photos-terra y tres carpetas apareció en pantalla. El primer intento de prueba de detención interrumpió la automatización tras aceptar dos veces un diálogo. Se reanudó desde la interfaz, se verificó el arranque de PostgreSQL, acceso de la cuenta registrada antes de parar (204) y disponibilidad (200). Sin desconexión física ni reinicio del host.
+
 ### 2026-12-27 · Registros y disco
+
 El diálogo Registros organiza los eventos del ejecutor a la izquierda y el resumen a la derecha. El porcentaje de Docker Compose refleja etapas cerradas, no bytes transferidos. En compilación se extraen únicamente los contadores de pasos de Docker; no se guarda la salida bruta. Sin total, el progreso se muestra indeterminado. El 100 % exige el cierre satisfactorio. El seguimiento del final se suspende al desplazar la lista y puede reanudarse.
 
 En el inventario general, Ver detalles abre el disco y las cinco vistas: Resumen, Carpetas, Aplicaciones, Salud e Historial. Volver a discos recupera el inventario. La ilustración del gabinete no implica saber qué bahía está ocupada. Los sectores, el espacio y los UUID se consultan en el sistema. Las funciones de apagado y desmontaje no se activan al abrir la verificación.
@@ -144,6 +154,7 @@ Compilación y tipado correctos. 30 pruebas en 14 archivos. En Edge local con un
 Prueba adicional en Edge local con inventario de ensayo: cuatro bahías y navegación por las cinco vistas a 1360 y 390 píxeles sin desbordamiento de la página. Este ensayo no midió sensores ni simuló un desmontaje físico.
 
 ### 27/12/2026 · Panel del Samsung
+
 - Instalación verificada por SHA-256 y UUID. API, ejecutor y proxy activos. Se conservan las instrucciones de recuperación del panel y el certificado anterior.
 - El formulario permite elegir el nombre al crear el proyecto. El ejecutor aísla los volúmenes de cada instalación, comprueba los conflictos antes de instalar y permite retirar un intento sin contenedores.
 - Desde Edge se comprobó el inventario de dominios y el acceso a la CA pública. El router conserva la gestión del DNS. La CA de aplicaciones y su clave privada permanecen en /etc/private-server/domains, con acceso restringido.
@@ -154,6 +165,7 @@ Prueba adicional en Edge local con inventario de ensayo: cuatro bahías y navega
 - Desde Edge, la aplicación de Photos de la carpeta independiente apareció en Dominios. Se ejecutaron Detener e Iniciar en su fila de Despliegues. PostgreSQL 18.7 conservó una marca ficticia UUID en una tabla de prueba independiente después de cambiar el inicio del contenedor. Se verificó el montaje por UUID antes y después y el destino del volumen en el WD. La portada y /api/v1/ready respondieron 200. Registro cerrado y credenciales locales rechazadas. Pendiente el inicio de sesión en Photos y la emisión de un dominio elegido por el operador.
 
 ### 27/12/2026 · Despliegues y dominios desde main, revisión 0758a44
+
 - Se preparó el ejecutor Compose con aprobación del documento desde una sesión autenticada. El formulario fija el commit y la huella SHA-256. Se mantienen los contratos de arranque de instancias anteriores al actualizar el panel.
 - El contrato opcional x-private-server del documento acepta profiles, tasks, web (service y target), owners (volumen y UID) y origins (nombre de variable). Las tareas deben ser repetibles y compatibles con los datos anteriores. Recuperar la definición anterior no revierte SQL.
 - Análisis local de la definición productiva de Photos, comprobación de tipos, paquete de instalación y 42 pruebas correctos. Edge con datos de prueba aislados verificó la validación obligatoria y Dominios a 390 y 1440 px. La comprobación global de Biome sigue notificando incidencias fuera de estas pantallas.
@@ -201,3 +213,21 @@ Prueba adicional en Edge local con inventario de ensayo: cuatro bahías y navega
 - MEDIA_QUOTA_BYTES inválida provocó una operación fallida y recuperada. Se comprobó la retirada del valor de prueba, las seis variables restantes intactas, dos cuentas y cinco servicios activos.
 - Renovación del certificado de laboratorio desde Dominios. El panel verificó DNS y HTTPS con HTTP 200 para ps-automatic.home.arpa por LAN y WireGuard. TLS 1.3 validado desde Windows por ambas direcciones. El acceso desde otra red sigue sin confirmar. El panel muestra su vencimiento y el procedimiento de renovación.
 - Pruebas focalizadas de DNS y edición de variables superadas. Pendientes la prueba de reconexión forzada, bloqueada por la revisión automática, y la validación en Samsung de la migración local de Photos después de publicarla.
+
+## Diagnóstico de actualizaciones en revisión
+
+Se comprobó en PostgreSQL aislado que el rol restringido de Photos falla al bloquear la cola de similitud sin UPDATE de columna. El panel conserva el motivo del error, las revisiones y los tiempos de Compose. La clasificación de fallos de permisos usa mensajes delimitados del servicio antes de recuperar la versión anterior. Los registros completos permanecen en el servidor.
+
+La API y el panel compilan y pasaron 60 pruebas locales. Quedan pendientes el ensayo de actualización en Debian y la medición del tiempo de recuperación. El intento de consulta por SSH agotó el tiempo de conexión.
+
+## Recuperación, papelera e inventario interno
+
+El panel distingue proyectos retirados, inspección de carpetas y recuperación con configuración cifrada. El ejecutor necesita los directorios privados de estado definidos en la unidad systemd. La política de reutilización comprueba versión, ruta, propietario y uso del clúster antes del arranque. Se validó la selección de descargas con un directorio sintético, incluyendo el rechazo de una selección obsoleta. En Windows se ejecutó la suite local y se omitieron dos casos dependientes de Linux. En un contenedor Linux aislado pasaron las siete comprobaciones de papelera, reutilización y espacio de revisiones. Se probaron vistas con datos simulados a 390 y 1440 píxeles.
+
+Pendientes de ensayo integral en Debian: sustitución de equipo, compatibilidad del montaje real, restauración de PostgreSQL, actualización cronometrada y validación de HTTPS. Faltan la purga selectiva de recursos exclusivos del proyecto retirado y políticas de retención. El registro de un proyecto retirado se archiva al eliminarlo del panel.
+
+### Ensayo local y comprobación del servidor
+
+Se validó que la importación de un proyecto actualizado descarta las condiciones de sustitución de la revisión y el puerto local anterior. La prueba de interfaz llevó una configuración simulada hasta una vinculación rechazada y comprobó el borrado de la frase tras el error. El inventario interno distingue código, registros, metadatos de revisión, configuraciones archivadas y puntos PostgreSQL. Las fuentes y revisiones anteriores del disco externo se miden por separado, con un límite de tiempo y entradas.
+
+En Windows pasaron 73 pruebas y se omitieron dos casos de Linux, cubiertos en contenedor aislado. La consulta SSH de solo lectura identificó el ejecutor activo con la unidad anterior, el volumen ext4 montado y los nuevos directorios internos todavía ausentes. La cuenta de mantenimiento no pudo consultar Docker. Falta comparar los registros de la instalación con la reproducción local antes de atribuir el incidente al mismo permiso.

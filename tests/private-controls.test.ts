@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
-import { trashRequest } from "../apps/admin-api/src/disk-trash";
 import { publishDomain } from "../apps/admin-api/src/deployments/domains";
+import { trashRequest } from "../apps/admin-api/src/disk-trash";
 
 test("la papelera requiere una ruta relativa del disco y una referencia de restauración opaca", () => {
   const uuid = "74c8d3e2-7520-4c54-aa60-a7c47b208402";

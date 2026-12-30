@@ -32,7 +32,8 @@ export async function inspectNativeCompose(directory: string, file: string, valu
     "/usr/bin/docker",
     [
       "compose",
-      "--project-directory",directory,
+      "--project-directory",
+      directory,
       "--project-name",
       "private-server-review",
       "--env-file",
@@ -47,7 +48,7 @@ export async function inspectNativeCompose(directory: string, file: string, valu
     ],
     {
       cwd: directory,
-      env: { ...environment,PATH: "/usr/bin:/bin",BUILDKIT_NO_CLIENT_TOKEN:"1" },
+      env: { ...environment, PATH: "/usr/bin:/bin", BUILDKIT_NO_CLIENT_TOKEN: "1" },
       timeout: 30000,
       maxBuffer: 2 * 1024 * 1024,
     },

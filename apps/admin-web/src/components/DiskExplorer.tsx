@@ -17,7 +17,7 @@
   Trash2,
   Undo2,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatSize } from "./Dashboard";
 import "./disk-explorer.css";
 export type DiskEntry = {
@@ -51,11 +51,292 @@ function FileIcon({ entry, open = false }: { entry: DiskEntry; open?: boolean })
 }
 
 import { api } from "../services/api";
+export type TrashEntry = { id: string; segments: string[]; at: string; bytes?: number; locked: boolean };
+type TrashJob = {
+  phase: "idle" | "running" | "complete" | "blocked" | "interrupted";
+  done: number;
+  files: number;
+  total: number;
+  started: string;
+};
+function EmptyTrash({
+  uuid,
+  csrf,
+  disabled,
+  selected,
+  allowed,
+  refresh,
+}: {
+  uuid: string;
+  csrf: string;
+  disabled: boolean;
+  selected: TrashEntry[];
+  allowed: TrashEntry[];
+  refresh: () => Promise<void>;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [review, setReview] = useState<TrashEntry[]>([]);
+  const [confirmation, setConfirmation] = useState("");
+  const [job, setJob] = useState<TrashJob>();
+  const [problem, setProblem] = useState("");
+  const [locking, setLocking] = useState(false);
+  const updated = useRef(refresh);
+  useEffect(() => {
+    updated.current = refresh;
+  }, [refresh]);
+  const check = useCallback(
+    async (action: "status" | "purge", items: TrashEntry[] = []) => {
+      return api<TrashJob>("/deployments/storage/trash", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+        body: JSON.stringify(
+          action === "purge"
+            ? { action, uuid, confirm: "ELIMINAR", ids: items.map((item) => item.id) }
+            : { action, uuid },
+        ),
+      });
+    },
+    [uuid, csrf],
+  );
+  const active = job?.phase === "running";
+  useEffect(() => {
+    let cancelled = false;
+    let timer: number | undefined;
+    const update = async () => {
+      try {
+        const result = await check("status");
+        if (cancelled) return;
+        setJob(result);
+        setProblem("");
+        if (result.phase === "running") timer = window.setTimeout(update, 1600);
+        else if (active) await updated.current();
+      } catch {
+        if (!cancelled) {
+          setProblem("No se pudo consultar la operación. Se volverá a intentar.");
+          timer = window.setTimeout(update, 4000);
+        }
+      }
+    };
+    void update();
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [active, check]);
+  function reviewItems(items: TrashEntry[]) {
+    if (!items.length || items.length > 500 || disabled || active || locking) return;
+    setConfirmation("");
+    setReview(items);
+    dialog.current?.showModal();
+  }
+  async function start() {
+    if (!review.length || locked || confirmation !== "ELIMINAR") return;
+    setLocking(true);
+    try {
+      const result = await check("purge", review);
+      setJob({ ...result, phase: "running" });
+      dialog.current?.close();
+    } catch {
+      setProblem("Operación bloqueada. Revisa la unidad y las aplicaciones vinculadas.");
+      dialog.current?.close();
+    } finally {
+      setLocking(false);
+    }
+  }
+  const locked = Boolean(disabled || active || locking || !job);
+  return (
+    <>
+      <div className="bin-actions">
+        <button
+          type="button"
+          className="danger"
+          disabled={locked || !selected.length || selected.length > 500}
+          onClick={() => reviewItems(selected)}
+        >
+          Eliminar definitivamente ({selected.length})
+        </button>
+        <button
+          type="button"
+          disabled={locked || !allowed.length || allowed.length > 500}
+          onClick={() => reviewItems(allowed)}
+        >
+          Vaciar papelera
+        </button>
+      </div>
+      {allowed.length > 500 && (
+        <p>Selecciona grupos de hasta 500 elementos. Los protegidos permanecen en la papelera.</p>
+      )}
+      {job && job.phase !== "idle" && (
+        <div role="status">
+          <strong>
+            {
+              {
+                running: "Eliminación en curso",
+                blocked: "Operación bloqueada. Revisa los elementos restantes.",
+                interrupted: "Interrumpida. Vuelve a revisar la selección.",
+                complete: "Eliminación finalizada",
+              }[job.phase]
+            }
+          </strong>
+          <p>
+            {job.done} de {job.total} elementos · {job.files} entradas procesadas ·{" "}
+            {new Date(job.started).toLocaleString("es")}
+          </p>
+          <progress max={job.total} value={job.done} aria-label="Elementos eliminados" />
+        </div>
+      )}
+      {problem && <p role="alert">{problem}</p>}
+      <dialog ref={dialog} className="bin-dialog" aria-label="Confirmar eliminación definitiva">
+        <h3>Eliminar definitivamente</h3>
+        <p>
+          Esta operación es irreversible. Si el disco se desconecta, la eliminación podría quedar
+          incompleta.
+        </p>
+        <code>Disco {uuid}</code>
+        <ul>
+          {review.map((item) => (
+            <li key={item.id}>
+              /{item.segments.join("/")} · {formatSize(item.bytes)}
+            </li>
+          ))}
+        </ul>
+        <strong>
+          {review.length} elementos · {formatSize(review.reduce((n, row) => n + (row.bytes ?? 0), 0))}{" "}
+          ocupados
+        </strong>
+        <label>
+          Escribe ELIMINAR para confirmar
+          <input
+            value={confirmation}
+            autoComplete="off"
+            onChange={(event) => setConfirmation(event.target.value)}
+          />
+        </label>
+        <div className="bin-actions">
+          <button type="button" disabled={locking} onClick={() => dialog.current?.close()}>
+            Volver
+          </button>
+          <button
+            type="button"
+            className="danger"
+            disabled={locked || confirmation !== "ELIMINAR"}
+            onClick={() => void start()}
+          >
+            Eliminar definitivamente
+          </button>
+        </div>
+      </dialog>
+    </>
+  );
+}
+
+function TrashContents({
+  csrf,
+  refresh,
+  entries,
+  uuid,
+  disabled,
+  restore,
+}: {
+  csrf: string;
+  refresh: () => Promise<void>;
+  entries: TrashEntry[];
+  uuid: string;
+  disabled: boolean;
+  restore: (ids: string[], title: string) => Promise<void>;
+}) {
+  const [selected, setSelected] = useState<string[]>([]);
+  const allowed = entries.filter((item) => !item.locked).map((item) => item.id);
+  const chosen = allowed.filter((key) => selected.includes(key));
+  const total = entries.reduce((sum, row) => sum + (row.bytes ?? 0), 0);
+  return (
+    <section aria-label="Papelera" className="trash-panel">
+      <header>
+        <h3>Papelera del disco</h3>
+        <code>{uuid}</code>
+      </header>
+      <p>
+        {entries.length} elementos · {entries.some((row) => row.bytes === undefined) ? "Al menos " : ""}
+        {formatSize(total)} ocupados
+      </p>
+      {!entries.length ? (
+        <p>Sin elementos.</p>
+      ) : (
+        <>
+          <div className="bin-actions">
+            <label>
+              <input
+                type="checkbox"
+                disabled={disabled || !allowed.length}
+                checked={Boolean(allowed.length) && chosen.length === allowed.length}
+                onChange={(e) => setSelected(e.target.checked ? allowed : [])}
+              />{" "}
+              Todos los disponibles
+            </label>
+            <button
+              type="button"
+              disabled={disabled || !chosen.length}
+              onClick={() => void restore(chosen, chosen.length + " elementos")}
+            >
+              <Undo2 /> Restaurar selección ({chosen.length})
+            </button>
+          </div>
+          <EmptyTrash
+            uuid={uuid}
+            csrf={csrf}
+            disabled={disabled}
+            refresh={refresh}
+            selected={entries.filter((e) => chosen.includes(e.id))}
+            allowed={entries.filter((e) => !e.locked)}
+          />
+          {entries.map((t) => (
+            <div key={t.id} className="bin-entry">
+              <label>
+                <input
+                  type="checkbox"
+                  disabled={disabled || t.locked}
+                  checked={chosen.includes(t.id)}
+                  onChange={(e) =>
+                    setSelected(
+                      e.target.checked ? [...chosen, t.id] : chosen.filter((id) => id !== t.id),
+                    )
+                  }
+                />
+                <b>{t.segments.at(-1)}</b>
+              </label>
+              <div>
+                <code>/{t.segments.join("/")}</code>
+                <br />
+                <time dateTime={t.at}>{new Date(t.at).toLocaleString("es")}</time>
+              </div>
+              <span>{t.bytes === undefined ? "Sin medir" : formatSize(t.bytes)}</span>
+              {t.locked ? (
+                <span title="Ruta reservada, aplicación asociada o contenido no verificable">
+                  <LockKeyhole />
+                  Protegido
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => void restore([t.id], t.segments.join("/"))}
+                >
+                  <Undo2 /> Restaurar
+                </button>
+              )}
+            </div>
+          ))}
+        </>
+      )}
+    </section>
+  );
+}
+
 export function DiskExplorer({ uuid, csrf, root, model, path, data, busy, owner, scan }: Props) {
-  const [trash, setTrash] = useState<{ id: string; segments: string[]; at: string }[]>();
+  const [trash, setTrash] = useState<TrashEntry[]>();
   const [mutating, setMutating] = useState(false);
   const [issue, setIssue] = useState("");
-  async function move(action: "trash" | "list" | "restore", selected?: string, id?: string) {
+  async function move(action: "trash" | "list" | "restore", selected?: string, ids?: string[]) {
     if (mutating || busy) return;
     const confirm =
       action === "trash"
@@ -75,20 +356,18 @@ export function DiskExplorer({ uuid, csrf, root, model, path, data, busy, owner,
     setIssue("");
     try {
       const call = (value: unknown) =>
-        api<{ id: string; segments: string[]; at: string }[]>("/deployments/storage/trash", {
+        api<TrashEntry[]>("/deployments/storage/trash", {
           method: "POST",
           headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
           body: JSON.stringify(value),
         });
-      if (action !== "list") {
-        await call(
-          action === "trash"
-            ? { action, uuid, segments: [...path, selected], confirm }
-            : { action, uuid, id },
-        );
-        await scan(path);
+      try {
+        if (action === "trash") await call({ action, uuid, segments: [...path, selected], confirm });
+        if (action === "restore") for (const id of ids ?? []) await call({ action, uuid, id });
+      } finally {
+        if (action !== "list") await scan(path);
+        setTrash(await call({ action: "list", uuid }));
       }
-      setTrash(await call({ action: "list", uuid }));
     } catch (err) {
       setIssue(err instanceof Error ? err.message : "Operación bloqueada.");
     } finally {
@@ -346,23 +625,15 @@ export function DiskExplorer({ uuid, csrf, root, model, path, data, busy, owner,
           </div>
           {issue && <p role="alert">{issue}</p>}
           {trash && (
-            <section aria-label="Papelera" className="trash-panel">
-              <b>Papelera del disco</b>
-              {!trash.length && <p>Sin elementos.</p>}
-              {trash.map((t) => (
-                <p key={t.id}>
-                  <code>{t.segments.join("/")}</code>
-                  <button
-                    type="button"
-                    disabled={mutating || busy}
-                    onClick={() => void move("restore", t.segments.join("/"), t.id)}
-                  >
-                    <Undo2 />
-                    Restaurar
-                  </button>
-                </p>
-              ))}
-            </section>
+            <TrashContents
+              key={uuid}
+              csrf={csrf}
+              refresh={() => move("list")}
+              entries={trash}
+              uuid={uuid}
+              disabled={mutating || busy}
+              restore={(ids, title) => move("restore", title, ids)}
+            />
           )}
           <div className="file-scroll" ref={surface}>
             {!tiles && (

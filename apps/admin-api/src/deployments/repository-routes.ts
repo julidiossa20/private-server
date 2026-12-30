@@ -120,6 +120,44 @@ export function registerRepositoryRoutes(
     }
   });
 
+  app.post("/api/repositories/recover-source", async (request, response) => {
+    const input = z
+      .strictObject({
+        repository: z.string().regex(/^https:\/\/github\.com\/[a-z0-9-]+\/[a-z0-9_.-]+$/i),
+        commit: z.string().regex(/^[a-f0-9]{40}$/i),
+        file: z.string().max(255),
+        digest: z.string().regex(/^[a-f0-9]{64}$/),
+        uuid: z.string().uuid(),
+      })
+      .safeParse(request.body);
+    if (!input.success || inspecting)
+      return response.status(409).json({ error: "Falta una revisión de origen verificable." });
+    inspecting = true;
+    try {
+      const { repository, commit, file, digest, uuid } = input.data;
+      const inspection = await inspectRepository(
+        repositoryInput.parse({ url: repository, revision: commit, file }),
+      );
+      if (
+        inspection.repository !== repository ||
+        inspection.commit !== commit ||
+        inspection.file !== file ||
+        !("compose" in inspection) ||
+        inspection.compose?.digest !== digest ||
+        !inspection.review ||
+        inspection.review.blockers.length
+      )
+        throw Error();
+      await transferSource(repository, commit, file, digest, uuid);
+      response.json({ approved: commit });
+    } catch {
+      response.status(409).json({
+        error: "La revisión exacta no está disponible o ha cambiado el contrato de ejecución.",
+      });
+    } finally {
+      inspecting = false;
+    }
+  });
   const preflight = runnerProxy(database, true, false, false, true);
   app.post(["/api/repositories/deploy", "/api/repositories/validate"], async (request, response) => {
     const validation = request.path.endsWith("/validate");

@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { newDeployment } from "../apps/admin-api/src/deployments/contracts";
-import { composeDocument } from "../apps/admin-api/src/deployments/runner";
+import { canRestoreImages, composeDocument } from "../apps/admin-api/src/deployments/runner";
 
 test("la entrada rechaza claves privilegiadas y la salida no publica puertos", () => {
   const input = {
@@ -31,4 +31,22 @@ test("la entrada rechaza claves privilegiadas y la salida no publica puertos", (
   });
   expect(spec.services["web-app"]).not.toHaveProperty("ports");
   expect(spec.services["web-app"]).not.toHaveProperty("volumes");
+});
+
+test("restaurar requiere las referencias originales aprobadas de todos los servicios", () => {
+  const images = { web: "nginxinc/nginx-unprivileged@sha256:" + "a".repeat(64) };
+  const approved = new Set(["docker.io/nginxinc/nginx-unprivileged"]);
+  const sources = [{ name: "web", image: "docker.io/nginxinc/nginx-unprivileged:stable-alpine" }];
+  expect(canRestoreImages(sources, images, approved)).toBe(true);
+  expect(canRestoreImages(sources, images, new Set())).toBe(false);
+  expect(canRestoreImages(undefined, images, approved)).toBe(false);
+  expect(canRestoreImages(sources, { ...images, other: images.web }, approved)).toBe(false);
+  expect(canRestoreImages(sources, { web: "nginxinc/nginx-unprivileged:latest" }, approved)).toBe(false);
+  expect(
+    canRestoreImages(
+      sources,
+      { web: "busybox@sha256:" + "b".repeat(64) },
+      new Set([...approved, "docker.io/library/busybox"]),
+    ),
+  ).toBe(false);
 });

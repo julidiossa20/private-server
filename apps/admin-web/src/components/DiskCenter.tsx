@@ -413,7 +413,9 @@ export function DiskCenter({
           {view === 1 && (
             <div className="disk-files">
               {disk.uuid && data ? (
-                <DiskExplorer uuid={disk.uuid} csrf={csrf}
+                <DiskExplorer
+                  uuid={disk.uuid}
+                  csrf={csrf}
                   root={disk.path ?? ""}
                   model={current?.model?.replaceAll("_", " ") ?? "WD"}
                   data={data}

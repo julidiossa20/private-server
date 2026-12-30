@@ -1,5 +1,5 @@
-import { Resolver } from "node:dns/promises";
 import { X509Certificate } from "node:crypto";
+import { Resolver } from "node:dns/promises";
 import { get } from "node:https";
 import { isIPv4 } from "node:net";
 import { TLSSocket } from "node:tls";
