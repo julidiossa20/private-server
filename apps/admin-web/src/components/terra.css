@@ -1,21 +1,23 @@
 .disk-center.tm {
   --frost: color-mix(in srgb, var(--accent) 10%, var(--panel));
   --tint: color-mix(in srgb, var(--accent) 6%, var(--panel));
-  gap: 18px;
+  gap: 20px;
   min-width: 0;
   font-size: 14px;
   container-type: inline-size;
+  /* Usar todo el ancho disponible */
+  width: 100%;
 }
 .disk-center.tm :where(h2, h3) {
   font-weight: 680;
   letter-spacing: -0.03em;
 }
 .disk-center.tm h2 {
-  font-size: clamp(24px, 3cqw, 35px);
+  font-size: clamp(22px, 2.8cqw, 32px);
 }
 .disk-center.tm h3 {
-  margin: 0 0 14px;
-  font-size: 18px;
+  margin: 0 0 12px;
+  font-size: 16px;
 }
 .tm .tm-title {
   flex-wrap: wrap;
@@ -119,10 +121,10 @@
   color: var(--muted);
 }
 .tm .tm-dashboard {
-  grid-template-columns: minmax(0, 2.1fr) minmax(260px, 1fr);
+  grid-template-columns: minmax(0, 2.4fr) minmax(240px, 1fr);
 }
 .tm-stats {
-  margin-bottom: 20px;
+  margin-bottom: 16px;
 }
 .tm .tm-stats div {
   display: grid;

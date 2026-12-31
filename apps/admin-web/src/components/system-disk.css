@@ -7,28 +7,40 @@
   min-width: 0;
 }
 .system-disk .disk-totals {
-  grid-template-columns: repeat(auto-fit, minmax(min(13rem, 100%), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr));
 }
 .system-disk .disk-details {
   grid-template-columns: 2fr 1fr;
 }
 .system-disk article {
-  padding: 1.2rem;
-  border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
-  border-radius: 12px;
-  background: color-mix(in srgb, #82d7af 6%, transparent);
+  padding: 1.1rem 1.2rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius, 12px);
+  background: var(--panel);
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.system-disk .disk-totals article {
+  background: var(--panel2);
+}
+.system-disk .disk-totals span {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  font-weight: 600;
+}
 .system-disk .disk-totals strong {
   display: block;
-  font-size: clamp(1.25rem, 2vw, 2rem);
-  margin-top: 0.7rem;
+  font-size: clamp(1.2rem, 1.8vw, 1.75rem);
+  margin-top: 0.5rem;
+  letter-spacing: -0.025em;
+  font-weight: 700;
 }
 .system-disk :is(header, form, h3) {
   display: flex;
   align-items: center;
-  gap: 1rem;
+  gap: 0.75rem;
   flex-wrap: wrap;
 }
 .system-disk header {
@@ -38,20 +50,33 @@
   align-items: flex-end;
 }
 .system-disk :is(h2, h3) {
-  margin: 0 0 0.65rem;
+  margin: 0 0 0.6rem;
+  letter-spacing: -0.02em;
 }
 .system-disk progress {
   width: 100%;
-  height: 1.4rem;
-  accent-color: #66cf99;
+  height: 10px;
+  accent-color: var(--accent, #66cf99);
+  border-radius: 10px;
 }
 .system-disk dl {
-  grid-template-columns: repeat(auto-fit, minmax(min(18rem, 100%), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr));
 }
 .system-disk dl div {
   display: flex;
   justify-content: space-between;
+  align-items: center;
   gap: 0.5rem;
+  padding-block: 0.4rem;
+  border-bottom: 1px solid var(--border);
+  font-size: 13.5px;
+}
+.system-disk dl div:last-child {
+  border-bottom: 0;
+}
+.system-disk dt {
+  color: var(--muted);
+  font-size: 12.5px;
 }
 .system-disk dd {
   margin: 0;
@@ -67,12 +92,19 @@
   border-collapse: collapse;
 }
 .system-disk :is(th, td) {
-  padding: 0.75rem;
-  border-bottom: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+  padding: 0.65rem 0.75rem;
+  border-bottom: 1px solid var(--border);
+}
+.system-disk th {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  font-weight: 600;
 }
 .system-disk label {
   display: grid;
-  gap: 0.4rem;
+  gap: 0.35rem;
 }
 .system-disk input {
   width: 6rem;

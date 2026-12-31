@@ -252,3 +252,26 @@ Se activó d0f186b77e2fe56d28c406c5 por SSH con el instalador del repositorio y 
 - Huellas coincidentes entre la compilación local y la instalación: `web/assets/index-BYxRsiOB.js` `59696cbc…` y `api/main.js` `f7166cac…`. Directorios internos `/var/lib/private-server-projects` y `/var/lib/private-server-recovery` presentes con modo 0700 y propietario root:private-server. WD montado por el mismo UUID `83c883b4-ca15-46cb-a0aa-92065650cb2e`.
 - El directorio de estado rechaza la lectura con la cuenta de mantenimiento, como corresponde a su modo 0700; la copia de respaldo quedó registrada por el instalador durante la ejecución sudo.
 - Pendientes que requieren al propietario: publicar la revisión de Photos con los cambios en staging para actualizar las instancias desde el panel, validar el bloqueo de `similarity_queue` en la base real y la ronda del archivo de 5.185,9 MiB. Siguen abiertos el cliente WireGuard externo con el perfil nuevo y el arranque en frío observado.
+
+
+### 31 de diciembre de 2026 · Revisión visual del panel
+
+- Rediseño de estilos de Private Server para corregir el espacio vacío en TerraMaster y mejorar la legibilidad general. TypeScript y compilación correctos.
+- **Problema principal resuelto:** `storage.css` limitaba `.settings:has(.disk-center)` a 1150 px. Sustituido por una regla que suprime el `max-width` y el `padding` del contenedor cuando el contenido es de ancho completo (TerraMaster, Almacenamiento del sistema, Inventario).
+- **Colores y contraste:** Variables de color levemente ajustadas para mayor contraste en el tema oscuro. Fondo ligeramente más oscuro, borde más definido, texto secundario (`--muted`) más visible.
+- **Tipografía:** Encabezados de sección convertidos en etiquetas en mayúsculas pequeñas (`section-title`). Encabezados de tabla (`th`) también en mayúsculas pequeñas para mayor jerarquía. Pesos de fuente rebajados de 650 a 600/700 consistentemente.
+- **Sidebar:** Ancho reducido de 244 a 230 px. Texto de los botones de navegación cambia de `--ink` a `--muted` en reposo (más diferenciación visual del estado activo). Los botones `selected` ahora usan solo `font-weight: 600` sin el peso inusual 650.
+- **Cards métricas:** Altura mínima reducida de 93 a 86 px. Icono reducido de 38 a 36 px. Labels de las cards en muted para que el valor tenga más peso visual.
+- **Botones:** `.primary` con padding más compacto (9px vs 11px). `.secondary` con fondo transparente en reposo y hover sutil, en lugar del fondo sólido `panel2`.
+- **Tablas:** Padding de celdas reducido de 13/15 a 11/14 px. `th` con `text-transform: uppercase` y `letter-spacing`.
+- **SystemDisk:** Barras de progreso adelgazadas de 1.4rem a 10px. Cards de totales con estilo diferenciado. `dl` con `border-bottom` por fila en lugar del diseño anterior.
+- **Inventario (ps-inventory):** Gap reducido de 16 a 14 px. `border-radius` unificado con `--radius`.
+- **TerraMaster:** Columna principal del dashboard amplía proporción a 2.4fr (antes 2.1fr).
+- Photos — Lint de Biome corregido: 4 concatenaciones de cadenas sustituidas por template literals en `media.integration.test.ts`, `ArchiveTransfer.tsx` e `imports.ts`. El aviso CSS de especificidad descendente en `LibraryUpload.module.css` es informativo; no es un error bloqueante y la ubicación del selector es correcta por precedencia de diseño.
+
+
+### 31 de diciembre de 2026 · Revisión de estilos instalada en el Samsung
+
+- Revisión activa `df9e5f2db646e9e55ee61749`. Servicios API, ejecutor y Nginx activos. Salud HTTP 200. HTTPS en `/` y `/api/health` devolvió 200 con SNI `private-server.lan`.
+- Huella CSS `e53113bc…` idéntica entre la compilación local y el servidor. JS `59696cbc…` sin cambios. WD montado por UUID `83c883b4…`.
+- Cambios visuales incluidos: layout full-width en TerraMaster y almacenamiento interno, tipografía más ligera, tablas con encabezados en mayúsculas pequeñas, botones secundarios transparentes, barras de progreso adelgazadas, colores con mayor contraste.

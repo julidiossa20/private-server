@@ -1,18 +1,18 @@
 ﻿.ps-inventory {
   display: grid;
-  gap: 16px;
+  gap: 14px;
   min-width: 0;
   align-content: start;
 }
 .ps-inventory :is(.ps-grid, section, article, .ps-ca) {
   border: 1px solid var(--border);
   background: var(--panel);
-  border-radius: 14px;
+  border-radius: var(--radius, 12px);
   min-width: 0;
   overflow-wrap: anywhere;
 }
 .ps-inventory :is(section, article, .ps-ca) {
-  padding: clamp(14px, 2vw, 24px);
+  padding: clamp(14px, 1.8vw, 22px);
 }
 .ps-inventory article,
 .ps-row,
@@ -21,7 +21,7 @@
 .ps-facts {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   flex-wrap: wrap;
 }
 .ps-inventory article strong {
@@ -31,7 +31,7 @@
 .domains.ps-inventory .domain-line {
   display: grid;
   width: 100%;
-  grid-template-columns: 1.35fr 1fr 1.3fr minmax(64px, 0.4fr);
+  grid-template-columns: 1.35fr 1fr 1.3fr minmax(60px, 0.4fr);
   gap: 10px;
   border: 1px solid transparent;
   border-bottom-color: var(--border);
@@ -39,9 +39,10 @@
   text-align: left;
   background: transparent;
   color: inherit;
-  padding: 12px 16px;
+  padding: 11px 14px;
   overflow-wrap: anywhere;
   border-radius: 0;
+  font-size: 13.5px;
 }
 .ps-inventory .ps-row:last-child {
   border-bottom-color: transparent;
