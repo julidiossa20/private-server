@@ -1,6 +1,16 @@
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { lstat, mkdir, open, readdir, readFile, rename, writeFile } from "node:fs/promises";
+import {
+  lstat,
+  mkdir,
+  open,
+  readdir,
+  readFile,
+  rename,
+  rmdir,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { diskQuery, protectedPath } from "./disk-center.js";
@@ -85,6 +95,25 @@ export async function trashOp(
       }
     };
 
+    async function removeReceipt(fd: number, id: string) {
+      const slot = base(fd);
+      const remaining = await readdir(slot);
+      if (remaining.length !== 1 || remaining[0] !== "record") throw Error();
+      const info = await lookup(id);
+      if (info.uuid !== input.uuid) throw Error();
+      const before = await lstat(slot);
+      const current = await lstat(join(base(bin), id));
+      if (
+        before.dev !== device ||
+        before.ino !== current.ino ||
+        current.dev !== device ||
+        !current.isDirectory()
+      )
+        throw Error();
+      await unlink(join(slot, "record"));
+      await rmdir(join(base(bin), id));
+      await handles.find((h) => h.fd === bin)?.sync();
+    }
     if (input.action === "status") throw Error();
     if (input.action === "purge") {
       if (!progress) throw Error();
@@ -132,6 +161,7 @@ export async function trashOp(
             await walkTrashEntry(slot, "entry", mount, 0, remove ? beforeRemoval : undefined);
             if (remove) {
               await slot.sync();
+              await removeReceipt(fd, key);
               done++;
               await progress(done, files);
             }
@@ -223,6 +253,7 @@ export async function trashOp(
     if (!restore)
       await writeFile(join(base(slot), "record"), JSON.stringify(info), { flag: "wx", mode: 0o600 });
     await rename(from, to);
+    if (restore) await removeReceipt(slot, id);
     return { id };
   } finally {
     await Promise.all(handles.map((h) => h.close()));

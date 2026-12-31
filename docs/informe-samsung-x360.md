@@ -112,3 +112,9 @@ Se habilitó el arranque autónomo del perfil de Debian. El túnel recibió resp
 ## Recuperación de la red de oficina
 
 El proxy valida la dirección LAN a través de archivos temporales preparados antes de la prueba de Nginx. Si falta la dirección, sus puertos se reservan en bucle local mientras el túnel mantiene el HTTPS privado. El perfil ps-brume y el temporizador están habilitados. Se observaron escuchas en 10.1.0.6 y 192.168.8.195, ruta interna por el túnel y ruta general por Wi-Fi. El temporizador terminó con éxito. Sigue pendiente observar un nuevo arranque y una reconexión con esta versión.
+
+## 31 de diciembre de 2026 · Actualización del panel por LAN
+
+Fecha local de Debian (30 de diciembre en Bogotá). El ejecutor anterior no disponía de los directorios internos de revisiones y recuperación. Se accedió por SSH con verificación estricta de la identidad del Samsung y se transfirió el paquete de la revisión b0cedf5. Se comprobaron las sumas del instalador y el paquete. Antes del cambio se creó una copia de SQLite con verificación de integridad, se conservaron las unidades anteriores y se registró el destino previo 28128af1729b0915b6131e8e.
+
+La versión activa es d0f186b77e2fe56d28c406c5. La API y el ejecutor arrancaron y Nginx recargó su configuración. Se comprobaron la huella de los archivos instalados de la interfaz y del ejecutor de proyectos, los dos directorios internos privados con modo 0700, el montaje externo ext4 y los tres servicios activos. HTTPS con la CA del panel devolvió 200 en Inicio, en el JavaScript de la versión y en /api/health. /api/session devolvió 401 sin sesión. Queda pendiente el ensayo de actualización de una aplicación de laboratorio desde el panel autenticado.

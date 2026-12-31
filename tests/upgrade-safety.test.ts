@@ -11,6 +11,7 @@ const fixture = vi.hoisted(() => ({
   name: "lab-demo",
   mounted: true,
   softwareOnly: false,
+  protectedDatabase: false,
   renamed: vi.fn(),
 }));
 vi.mock("../apps/admin-api/src/deployments/mounts.js", () => ({
@@ -32,7 +33,15 @@ vi.mock("node:fs/promises", async (importOriginal) => {
       const { uuid, name, stage } = fixture;
       return JSON.stringify(
         p.endsWith("upgrade.json")
-          ? { id: "a".repeat(24), uuid, name, folder: name, stage, softwareOnly: fixture.softwareOnly }
+          ? {
+              id: "a".repeat(24),
+              uuid,
+              name,
+              folder: name,
+              stage,
+              protectedDatabase: fixture.protectedDatabase,
+              softwareOnly: fixture.softwareOnly,
+            }
           : { expectedUuid: uuid, name, folder: name },
       );
     },
@@ -41,6 +50,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 beforeEach(() => {
   fixture.mounted = true;
   fixture.softwareOnly = false;
+  fixture.protectedDatabase = false;
   fixture.renamed.mockClear();
 });
 test.each(["captured", "offline", "ready", "replace", "recovering", "previous", "complete"])(
@@ -150,4 +160,47 @@ test("prioriza el contrato de producción y respeta el archivo explícito", asyn
   const input = { url: "https://github.com/test-user/platform", revision: commit };
   expect((await inspectRepository(input, request)).file).toBe(names[1]);
   expect((await inspectRepository({ ...input, file: names[0] }, request)).file).toBe(names[0]);
+});
+
+test("restaura solo antes de abrir escrituras y evita reactivar si la base no se ha verificado", async () => {
+  fixture.softwareOnly = true;
+  fixture.protectedDatabase = true;
+  fixture.stage = "replace";
+  const order: string[] = [];
+  const run = async (op: string) => {
+    order.push(op);
+  };
+  await restoreRevision(
+    "/tmp/lab-demo",
+    run,
+    async () => {},
+    async (id) => {
+      order.push(id);
+    },
+  );
+  expect(order).toEqual(["a".repeat(24), "restore"]);
+  order.length = 0;
+  await expect(
+    restoreRevision(
+      "/tmp/lab-demo",
+      run,
+      async () => {},
+      async () => {
+        throw Error("copia defectuosa");
+      },
+    ),
+  ).rejects.toThrow("copia defectuosa");
+  expect(order).toEqual([]);
+  fixture.stage = "writable";
+  await expect(
+    restoreRevision(
+      "/tmp/lab-demo",
+      run,
+      async () => {},
+      async () => {
+        order.push("database");
+      },
+    ),
+  ).rejects.toThrow(/escrituras/);
+  expect(order).toEqual([]);
 });

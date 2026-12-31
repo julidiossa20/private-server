@@ -20,6 +20,7 @@
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
+  Trash2,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "../services/api";
@@ -54,8 +55,16 @@ type App = {
   status: string;
   images: Record<string, string>;
 };
-const tabs = ["Resumen", "Carpetas", "Aplicaciones", "Salud", "Historial"];
-const marks = [Info, Folder, AppWindow, Activity, History];
+const tabs = [
+  "Resumen",
+  "Carpetas",
+  "Papelera",
+  "Aplicaciones",
+  "Salud",
+  "Historial",
+  "Retirada segura",
+];
+const marks = [Info, Folder, Trash2, AppWindow, Activity, History, ShieldCheck];
 const sizeTB = (n: number) =>
   new Intl.NumberFormat("es", { maximumFractionDigits: 2 }).format(n / 1e12) + " TB";
 const appStates: Record<string, string> = {
@@ -189,7 +198,7 @@ export function DiskCenter({
         <Layers /> Aplicaciones dependientes
       </h3>
       {roles.map((a) => (
-        <button type="button" key={a.name} onClick={() => show(2)}>
+        <button type="button" key={a.name} onClick={() => show(3)}>
           <Boxes />
           {a.name}
           <small className={a.status === "running" ? "tm-good" : ""}>
@@ -410,10 +419,64 @@ export function DiskCenter({
               </label>
             </>
           )}
-          {view === 1 && (
+          {view === 6 && (
+            <aside className="tm-safe">
+              <h3>
+                <ShieldCheck /> Preparar retirada segura
+              </h3>
+              <p role="alert">
+                <CircleAlert />
+                {active.length
+                  ? "En uso por " + active.map((a) => a.name).join(", ")
+                  : "Dependencias del panel sin actividad confirmada."}
+              </p>
+              <button
+                disabled={loading}
+                type="button"
+                className="primary"
+                onClick={() => {
+                  setPrepare(!prepare);
+                  setChanges((c) => c + 1);
+                  void scan(path);
+                }}
+              >
+                {prepare ? "Cancelar" : "Preparar retirada"}
+              </button>
+              <small>Solo comprobación · No desmonta ni apaga la unidad.</small>
+              <p>
+                <Info />
+                Apagado individual · Sin verificar
+              </p>
+              <ol>
+                <li>Comprobar aplicaciones y procesos</li>
+                <li>Detener los servicios dependientes</li>
+                <li>Sincronizar las escrituras pendientes</li>
+                <li>Verificar el desmontaje del volumen</li>
+                <li>Confirmar aislamiento del adaptador USB</li>
+              </ol>
+              {prepare && (
+                <>
+                  <ul>
+                    <li>Identidad · {disk.uuid ? "Montaje registrado" : "Bloqueado"}</li>
+                    <li>Servicios · {active.length} dependencias activas o sin verificar</li>
+                    <li>Bloquear escrituras y sincronizar</li>
+                    <li>Comprobar procesos y desmontaje</li>
+                  </ul>
+                  <p role="alert">
+                    Comprobación de seguridad completada. El volumen sigue montado y no está listo para
+                    extraer. El puente USB no acredita aislamiento eléctrico por bahía.
+                  </p>
+                </>
+              )}
+            </aside>
+          )}
+          {(view === 1 || view === 2) && (
             <div className="disk-files">
               {disk.uuid && data ? (
                 <DiskExplorer
+                  trashOnly={view === 2}
+                  showTrash={() => setView(2)}
+                  key={disk.uuid + (view === 2 ? "trash" : "files")}
                   uuid={disk.uuid}
                   csrf={csrf}
                   root={disk.path ?? ""}
@@ -427,58 +490,9 @@ export function DiskCenter({
               ) : (
                 <p>Se necesita un montaje registrado y verificado para explorar.</p>
               )}
-              <aside className="tm-safe">
-                <h3>
-                  <ShieldCheck /> Preparar retirada segura
-                </h3>
-                <p role="alert">
-                  <CircleAlert />
-                  {active.length
-                    ? "En uso por " + active.map((a) => a.name).join(", ")
-                    : "Dependencias del panel sin actividad confirmada."}
-                </p>
-                <button
-                  disabled={loading}
-                  type="button"
-                  className="primary"
-                  onClick={() => {
-                    setPrepare(!prepare);
-                    setChanges((c) => c + 1);
-                    void scan(path);
-                  }}
-                >
-                  {prepare ? "Cancelar" : "Preparar retirada"}
-                </button>
-                <small>Solo comprobación · No desmonta ni apaga la unidad.</small>
-                <p>
-                  <Info />
-                  Apagado individual · Sin verificar
-                </p>
-                <ol>
-                  <li>Comprobar aplicaciones y procesos</li>
-                  <li>Detener los servicios dependientes</li>
-                  <li>Sincronizar las escrituras pendientes</li>
-                  <li>Verificar el desmontaje del volumen</li>
-                  <li>Confirmar aislamiento del adaptador USB</li>
-                </ol>
-                {prepare && (
-                  <>
-                    <ul>
-                      <li>Identidad · {disk.uuid ? "Montaje registrado" : "Bloqueado"}</li>
-                      <li>Servicios · {active.length} dependencias activas o sin verificar</li>
-                      <li>Bloquear escrituras y sincronizar</li>
-                      <li>Comprobar procesos y desmontaje</li>
-                    </ul>
-                    <p role="alert">
-                      Retirada bloqueada. No se ha desmontado el volumen. El puente USB no acredita
-                      aislamiento eléctrico por bahía.
-                    </p>
-                  </>
-                )}
-              </aside>
             </div>
           )}
-          {view === 2 && (
+          {view === 3 && (
             <>
               <h3>
                 <Database /> Aplicaciones asociadas
@@ -499,7 +513,7 @@ export function DiskCenter({
               {!roles.length && <p>Sin asociaciones verificadas.</p>}
             </>
           )}
-          {view === 3 && (
+          {view === 4 && (
             <article>
               <h3>
                 <Activity /> Salud de la unidad
@@ -524,7 +538,7 @@ export function DiskCenter({
               </p>
             </article>
           )}
-          {view === 4 && (
+          {view === 5 && (
             <article>
               <h3>
                 <History /> Historial de la unidad

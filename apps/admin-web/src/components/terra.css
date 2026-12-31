@@ -535,3 +535,75 @@
     font-size: 12px;
   }
 }
+
+.disk-center.tm > nav[aria-label] {
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  overflow: visible;
+  border-bottom: 1px solid var(--border);
+  padding-block: 0.5rem;
+}
+.disk-center.tm > nav[aria-label] button {
+  font-weight: 550;
+  min-height: 44px;
+  font-size: 0.95rem;
+  gap: 0.55rem;
+  border: 1px solid transparent;
+  color: var(--text);
+  border-radius: 10px;
+  padding: 0.65rem 0.95rem;
+  min-width: 0;
+}
+.disk-center.tm > nav[aria-label] button[aria-pressed="true"] {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 25%, var(--border));
+  background: color-mix(in srgb, var(--accent) 12%, var(--panel));
+}
+.disk-center.tm .disk-files,
+.disk-center.tm .file-list,
+.disk-center.tm .file-split {
+  min-inline-size: 0;
+}
+.disk-center.tm .disk-files .bin-entry:hover {
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+}
+.disk-center.tm .trash-panel {
+  max-height: none;
+  overflow: visible;
+}
+.disk-center.tm .trash-panel .bin-actions {
+  justify-content: space-between;
+}
+.disk-center.tm .trash-panel .bin-entry time {
+  display: block;
+  color: var(--muted);
+}
+.disk-center.tm .file-actions button {
+  min-block-size: 44px;
+}
+.disk-center.tm .file-nav input {
+  min-block-size: 40px;
+}
+@media (max-width: 640px) {
+  .disk-center.tm > nav[aria-label] {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.3rem;
+  }
+  .disk-center.tm > nav[aria-label] button {
+    font-size: 0.875rem;
+    white-space: normal;
+    text-align: left;
+    justify-content: flex-start;
+    padding-inline: 0.45rem;
+  }
+  .disk-center.tm > nav[aria-label] button svg {
+    flex: none;
+    width: 17px;
+  }
+  .disk-center.tm .disk-files .bin-actions button {
+    width: 100%;
+    justify-content: center;
+    white-space: normal;
+  }
+}

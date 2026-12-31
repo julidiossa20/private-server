@@ -34,7 +34,7 @@ type Deployment = {
   operation: string;
   history?: { at: string; operation: string; status: string }[];
   applicationUrl?: string;
-  native?: { folder: string; port?: number };
+  native?: { folder: string; uuid?: string; port?: number };
   source?: { repository: string; reference: string; commit: string; file: string };
   sources?: { name: string; image: string }[];
 };
@@ -256,7 +256,12 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
           onImages={submit}
           installed={
             upgrade?.source
-              ? { ...upgrade.source, name: upgrade.name, folder: upgrade.native?.folder }
+              ? {
+                  ...upgrade.source,
+                  name: upgrade.name,
+                  folder: upgrade.native?.folder,
+                  internal: upgrade.native?.uuid === "internal",
+                }
               : undefined
           }
           csrf={csrf}
@@ -536,7 +541,9 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
                     <div>
                       <b>Almacenamiento</b>
                       {item.native
-                        ? "/mnt/private-storage/deployments/" + item.native.folder
+                        ? item.native.uuid === "internal"
+                          ? "Sin datos persistentes"
+                          : "/mnt/private-storage/deployments/" + item.native.folder
                         : (item.data?.folder ?? "Temporal")}
                     </div>
                     <div>

@@ -128,7 +128,7 @@
   padding: 16px 9px;
   border-right: 1px solid var(--border);
   overflow: auto;
-  max-height: 510px;
+  max-height: min(68dvh, 60rem);
 }
 .file-tree small {
   display: block;
@@ -337,8 +337,8 @@
   padding-top: 27px;
 }
 .trash-panel {
-  max-height: 210px;
-  overflow: auto;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
 }
 .trash-panel p {
   display: flex;
@@ -420,4 +420,128 @@
 .trash-panel .bin-actions button {
   white-space: normal;
   overflow-wrap: anywhere;
+}
+
+.disk-center.tm .disk-files {
+  grid-template-columns: minmax(0, 1fr);
+}
+.disk-bin-view {
+  min-width: 0;
+  padding: clamp(0.65rem, 1.6vw, 1.6rem);
+  border-radius: 1rem;
+  background: var(--panel);
+  border: 1px solid var(--border);
+}
+.disk-bin-view :is(.bin-heading, .bin-heading h3, header) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.7rem;
+  flex-wrap: wrap;
+}
+.disk-bin-view :is(code, time, span, p) {
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.disk-bin-view header code {
+  font-size: 0.84rem;
+  color: var(--muted);
+}
+.disk-bin-view .bin-head,
+.disk-bin-view .bin-entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) minmax(6rem, 0.45fr) minmax(8.7rem, 0.55fr);
+  gap: 1rem;
+  padding: 1rem 0.7rem;
+  align-items: center;
+}
+.disk-bin-view .bin-head {
+  background: var(--panel2);
+  border-radius: 0.6rem;
+  font-size: 0.88rem;
+}
+.disk-bin-view .bin-entry label {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-height: 44px;
+}
+.disk-bin-view .bin-entry :is(code, time) {
+  font-size: 0.84rem;
+}
+.disk-bin-view .bin-entry button {
+  justify-self: end;
+}
+.disk-center.tm .disk-files .file-browser .file-cols {
+  grid-template-columns: minmax(0, 1fr) minmax(145px, 0.35fr) minmax(90px, 0.22fr) 100px;
+  min-width: 0;
+}
+.disk-center.tm .disk-files .file-row button:first-child span {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+.disk-center.tm .project-files :is(code, input, button) {
+  min-width: 0;
+  max-width: 100%;
+}
+.disk-center.tm .file-scroll {
+  max-height: none;
+  min-height: min(46vh, 415px);
+}
+.disk-center.tm .file-scroll .file-row {
+  padding-block: 0.65rem;
+}
+.disk-center.tm .file-nav {
+  gap: 0.65rem;
+  background: var(--panel2);
+  padding: 1rem;
+}
+.disk-center.tm .file-tools button {
+  min-width: 40px;
+  min-height: 40px;
+}
+.disk-center.tm .file-tree {
+  max-height: 70dvh;
+}
+.disk-center.tm .file-tools svg {
+  flex: none;
+}
+.disk-center.tm .tm-safe {
+  border: 1px solid var(--border);
+  max-width: 55rem;
+  background: var(--panel);
+  padding: 1.3rem;
+  border-radius: 0.9rem;
+}
+@container (max-width: 850px) {
+  .disk-center.tm .disk-files .file-browser .file-cols {
+    grid-template-columns: minmax(0, 1fr) 85px;
+  }
+  .disk-center.tm .file-cols > :is(:nth-child(2), :nth-child(3)) {
+    display: none;
+  }
+  .disk-center.tm .file-split.with-side {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .disk-center.tm .disk-files .file-tree {
+    max-height: 14rem;
+  }
+  .disk-bin-view .bin-head {
+    display: none;
+  }
+  .disk-bin-view .bin-entry {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.5rem;
+  }
+  .disk-bin-view .bin-entry > div {
+    grid-column: 1 / -1;
+  }
+  .disk-bin-view .bin-entry label {
+    grid-column: 1 / -1;
+  }
+  .disk-center.tm .file-list .file-actions {
+    flex-wrap: wrap;
+    gap: 0.45rem;
+  }
 }

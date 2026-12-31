@@ -70,8 +70,10 @@ test.runIf(process.platform === "linux" && process.env.PS_SYNTHETIC_TRASH === "y
     expect(await readFile(path, "utf8")).toBe("fixture");
     await trashOp({ ...command, ids: [one] }, unused, async () => {});
     await expect(lstat(path)).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(lstat(join(mount.path, ".panel-trash", one))).rejects.toMatchObject({ code: "ENOENT" });
     expect(await readFile(other, "utf8")).toBe("fixture");
     await trashOp({ action: "restore", uuid: mount.uuid, id: two }, unused);
+    await expect(lstat(join(mount.path, ".panel-trash", two))).rejects.toMatchObject({ code: "ENOENT" });
     expect(await readFile(join(dir, "two.jpeg"), "utf8")).toBe("fixture");
   },
 );

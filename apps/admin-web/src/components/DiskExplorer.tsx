@@ -30,6 +30,8 @@ export type DiskEntry = {
 };
 type Listing = { items: DiskEntry[]; limited: boolean; bytes?: number };
 type Props = {
+  trashOnly?: boolean;
+  showTrash?: () => void;
   uuid: string;
   csrf: string;
   root: string;
@@ -252,7 +254,7 @@ function TrashContents({
   return (
     <section aria-label="Papelera" className="trash-panel">
       <header>
-        <h3>Papelera del disco</h3>
+        <strong>Unidad registrada</strong>
         <code>{uuid}</code>
       </header>
       <p>
@@ -289,6 +291,12 @@ function TrashContents({
             selected={entries.filter((e) => chosen.includes(e.id))}
             allowed={entries.filter((e) => !e.locked)}
           />
+          <div className="bin-head" aria-hidden="true">
+            <b>Nombre</b>
+            <b>Ruta y fecha de origen</b>
+            <b>Tamaño</b>
+            <b>Acción</b>
+          </div>
           {entries.map((t) => (
             <div key={t.id} className="bin-entry">
               <label>
@@ -302,7 +310,7 @@ function TrashContents({
                     )
                   }
                 />
-                <b>{t.segments.at(-1)}</b>
+                <b title={t.segments.at(-1)}>{t.segments.at(-1)}</b>
               </label>
               <div>
                 <code>/{t.segments.join("/")}</code>
@@ -332,7 +340,19 @@ function TrashContents({
   );
 }
 
-export function DiskExplorer({ uuid, csrf, root, model, path, data, busy, owner, scan }: Props) {
+export function DiskExplorer({
+  trashOnly,
+  showTrash,
+  uuid,
+  csrf,
+  root,
+  model,
+  path,
+  data,
+  busy,
+  owner,
+  scan,
+}: Props) {
   const [trash, setTrash] = useState<TrashEntry[]>();
   const [mutating, setMutating] = useState(false);
   const [issue, setIssue] = useState("");
@@ -345,7 +365,7 @@ export function DiskExplorer({ uuid, csrf, root, model, path, data, busy, owner,
               root +
               "/" +
               [...path, selected].join("/") +
-              "\\nSe conservará en el WD. Escribe el nombre exacto: " +
+              "\\nSe conservará en el disco. Escribe el nombre exacto: " +
               selected,
           )
         : undefined;
@@ -366,7 +386,7 @@ export function DiskExplorer({ uuid, csrf, root, model, path, data, busy, owner,
         if (action === "restore") for (const id of ids ?? []) await call({ action, uuid, id });
       } finally {
         if (action !== "list") await scan(path);
-        setTrash(await call({ action: "list", uuid }));
+        if (trashOnly) setTrash(await call({ action: "list", uuid }));
       }
     } catch (err) {
       setIssue(err instanceof Error ? err.message : "Operación bloqueada.");
@@ -374,6 +394,13 @@ export function DiskExplorer({ uuid, csrf, root, model, path, data, busy, owner,
       setMutating(false);
     }
   }
+  const refreshBin = useRef(move);
+  refreshBin.current = move;
+  useEffect(() => {
+    setTrash(undefined);
+    setIssue("");
+    if (trashOnly && !busy) void refreshBin.current("list");
+  }, [trashOnly, uuid, busy]);
   const [back, setBack] = useState<string[][]>([]);
   const [ahead, setAhead] = useState<string[][]>([]);
   const [query, setQuery] = useState("");
@@ -474,6 +501,42 @@ export function DiskExplorer({ uuid, csrf, root, model, path, data, busy, owner,
   function sort(key: string) {
     setOrder({ key, direction: order.key === key ? -order.direction : 1 });
   }
+  if (trashOnly)
+    return (
+      <div className="disk-bin-view">
+        <div className="bin-heading">
+          <h3>
+            <Trash2 /> Papelera de {model}
+          </h3>
+          <button
+            type="button"
+            className="secondary"
+            disabled={busy || mutating}
+            onClick={() => void move("list")}
+          >
+            <RefreshCw size={17} /> Actualizar
+          </button>
+        </div>
+        <p>
+          Restaura elementos en su ubicación original sin sobrescribir archivos. La eliminación
+          definitiva requiere confirmación.
+        </p>
+        {issue && <p role="alert">{issue}</p>}
+        {trash ? (
+          <TrashContents
+            key={uuid}
+            csrf={csrf}
+            refresh={() => move("list")}
+            entries={trash}
+            uuid={uuid}
+            disabled={mutating || busy}
+            restore={(ids, title) => move("restore", title, ids)}
+          />
+        ) : (
+          <p role="status">{mutating ? "Leyendo la papelera…" : "Actualiza para consultar el disco."}</p>
+        )}
+      </div>
+    );
   const full = root + "/" + path.join("/");
   return (
     <section
@@ -592,8 +655,8 @@ export function DiskExplorer({ uuid, csrf, root, model, path, data, busy, owner,
             <button
               type="button"
               disabled={mutating || busy}
-              title="Ver papelera"
-              onClick={() => (trash ? setTrash(undefined) : void move("list"))}
+              title="Ir a la papelera del disco"
+              onClick={showTrash}
             >
               <Trash2 /> Papelera
             </button>
@@ -624,17 +687,6 @@ export function DiskExplorer({ uuid, csrf, root, model, path, data, busy, owner,
             </button>
           </div>
           {issue && <p role="alert">{issue}</p>}
-          {trash && (
-            <TrashContents
-              key={uuid}
-              csrf={csrf}
-              refresh={() => move("list")}
-              entries={trash}
-              uuid={uuid}
-              disabled={mutating || busy}
-              restore={(ids, title) => move("restore", title, ids)}
-            />
-          )}
           <div className="file-scroll" ref={surface}>
             {!tiles && (
               <div className="file-cols file-titles">

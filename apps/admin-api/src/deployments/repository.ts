@@ -481,9 +481,11 @@ export async function inspectRepository(input: z.infer<typeof repositoryInput>, 
     volumes: project.mounts,
     details: Object.entries(project.model.services).map(([name, value]) => ({
       service: name,
-      database: false,
+      database: project.plan.postgres?.service === name,
       ports: project.entries.filter((e) => e.service === name).map((e) => String(e.target)),
-      dependsOn: [],
+      dependsOn: Array.isArray((value as { depends_on?: unknown }).depends_on)
+        ? (value as { depends_on: string[] }).depends_on
+        : Object.keys((value as { depends_on?: object }).depends_on ?? {}),
       args: [],
       profiles: (value as { profiles?: string[] }).profiles ?? [],
       healthcheck: Boolean((value as { healthcheck?: unknown }).healthcheck),
@@ -506,6 +508,7 @@ export async function inspectRepository(input: z.infer<typeof repositoryInput>, 
       entries: project.entries,
       tasks: project.tasks,
       plan: project.plan,
+      automatic: declaresContract(raw),
     },
   };
 }

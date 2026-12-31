@@ -367,7 +367,22 @@ export function selectedProject(text: string, choice: z.infer<typeof selection>,
   const tasks = choice.tasks ?? review.tasks;
   const web = choice.web === undefined ? (review.plan.web ?? review.entries[0]) : choice.web;
   for (const p of profiles) guard(review.profiles.includes(p), "Perfil desconocido.");
-  for (const key of tasks) guard(Object.hasOwn(review.model.services, key), "Tarea desconocida.");
+  for (const key of tasks)
+    guard(
+      review.tasks.includes(key),
+      "Solo se admiten tareas declaradas o exigidas por una dependencia de finalización.",
+    );
+  if (new Set(tasks).size !== tasks.length || review.tasks.some((key, i) => tasks[i] !== key))
+    throw Error("Conserva las tareas aprobadas en el orden declarado.");
+  if (
+    review.plan.web &&
+    (web?.service !== review.plan.web.service || web.target !== review.plan.web.target)
+  )
+    throw Error("La entrada web está fijada por el contrato.");
+  if (review.plan.origins && choice.origins && choice.origins !== review.plan.origins)
+    throw Error("Conserva la variable de orígenes declarada.");
+  if (review.plan.profiles.some((key) => !profiles.includes(key)))
+    throw Error("Se necesita el perfil declarado por el proyecto.");
   const active = (service: string) => {
     const s = object(review.model.services[service]);
     const list = z.array(serviceName).parse(s.profiles ?? []);

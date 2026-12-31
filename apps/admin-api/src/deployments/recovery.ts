@@ -12,10 +12,20 @@ const root = "/mnt/private-storage";
 const schema = z.strictObject({
   id: z.string().regex(/^[0-9a-f]{24}$/),
   folder: deploymentName,
-  uuid: z.string().uuid(),
+  uuid: z.string().uuid().or(z.literal("internal")),
   name: deploymentName,
   softwareOnly: z.boolean().optional(),
-  stage: z.enum(["captured", "offline", "ready", "replace", "recovering", "previous", "complete"]),
+  protectedDatabase: z.boolean().optional(),
+  stage: z.enum([
+    "captured",
+    "offline",
+    "ready",
+    "replace",
+    "writable",
+    "recovering",
+    "previous",
+    "complete",
+  ]),
 });
 type Journal = z.infer<typeof schema>;
 type Site = { folder: string; name: string; expectedUuid: string };
@@ -89,9 +99,10 @@ export async function beginRevision(dir: string, site: Site) {
     stage: "captured",
     softwareOnly: true,
   };
-  const { live, dev } = await disk(job);
-  if (!(await exists(live, dev))) throw Error(storageError);
-
+  if (job.uuid !== "internal") {
+    const { live, dev } = await disk(job);
+    if (!(await exists(live, dev))) throw Error(storageError);
+  }
   const records = await docker([
     "ps",
     "--filter",
@@ -124,13 +135,18 @@ export async function beginRevision(dir: string, site: Site) {
   await phase(dir, job, "captured");
   return job;
 }
-export async function markRevision(dir: string, job: Journal, stage: "replace" | "complete") {
+export async function markRevision(
+  dir: string,
+  job: Journal,
+  stage: "replace" | "writable" | "complete",
+) {
   await phase(dir, job, stage);
 }
 export async function restoreRevision(
   dir: string,
   run: (op: "restore" | "detach") => Promise<void>,
   report: (msg: string) => Promise<void>,
+  databaseRestore?: (id: string) => Promise<void>,
 ) {
   const raw = await readFile(actionFile(dir), "utf8").catch((e) => {
     if (e.code !== "ENOENT") throw e;
@@ -139,11 +155,29 @@ export async function restoreRevision(
   const job = schema.parse(JSON.parse(raw));
   if (job.stage === "complete") return;
   if (job.name !== deploymentName.parse(dir.split("/").at(-1))) throw Error(storageError);
-  await disk(job);
+  if (job.uuid !== "internal") await disk(job);
+  else if (!job.softwareOnly) throw Error(storageError);
   const previous = await readFile(join(dir, "previous.json"), "utf8");
   const identity = JSON.parse(previous);
   if (identity.name !== job.name || identity.folder !== job.folder || identity.expectedUuid !== job.uuid)
     throw Error(storageError);
+  if (job.protectedDatabase) {
+    if (!job.softwareOnly || job.uuid === "internal") throw Error(storageError);
+    if (job.stage === "writable")
+      throw Error(
+        "La revisión pudo recibir escrituras. Se conserva la base activa. Revisa el punto " +
+          job.id +
+          " antes de decidir.",
+      );
+    if (job.stage === "replace") {
+      if (!databaseRestore) throw Error("Falta recuperación PostgreSQL.");
+      await report(
+        "Comprobando copia de PostgreSQL en una base aislada antes de reactivar el software anterior",
+      );
+      await databaseRestore(job.id);
+      await report("Esquema y accesos comprobados. Se conserva también la base de la revisión fallida.");
+    }
+  }
   if (!job.softwareOnly && (job.stage === "replace" || job.stage === "recovering")) {
     await report("Recuperando el almacenamiento anterior a las migraciones");
     await run("detach");
@@ -165,9 +199,11 @@ export async function restoreRevision(
   await run("restore");
   await phase(dir, job, "complete");
   await report(
-    job.softwareOnly
-      ? "Software anterior operativo. Se mantiene la base activa."
-      : "Revisión anterior recuperada con sus datos",
+    job.protectedDatabase
+      ? "Aplicación y PostgreSQL recuperados antes de reabrir el acceso."
+      : job.softwareOnly
+        ? "Software anterior operativo. Se mantiene la base activa."
+        : "Revisión anterior recuperada con sus datos",
   );
   return identity;
 }

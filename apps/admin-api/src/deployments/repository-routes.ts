@@ -211,19 +211,22 @@ export function registerRepositoryRoutes(
       commit: inspection.commit,
       file: inspection.file,
     };
+    const persistent = inspection.review.volumes.length > 0;
     const check = () => {
       request.body = {
         name: input.data.name,
 
         replaceCommit: input.data.replaceCommit,
-        folder: step === 2 ? input.data.folder : undefined,
-        expectedUuid: step === 2 ? input.data.expectedUuid : undefined,
+        folder: step === 2 && persistent ? input.data.folder : undefined,
+        expectedUuid: step === 2 && persistent ? input.data.expectedUuid : undefined,
       };
       return preflight(request, response);
     };
     const invalid = (field: string, error: string) => response.status(400).json({ field, error });
     if ("compose" in inspection && inspection.compose) {
       const choices = input.data.compose ?? {};
+      if (choices.tasks && JSON.stringify(choices.tasks) !== JSON.stringify(inspection.compose.tasks))
+        return invalid("file", "Conserva las tareas declaradas por el proyecto.");
       const host = input.data.hostname;
       if (
         host &&
@@ -249,7 +252,7 @@ export function registerRepositoryRoutes(
         return invalid("file", "La entrada web no pertenece al proyecto.");
       if (choices.profiles?.some((p) => !inspection.compose.profiles.includes(p)))
         return invalid("file", "Selecciona perfiles declarados.");
-      if (choices.tasks?.some((t) => !inspection.review?.services.some((s) => s.name === t)))
+      if (choices.tasks?.some((t) => !inspection.compose?.tasks.includes(t)))
         return invalid("file", "Tarea no declarada.");
       for (const [key, val] of Object.entries(input.data.values)) {
         if (!inspection.review.variables.some((v) => v.name === key))
@@ -270,6 +273,7 @@ export function registerRepositoryRoutes(
       if (!input.data.folder && inspection.review.volumes.length === 0)
         input.data.folder = input.data.name;
       if (!input.data.folder) return invalid("folder", "Indica la carpeta persistente.");
+      if (!persistent && !input.data.expectedUuid) input.data.expectedUuid = "internal";
       if (!input.data.expectedUuid) return invalid("expectedUuid", "Selecciona un volumen operativo.");
       if (step === 2) return check();
       try {

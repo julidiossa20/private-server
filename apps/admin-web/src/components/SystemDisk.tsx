@@ -5,6 +5,7 @@ import { formatSize } from "./Dashboard";
 import "./system-disk.css";
 
 type DiskReport = {
+  limits?: number[] | null;
   usage?: { title: string; outside: boolean; bytes: number | null }[];
   archives: { id: string; key: string; bytes: number }[] | null;
   total: number;
@@ -113,6 +114,10 @@ export function SystemDisk({ csrf }: { csrf: string }) {
       .then((value) => {
         if (!controller.signal.aborted) {
           setReport(value);
+          if (value.limits) {
+            setLimits(value.limits);
+            setValues(value.limits);
+          }
           setChosen([]);
         }
       })
@@ -331,11 +336,10 @@ export function SystemDisk({ csrf }: { csrf: string }) {
           <article>
             <h3>Avisos de ocupación</h3>
             <p>
-              Los umbrales se guardan en este navegador. El estado se calcula al actualizar el
-              inventario.
+              Los umbrales se guardan en el servidor. El estado se calcula al actualizar el inventario.
             </p>
             <form
-              onSubmit={(e) => {
+              onSubmit={async (e) => {
                 e.preventDefault();
                 if (
                   !values.every(
@@ -347,11 +351,15 @@ export function SystemDisk({ csrf }: { csrf: string }) {
                   return;
                 }
                 try {
-                  localStorage.setItem(key, JSON.stringify(values));
+                  await api<number[]>("/deployments/storage/limits", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+                    body: JSON.stringify(values),
+                  });
                   setLimits(values);
                   setMessage("Umbrales guardados.");
                 } catch {
-                  setMessage("El navegador no permitió guardar las preferencias.");
+                  setMessage("No se pudieron guardar los avisos en el servidor.");
                 }
               }}
             >

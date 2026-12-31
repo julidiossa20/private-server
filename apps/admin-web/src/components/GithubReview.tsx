@@ -11,6 +11,12 @@ import {
 } from "./wizardValidation";
 import "../styles/wizard-fields.css";
 
+import { CircleCheck, HardDrive, Rocket, Settings } from "lucide-react";
+
+function StepIcon({ index }: { index: number }) {
+  const Icon = [Rocket, Settings, HardDrive, CircleCheck][index] ?? Rocket;
+  return <Icon aria-hidden size={19} />;
+}
 type Disk = {
   state: string;
   path?: string;
@@ -30,6 +36,7 @@ type Inspection = {
   file: string | null;
   native?: {
     digest: string;
+    automatic?: boolean;
     profiles: string[];
     entries: { service: string; target: number }[];
     tasks: string[];
@@ -73,6 +80,7 @@ export function GithubReview({
   onDeploy: () => void;
   installed?: {
     folder?: string;
+    internal?: boolean;
     name: string;
     repository: string;
     reference: string;
@@ -157,7 +165,6 @@ export function GithubReview({
   const [scope, setScope] = useState("");
   const [extra, setExtra] = useState<{ name: string; service: string }[]>([]);
   const [folder, setFolder] = useState("");
-  const [contract, setContract] = useState<Record<string, unknown>>({});
   const [profiles, setProfiles] = useState<string[]>([]);
   const [tasks, setTasks] = useState<string[]>([]);
   const [entry, setEntry] = useState("");
@@ -170,6 +177,7 @@ export function GithubReview({
   const [error, setError] = useState("");
   const headers = { "Content-Type": "application/json", "X-CSRF-Token": csrf };
   const review = inspection?.review;
+  const persistent = Boolean(review?.volumes.length || (installed?.folder && !installed.internal));
 
   const [hostname, setHostname] = useState("");
   const [domainEnabled, setDomainEnabled] = useState(true);
@@ -334,7 +342,7 @@ export function GithubReview({
             : ("app-" + (suggestion || "demo")).slice(0, 32),
         );
       }
-      setContract({});
+
       setProfiles(next.native?.plan.profiles ?? []);
       setTasks(next.native?.tasks ?? []);
       setEntry(
@@ -343,7 +351,9 @@ export function GithubReview({
             (e) =>
               e.service === next.native?.plan.web?.service && e.target === next.native?.plan.web?.target,
           ) === -1
-            ? 0
+            ? next.native?.entries.length === 1
+              ? 0
+              : -1
             : next.native?.entries.findIndex(
                 (e) =>
                   e.service === next.native?.plan.web?.service &&
@@ -412,7 +422,7 @@ export function GithubReview({
       }
       if (Object.keys(errors).length) return fail(errors);
     }
-    if (step >= 2 && (inspection.native || review.volumes.length)) {
+    if (step >= 2 && persistent) {
       const errors = storageErrors(folder, selected, disk?.state);
       if (selected !== disk?.uuid)
         errors.expectedUuid = "El disco seleccionado ha cambiado. Verifica su identidad.";
@@ -432,15 +442,14 @@ export function GithubReview({
       plan: inspection.plan,
       compose: inspection.native
         ? {
-            ...contract,
             profiles,
             tasks,
             web: entry === "-1" ? null : (inspection.native.entries[Number(entry)] ?? null),
             origins: origins || undefined,
           }
         : undefined,
-      folder: step >= 2 && (inspection.native || review.volumes.length) ? folder : undefined,
-      expectedUuid: step >= 2 && (inspection.native || review.volumes.length) ? selected : undefined,
+      folder: step >= 2 && persistent ? folder : undefined,
+      expectedUuid: step >= 2 && persistent ? selected : undefined,
     };
     setBusy(true);
     try {
@@ -450,8 +459,8 @@ export function GithubReview({
           headers,
           body: JSON.stringify({ ...payload, step }),
         });
-        if (step === 1 && (inspection.native || review.volumes.length)) {
-          if (!folder) setFolder(name);
+        if (step === 1 && persistent) {
+          if (!installed && !folder) setFolder(name);
           await loadDisk();
         }
         setStep(step + 1);
@@ -512,7 +521,20 @@ export function GithubReview({
           <ol aria-label="Pasos del despliegue">
             {steps.map((title, i) => (
               <li key={title} aria-current={i === step ? "step" : undefined}>
-                {i + 1} · {title}
+                <StepIcon index={i} />
+                <b>
+                  {i + 1}. {title}
+                </b>
+                <small>
+                  {
+                    [
+                      "Elige el origen de la aplicación.",
+                      "Define su nombre y acceso.",
+                      "Selecciona dónde guardar los datos.",
+                      "Comprueba la versión y confirma.",
+                    ][i]
+                  }
+                </small>
               </li>
             ))}
           </ol>
@@ -548,28 +570,31 @@ export function GithubReview({
                 {message("url")}
               </label>
               <>
-                <label>
-                  Rama o commit
-                  <input
-                    {...field("revision")}
-                    value={revision}
-                    onChange={(e) => setRevision(e.target.value)}
-                    placeholder="Rama predeterminada"
-                  />
-                  {message("revision")}
-                </label>
-                {!installed && (
+                <details>
+                  <summary>Elegir otra rama o archivo</summary>
                   <label>
-                    Ruta Compose (opcional)
+                    Rama o versión
                     <input
-                      {...field("file")}
-                      value={composeFile}
-                      placeholder="Detectar automáticamente"
-                      onChange={(e) => setComposeFile(e.target.value)}
+                      {...field("revision")}
+                      value={revision}
+                      onChange={(e) => setRevision(e.target.value)}
+                      placeholder="Rama predeterminada"
                     />
-                    {message("file")}
+                    {message("revision")}
                   </label>
-                )}
+                  {!installed && (
+                    <label>
+                      Ruta Compose (opcional)
+                      <input
+                        {...field("file")}
+                        value={composeFile}
+                        placeholder="Detectar automáticamente"
+                        onChange={(e) => setComposeFile(e.target.value)}
+                      />
+                      {message("file")}
+                    </label>
+                  )}
+                </details>
               </>
               <small>
                 Solo repositorios públicos de GitHub. Si es privado, el acceso de lectura aún no está
@@ -580,7 +605,7 @@ export function GithubReview({
           {step === 1 && inspection && (
             <>
               <label>
-                Nombre del proyecto <span className="mandatory">*</span>
+                Nombre de la aplicación <span className="mandatory">*</span>
                 <input
                   required
                   pattern="[a-z](?:[a-z0-9]|-){1,30}[a-z0-9]"
@@ -591,132 +616,49 @@ export function GithubReview({
                 />
                 {message("name")}
                 {inspection.native && (
-                  <small>
-                    El nombre sugerido se puede editar. La carpeta se elige en Almacenamiento.
-                  </small>
+                  <small>Usaremos este nombre para sugerir el dominio y la carpeta de datos.</small>
                 )}
               </label>
               {inspection.native && (
                 <>
-                  <fieldset className="compose-contract">
+                  <section className="contract-summary">
+                    <strong>Configuración automática disponible</strong>
+                    <p>
+                      El servidor ha identificado los servicios, las dependencias y las variables de la
+                      aplicación.
+                    </p>
                     <details>
-                      <summary>Ajustes técnicos de Docker Compose</summary>
-                      <legend>Configuración Compose</legend>
-                      <details>
-                        <summary>Contrato de inicialización del repositorio</summary>
-                        <p>
-                          Para una revisión que aún no contiene la extensión, selecciona el Compose del
-                          proyecto. Solo se importa x-private-server. Revisa las tareas y perfiles antes
-                          de continuar.
-                        </p>
-                        <input
-                          type="file"
-                          accept=".yml,.yaml"
-                          onChange={async (event) => {
-                            const file = event.target.files?.[0];
-                            if (!file || file.size > 128 * 1024) return;
-                            const lines = (await file.text()).split(/\r?\n/);
-                            const first = lines.findIndex((l) => /^x-private-server:\s*$/.test(l));
-                            if (first < 0)
-                              return fail({ file: "El Compose no contiene x-private-server." });
-                            let end = first + 1;
-                            while (end < lines.length && /^(?:$|\s|#)/.test(lines[end] ?? "")) end++;
-                            try {
-                              const plan = await api<{
-                                tasks: string[];
-                                profiles: string[];
-                                origins?: string;
-                                web?: { service: string; target: number };
-                                owners: Record<string, number>;
-                              }>("/repositories/contract", {
-                                method: "POST",
-                                headers,
-                                body: JSON.stringify({
-                                  contract: lines.slice(first + 1, end).join("\n"),
-                                }),
-                              });
-                              setContract({ ...plan });
-                              setProfiles(plan.profiles);
-                              setTasks(plan.tasks);
-                              setOrigins(plan.origins ?? "");
-                              const i = inspection.native?.entries.findIndex(
-                                (e) => e.service === plan.web?.service && e.target === plan.web?.target,
-                              );
-                              if (i !== undefined && i >= 0) setEntry(String(i));
-                            } catch {
-                              return fail({ file: "Contrato incompatible con el proyecto." });
-                            }
-                          }}
-                        />
-                        {Object.keys(contract).length > 0 && (
-                          <pre>{JSON.stringify(contract, null, 2)}</pre>
-                        )}
-                      </details>
-                      <label>
-                        Entrada web interna
-                        <select value={entry} onChange={(e) => setEntry(e.target.value)}>
-                          <option value="-1">Sin entrada web</option>
-                          {inspection.native.entries.map((s, i) => (
-                            <option key={s.service + s.target} value={i}>
-                              {s.service} · TCP {s.target}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                      <label>
-                        Variable de orígenes HTTPS
-                        <select value={origins} onChange={(e) => setOrigins(e.target.value)}>
-                          <option value="">Gestionada por la aplicación</option>
-                          {review?.variables
-                            .filter((v) => !v.secret)
-                            .map((v) => (
-                              <option key={v.name}>{v.name}</option>
-                            ))}
-                        </select>
-                      </label>
-                      <strong>Perfiles</strong>
-                      {inspection.native.profiles.length === 0 && (
-                        <small>Sin perfiles adicionales</small>
-                      )}
-                      {inspection.native.profiles.map((profile) => (
-                        <label key={profile} className="confirmation">
-                          <input
-                            type="checkbox"
-                            checked={profiles.includes(profile)}
-                            onChange={(e) =>
-                              setProfiles(
-                                e.target.checked
-                                  ? [...profiles, profile]
-                                  : profiles.filter((p) => p !== profile),
-                              )
-                            }
-                          />
-                          {profile}
-                        </label>
-                      ))}
-                      <strong>Tareas previas en orden de ejecución</strong>
-                      {review?.services.map((s) => (
-                        <label className="confirmation" key={s.name}>
-                          <input
-                            type="checkbox"
-                            checked={tasks.includes(s.name)}
-                            onChange={(e) =>
-                              setTasks(
-                                e.target.checked
-                                  ? [...tasks, s.name]
-                                  : tasks.filter((t) => t !== s.name),
-                              )
-                            }
-                          />
-                          {s.name} · Debe finalizar correctamente
-                        </label>
-                      ))}
-                      <small>
-                        El resto de servicios activos deberán permanecer en marcha. Los puertos se
-                        asignan en el servidor.
-                      </small>
+                      <summary>Ver detalles técnicos</summary>
+                      <dl>
+                        <dt>Archivo aprobado</dt>
+                        <dd>{inspection.file}</dd>
+                        <dt>Entrada</dt>
+                        <dd>
+                          {inspection.native.entries[Number(entry)]?.service ?? "Red interna"}{" "}
+                          {inspection.native.entries[Number(entry)]?.target}
+                        </dd>
+                        <dt>Perfiles</dt>
+                        <dd>{profiles.join(", ") || "Predeterminados"}</dd>
+                        <dt>Preparación</dt>
+                        <dd>{tasks.join(", ") || "Sin tareas previas"}</dd>
+                        <dt>Origen web</dt>
+                        <dd>{origins || "Gestionado por la aplicación"}</dd>
+                      </dl>
                     </details>
-                  </fieldset>
+                  </section>
+                  {!inspection.native.plan.web && inspection.native.entries.length > 1 && (
+                    <label>
+                      ¿Qué servicio quieres publicar?
+                      <select value={entry} onChange={(e) => setEntry(e.target.value)}>
+                        <option value="-1">Solo red interna</option>
+                        {inspection.native.entries.map((s, i) => (
+                          <option key={s.service + s.target} value={i}>
+                            {s.service} · {s.target}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
                   <section className="project-fields">
                     {hasWeb && !installed && (
                       <>
@@ -726,7 +668,7 @@ export function GithubReview({
                             checked={domainEnabled}
                             onChange={(e) => setDomainEnabled(e.target.checked)}
                           />
-                          Publicar con HTTPS al terminar
+                          Publicar mediante HTTPS privado
                         </label>
                         {domainEnabled && (
                           <label>
@@ -761,36 +703,6 @@ export function GithubReview({
                     )}
                   </section>
                 </>
-              )}
-              <p>{inspection.native ? "Docker Compose · Revisión para aprobar" : "Solo red interna"}</p>
-              {review?.services.length ? (
-                <p>
-                  {review.services.length} servicios · {review.volumes.length} montajes ·{" "}
-                  {review.variables.length} variables
-                </p>
-              ) : null}
-              {inspection.files.length > 0 && (
-                <label>
-                  Archivo Docker Compose <span className="mandatory">*</span>
-                  <select
-                    {...field("file")}
-                    required
-                    disabled={busy || Boolean(installed)}
-                    value={inspection.file ?? ""}
-                    onChange={(e) => void inspect(e.target.value)}
-                  >
-                    {inspection.files.map((file) => (
-                      <option key={file}>{file}</option>
-                    ))}
-                  </select>
-                  {message("file")}
-                </label>
-              )}
-              {!review && (
-                <p role="alert">
-                  No se encontró un archivo Compose compatible. Dockerfiles encontrados:{" "}
-                  {inspection.dockerfiles.join(", ") || "ninguno"}.
-                </p>
               )}
               {review?.blockers.length ? (
                 <section className="notice" role="status">
@@ -936,7 +848,7 @@ export function GithubReview({
                 </>
               )}
               <details>
-                <summary>Configuración avanzada</summary>
+                <summary>Documentación y dependencias</summary>
                 <p>
                   {inspection.reference} · {inspection.commit.slice(0, 10)}
                 </p>
@@ -974,34 +886,35 @@ export function GithubReview({
           {step === 2 && (
             <>
               <h3>Almacenamiento de la aplicación</h3>
-              <label>
-                Ubicación de datos{" "}
-                {inspection?.native || review?.volumes.length ? (
-                  <span className="mandatory">*</span>
-                ) : null}
-                <select
-                  {...field("expectedUuid")}
-                  required={Boolean(inspection?.native || review?.volumes.length)}
-                  disabled={busy || !(inspection?.native || review?.volumes.length)}
-                  value={selected}
-                  onChange={(e) => setSelected(e.target.value)}
-                >
-                  {inspection?.native || review?.volumes.length ? (
-                    <>
-                      <option value="">Selecciona un disco registrado</option>
-                      {disk?.uuid && (
-                        <option disabled={disk.state !== "operativo"} value={disk.uuid}>
-                          TerraMaster · {disk.path} · {disk.state} · {disk.uuid}
-                        </option>
-                      )}
-                    </>
-                  ) : (
-                    <option value="">Temporal · sin persistencia</option>
+              {persistent ? (
+                <article className="disk-choice">
+                  <strong>{disk?.model || "Disco registrado"}</strong>
+                  <span>{disk?.state ?? "Sin verificar"}</span>
+                  {disk?.capacity !== undefined && (
+                    <p>
+                      Capacidad ·{" "}
+                      {(disk.capacity / 1024 ** 3).toLocaleString("es", { maximumFractionDigits: 1 })}{" "}
+                      GiB
+                    </p>
                   )}
-                </select>
-                {message("expectedUuid")}
-              </label>
-              {Boolean(inspection?.native || review?.volumes.length) && (
+                  {disk?.free !== undefined && (
+                    <p>
+                      Disponible ·{" "}
+                      {(disk.free / 1024 ** 3).toLocaleString("es", { maximumFractionDigits: 1 })} GiB
+                    </p>
+                  )}
+                  <details>
+                    <summary>Identificación del disco</summary>
+                    <code>{disk?.uuid ?? "Sin conexión"}</code>
+                  </details>
+                </article>
+              ) : (
+                <p className="notice">
+                  Sin datos persistentes. Se usará el disco interno para el código y las imágenes.
+                </p>
+              )}
+              {message("expectedUuid")}
+              {Boolean(persistent) && (
                 <>
                   <button
                     type="button"
@@ -1026,11 +939,12 @@ export function GithubReview({
                         {message("folder")}
                       </label>
                       <p>
-                        {disk.path}/deployments/{folder}/
+                        Destino · {disk.path}/deployments/{folder}/
                       </p>
-                      {disk.free !== undefined && (
-                        <p>{(disk.free / 1024 ** 3).toFixed(1)} GiB disponibles</p>
-                      )}
+                      <p>
+                        Se guardarán aquí los datos de{" "}
+                        {Array.from(new Set(review?.volumes.map((v) => v.service))).join(", ")}.
+                      </p>
                     </>
                   ) : (
                     <p role="alert">
@@ -1052,40 +966,76 @@ export function GithubReview({
           )}
           {step === 3 && inspection && (
             <>
-              <h3>{name}</h3>
-              <p>{inspection.repository}</p>
-              {primaryHost && <p>HTTPS · https://{primaryHost}/</p>}
-              <p>
-                {human.filter((v) => v.required).length ?? 0} variables obligatorias ·{" "}
-                {scope ? "Borrador: " + scope : "Valores de esta sesión"}
-              </p>
-              {inspection.plan &&
-                review?.volumes.map((v) => (
-                  <p key={v.service + v.target}>
-                    {v.service} · {(folder || name) + "/" + v.source} → {v.target}
+              <div className="deploy-cards">
+                <article>
+                  <h3>Aplicación y versión</h3>
+                  <strong>{name}</strong>
+                  <p>
+                    {inspection.reference} · {inspection.commit.slice(0, 12)}
                   </p>
-                ))}
-              <p>
-                {inspection.file} · {inspection.commit.slice(0, 10)}
-              </p>
-              <p>
-                {inspection.native
-                  ? "Docker Compose · " +
-                    (profiles.join(", ") || "perfil predeterminado") +
-                    " · Tareas: " +
-                    (tasks.join(", ") || "ninguna") +
-                    " · " +
-                    (inspection.native.entries[Number(entry)]?.service ?? "sin entrada web")
-                  : "Red interna"}{" "}
-                {inspection?.native || review?.volumes.length
-                  ? disk?.path + "/deployments/" + (folder || name) + "/"
-                  : "Datos temporales."}
-              </p>
-              {review?.services.map((s) => (
-                <p key={s.name}>
-                  {s.name} · {s.image || "Compilación"}
-                </p>
-              ))}
+                </article>
+                <article>
+                  <h3>Repositorio</h3>
+                  <p>{inspection.repository}</p>
+                  <small>{inspection.file}</small>
+                </article>
+                <article>
+                  <h3>Acceso privado</h3>
+                  {primaryHost
+                    ? "https://" + primaryHost
+                    : installed
+                      ? "Se conservará la publicación actual"
+                      : "Red interna"}
+                </article>
+                <article>
+                  <h3>Almacenamiento</h3>
+                  {persistent ? (
+                    <>
+                      <p>
+                        {disk?.model} · {folder}
+                      </p>
+                      <details>
+                        <summary>Datos que se conservarán</summary>
+                        {review?.volumes.map((v) => (
+                          <p key={v.service + v.target}>
+                            {v.service} · {v.source} → {v.target}
+                          </p>
+                        ))}
+                      </details>
+                    </>
+                  ) : (
+                    "Sin volúmenes persistentes"
+                  )}
+                </article>
+                <article>
+                  <h3>Servicios detectados</h3>
+                  <details>
+                    <summary>{review?.services.length} servicios · Ver imágenes</summary>
+                    {review?.services.map((s) => (
+                      <p key={s.name}>
+                        {s.name} · {s.image || "Compilación local"}
+                      </p>
+                    ))}
+                  </details>
+                </article>
+                <article>
+                  <h3>Comprobaciones previas</h3>
+                  <p>Revisión y campos validados. Se comprobará la disponibilidad al arrancar.</p>
+                </article>
+                <article>
+                  <h3>Configuración automática</h3>
+                  <p>
+                    {installed
+                      ? "Se conservan los valores existentes salvo los cambios indicados."
+                      : "Los valores privados se guardan en el servidor."}
+                  </p>
+                  <details>
+                    <summary>Preparación de servicios</summary>
+                    {tasks.join(", ") || "Sin tareas previas"} ·{" "}
+                    {profiles.join(", ") || "Perfil predeterminado"}
+                  </details>
+                </article>
+              </div>
               {review?.blockers.map((b) => (
                 <p key={b} role="alert">
                   {b}

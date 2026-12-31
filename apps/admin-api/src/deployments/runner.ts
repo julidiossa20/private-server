@@ -71,7 +71,11 @@ const storedSchema = z.strictObject({
   created: z.string(),
   status: z.enum(["installing", "running", "stopped", "failed", "interrupted", "retired", "degraded"]),
   native: z
-    .object({ folder: deploymentName, uuid: z.string().uuid(), port: z.number().optional() })
+    .object({
+      folder: deploymentName,
+      uuid: z.string().uuid().or(z.literal("internal")),
+      port: z.number().optional(),
+    })
     .optional(),
   sources: z.array(service).optional(),
   source: repositorySource.optional(),
@@ -307,17 +311,20 @@ async function runOperation(
     );
     const cause = reason instanceof Error ? reason.message : "";
     const restored = reason instanceof RestoredSettings || reason instanceof RecoveredUpgrade;
-    const hint = restored
-      ? cause
-      : details.code === "ENOENT"
-        ? "No se encontró la revisión o su configuración persistente. Si no se crearon servicios, vuelve a intentar la instalación o retira el registro."
-        : details.code === "EEXIST"
-          ? "La carpeta o el archivo ya existe. Se conservaron los datos anteriores."
-          : /^(El proyecto |Volumen |Falta la variable |Origen de solo lectura |Servicio ausente |Servicio sin disponibilidad |Hay contenedores |El puerto HTTPS |El almacenamiento |No hay espacio |Falta autorización|Revisión sin proteger|Credenciales de aplicación)/.test(
-                cause,
-              )
-            ? cause.split("\n")[0]?.slice(0, 200)
-            : "Consulta el último paso y comprueba el disco y los servicios.";
+    const hint =
+      restored ||
+      cause.startsWith("La revisión pudo recibir escrituras.") ||
+      cause.startsWith("La actualización requiere identificar")
+        ? cause
+        : details.code === "ENOENT"
+          ? "No se encontró la revisión o su configuración persistente. Si no se crearon servicios, vuelve a intentar la instalación o retira el registro."
+          : details.code === "EEXIST"
+            ? "La carpeta o el archivo ya existe. Se conservaron los datos anteriores."
+            : /^(El proyecto |Volumen |Falta la variable |Origen de solo lectura |Servicio ausente |Servicio sin disponibilidad |Hay contenedores |El puerto HTTPS |El almacenamiento |No hay espacio |Falta autorización|Revisión sin proteger|Credenciales de aplicación)/.test(
+                  cause,
+                )
+              ? cause.split("\n")[0]?.slice(0, 200)
+              : "Consulta el último paso y comprueba el disco y los servicios.";
     await reportEvent(item.name, "Error · " + item.operation + " · " + hint).catch(() => undefined);
     item.history = appendEvent(item, restored ? "failed-restored" : "failed");
     await publish(item.name, "state.json", {
@@ -862,6 +869,18 @@ export function createRunner() {
       accepting = false;
     }
   });
+  const limitsSchema = z
+    .tuple([z.int().min(1), z.int(), z.int().max(100)])
+    .refine(([low, high, critical]) => low < high && high < critical);
+  const limitsFile = join(state, ".disk-limits.json");
+  app.post("/deployments/storage/limits", async (req, res) => {
+    const limits = limitsSchema.safeParse(req.body);
+    if (!limits.success) return res.status(400).json({ error: "Porcentajes incorrectos." });
+    const temp = join(state, ".limits-" + randomUUID());
+    await writeFile(temp, JSON.stringify(limits.data), { flag: "wx", mode: 0o600 });
+    await rename(temp, limitsFile);
+    return res.json(limits.data);
+  });
   app.get("/deployments/storage/system", async (_req, res) => {
     const names = new Map<string, string>();
     for (const name of await readdir(state)) {
@@ -875,7 +894,13 @@ export function createRunner() {
       state,
       disk.uuid && disk.uuid === report.external && disk.state === "operativo" ? disk.path : undefined,
     );
-    res.json({ ...report, archives, usage });
+    const limits = await readFile(limitsFile, "utf8")
+      .then((raw) => limitsSchema.parse(JSON.parse(raw)))
+      .catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return null;
+        throw error;
+      });
+    res.json({ ...report, archives, usage, limits });
   });
   app.post("/deployments/storage/archives", async (req, res) => {
     if (accepting || working.size)
@@ -1120,15 +1145,18 @@ export function createRunner() {
       }
       if ((await readdir(state)).includes(spec.name))
         return res.status(409).json({ field: "name", error: "El nombre ya existe." });
-      const disk = await inspectExternalStorage();
-      if (!disk.uuid || disk.uuid !== spec.expectedUuid || disk.state !== "operativo" || !disk.path)
-        return res
-          .status(409)
-          .json({ field: "expectedUuid", error: "Se necesita el disco registrado." });
-      if ((await readdir(join(disk.path, "deployments"))).includes(spec.folder))
-        return res
-          .status(409)
-          .json({ field: "folder", error: "La carpeta ya existe. Elige otra para proteger los datos." });
+      if (spec.expectedUuid !== "internal") {
+        const disk = await inspectExternalStorage();
+        if (!disk.uuid || disk.uuid !== spec.expectedUuid || disk.state !== "operativo" || !disk.path)
+          return res
+            .status(409)
+            .json({ field: "expectedUuid", error: "Se necesita el disco registrado." });
+        if ((await readdir(join(disk.path, "deployments"))).includes(spec.folder))
+          return res.status(409).json({
+            field: "folder",
+            error: "La carpeta ya existe. Elige otra para proteger los datos.",
+          });
+      }
       if (
         spec.hostname &&
         ((await installedDomains()).some((d) => d.host === spec.hostname) ||
@@ -1230,7 +1258,9 @@ export function createRunner() {
                   ? urls.get(item.native.port)
                   : undefined,
               images,
-              storageBlocked: disk.uuid !== item.native.uuid || disk.state !== "operativo",
+              storageBlocked:
+                item.native.uuid !== "internal" &&
+                (disk.uuid !== item.native.uuid || disk.state !== "operativo"),
             };
           }
           if (item.status === "installing" && !working.has(name)) item.status = "interrupted";
@@ -1552,7 +1582,13 @@ export function createRunner() {
           ["install", "installing"].includes(item.operation) &&
           ["failed", "interrupted"].includes(item.status);
         const operation = op === "start" && (incomplete || resume) ? "install" : op;
-        const wasUpdating = item.operation === "update";
+        const wasUpdating =
+          item.operation === "update" && ["interrupted", "failed", "installing"].includes(item.status);
+        if (wasUpdating && op !== "start")
+          return response
+            .status(409)
+            .json({ error: "Revisa primero el resultado de la actualización interrumpida." });
+
         item.operation = operation;
         void runOperation(
           item,

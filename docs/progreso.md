@@ -231,3 +231,24 @@ Pendientes de ensayo integral en Debian: sustitución de equipo, compatibilidad 
 Se validó que la importación de un proyecto actualizado descarta las condiciones de sustitución de la revisión y el puerto local anterior. La prueba de interfaz llevó una configuración simulada hasta una vinculación rechazada y comprobó el borrado de la frase tras el error. El inventario interno distingue código, registros, metadatos de revisión, configuraciones archivadas y puntos PostgreSQL. Las fuentes y revisiones anteriores del disco externo se miden por separado, con un límite de tiempo y entradas.
 
 En Windows pasaron 73 pruebas y se omitieron dos casos de Linux, cubiertos en contenedor aislado. La consulta SSH de solo lectura identificó el ejecutor activo con la unidad anterior, el volumen ext4 montado y los nuevos directorios internos todavía ausentes. La cuenta de mantenimiento no pudo consultar Docker. Falta comparar los registros de la instalación con la reproducción local antes de atribuir el incidente al mismo permiso.
+
+## Actualización del panel del Samsung · b0cedf5
+
+Se activó d0f186b77e2fe56d28c406c5 por SSH con el instalador del repositorio y copia verificada de SQLite. La API, el ejecutor y Nginx están activos. Se validó HTTPS con la CA local y se comprobaron las huellas de la instalación. Consulta el [informe del Samsung](informe-samsung-x360.md) para identificar la versión anterior y los ensayos pendientes.
+
+
+### 31 de diciembre de 2026 · Preparación de la instalación 60c72c4
+
+- Árbol local limpio en `60c72c4` (origen `main`). TypeScript de API y web, 77 pruebas de Vitest y Biome sin errores. Photos: tipado completo del monorepo correcto, Biome de los archivos en staging sin errores, `takeout-inventory` y la parte ejecutable de `media.integration` superadas; la suite de integración sigue exigiendo `TEST_DATABASE_URL` y `METADATA_TEST_TOOLS=1` del perfil `test`. Los cambios en staging de Photos (análisis de archivos comprimidos por colas, recepción por fragmentos reanudable, CLI y diálogo de transferencia) quedan listos para que el propietario los publique.
+- Samsung accesible por SSH con la clave dedicada y alias verificado. API, ejecutor y Nginx activos; salud HTTP 200 local; raíz con 77 GiB libres; WD montado por UUID `83c883b4-ca15-46cb-a0aa-92065650cb2e`; revisión activa `d0f186b77e2fe56d28c406c5`.
+- Paquete `private-server-e43d69fc977a46768925793c01519eca.tar.gz` generado con `New-PlatformBundle.ps1`. SHA-256 `bf78719b6e7d865daeaaee0aa360c678f78fcc5500d0816d22606ebabdf061bc`, cotejada en Windows y en el servidor. Instalador copiado con SHA-256 `c0de0c4b3175c651f2351f078c9caaca048a9ede4a691e70465e71c849c8eef4` idéntica al repositorio. Todo quedó en `/tmp/ps-e43d/` junto a `root-install.sh`, que agrupa la copia de SQLite con `integrity_check` y la ejecución del instalador con los argumentos aprobados (`private-server.lan`, `192.168.8.195`, `192.168.8.0/24`, `10.1.0.0/24`).
+- Pendiente: única intervención sudo interactiva prevista para ejecutar `/tmp/ps-e43d/root-install.sh`; después verificar nueva revisión activa, servicios, salud, montaje por UUID, interfaz servida y registro del resultado aquí.
+
+
+### 31 de diciembre de 2026 · Instalación verificada de 60c72c4
+
+- Ejecución sudo única agrupada por el propietario: copia de SQLite con `integrity_check` correcta, verificación de la CA de dominios y arranque de API y proxy informados por el instalador. El aviso final de retorno de carro del guion apareció después de completar la instalación y no afectó el resultado.
+- Revisión activa `bf78719b6e7d865daeaaee0a` (derivada del paquete verificado). Servicios API, ejecutor y Nginx activos. Salud local HTTP 200. HTTPS por `192.168.8.195` con SNI `private-server.lan` devolvió 200 en la portada, en el JavaScript de la nueva revisión y en `/api/health`.
+- Huellas coincidentes entre la compilación local y la instalación: `web/assets/index-BYxRsiOB.js` `59696cbc…` y `api/main.js` `f7166cac…`. Directorios internos `/var/lib/private-server-projects` y `/var/lib/private-server-recovery` presentes con modo 0700 y propietario root:private-server. WD montado por el mismo UUID `83c883b4-ca15-46cb-a0aa-92065650cb2e`.
+- El directorio de estado rechaza la lectura con la cuenta de mantenimiento, como corresponde a su modo 0700; la copia de respaldo quedó registrada por el instalador durante la ejecución sudo.
+- Pendientes que requieren al propietario: publicar la revisión de Photos con los cambios en staging para actualizar las instancias desde el panel, validar el bloqueo de `similarity_queue` en la base real y la ronda del archivo de 5.185,9 MiB. Siguen abiertos el cliente WireGuard externo con el perfil nuevo y el arranque en frío observado.
