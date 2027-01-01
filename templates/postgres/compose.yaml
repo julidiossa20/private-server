@@ -1,0 +1,102 @@
+# Frontend, API y PostgreSQL: volumen persistente, credenciales generadas por el panel,
+# migraciones como tarea y permisos separados para la aplicación.
+name: notas
+
+x-private-server:
+  version: 2
+  web:
+    service: web
+    target: 8080
+  tasks: [migrate]
+  postgres:
+    service: db
+    connection: DATABASE_URL
+    migrations: MIGRATIONS_DATABASE_URL
+    permissions: db/permissions.sql
+  inputs:
+    POSTGRES_PASSWORD:
+      label: Contraseña del propietario
+      help: La genera el panel. Solo la usa PostgreSQL para inicializar la base.
+      kind: secret
+      automatic: database-owner
+    MIGRATIONS_DATABASE_URL:
+      label: Conexión de migraciones
+      help: La genera el panel con la identidad propietaria del esquema.
+      kind: secret
+      automatic: database-migrations
+    DATABASE_URL:
+      label: Conexión de la aplicación
+      help: La genera el panel con una identidad sin privilegios de administración.
+      kind: secret
+      automatic: database-app
+
+services:
+  web:
+    image: nginxinc/nginx-unprivileged:1.27-alpine
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    volumes:
+      - ./web/public:/usr/share/nginx/html:ro
+      - ./web/default.conf:/etc/nginx/conf.d/default.conf:ro
+    expose:
+      - "8080"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    mem_limit: 128m
+
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: notas_owner
+      POSTGRES_DB: notas
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U notas_owner -d notas"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    mem_limit: 512m
+
+  migrate:
+    image: postgres:17-alpine
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      MIGRATIONS_DATABASE_URL: ${MIGRATIONS_DATABASE_URL:?}
+    volumes:
+      - ./db/migrations:/migrations:ro
+    command:
+      - sh
+      - -c
+      - for f in /migrations/*.sql; do psql "$$MIGRATIONS_DATABASE_URL" -v ON_ERROR_STOP=1 -f "$$f" || exit 1; done
+
+  api:
+    build: ./api
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3000/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    mem_limit: 256m
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  pgdata: {}

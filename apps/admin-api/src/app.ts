@@ -1,4 +1,4 @@
-﻿import { resolve4, resolve6 } from "node:dns/promises";
+import { resolve4, resolve6 } from "node:dns/promises";
 import type { DatabaseSync } from "node:sqlite";
 import express, { type ErrorRequestHandler } from "express";
 import helmet from "helmet";
@@ -13,10 +13,10 @@ import {
 } from "./auth.js";
 import { record } from "./database.js";
 import { publishDomain } from "./deployments/domains.js";
-import { registerPhotosPlans } from "./deployments/photos-plan.js";
 import { runnerProxy } from "./deployments/proxy.js";
 import { registerRepositoryRoutes } from "./deployments/repository-routes.js";
 import { registerDocumentImports } from "./document-imports.js";
+import { registerGuideRoutes } from "./guide/index.js";
 import { getMetrics } from "./metrics.js";
 import { createVault } from "./secrets.js";
 import { registeredStorage } from "./storage.js";
@@ -29,7 +29,7 @@ export function createApp(
   database: DatabaseSync,
   origin: string,
   vaultKey?: Buffer,
-  dnsAddress?: string,
+  _dnsAddress?: string,
 ) {
   const app = express();
   const guard = loginGuard();
@@ -127,10 +127,10 @@ export function createApp(
   });
   const vault = vaultKey ? createVault(database, vaultKey) : undefined;
   registerVariableRoutes(app, database, vault);
-  registerPhotosPlans(app, database, origin, vault, dnsAddress);
   registerRepositoryRoutes(app, database, vault);
   registerUpdateRoutes(app, database);
   registerDocumentImports(app, database);
+  registerGuideRoutes(app);
   app.get("/api/domains/dns/:host", async (req, res) => {
     const host = publishDomain.shape.host.safeParse(req.params.host);
     if (!host.success) return res.sendStatus(400);

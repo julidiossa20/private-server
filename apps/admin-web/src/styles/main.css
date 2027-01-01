@@ -1085,25 +1085,6 @@ td {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.project-wizard ol {
-  margin: 0;
-  list-style: none;
-  padding: 0;
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 0.6rem;
-}
-.project-wizard li {
-  padding: 0.6rem 0;
-  border-top: 3px solid currentColor;
-  font-size: 0.85rem;
-  opacity: 0.7;
-}
-.project-wizard [aria-current="step"] {
-  color: var(--accent, #65de98);
-  font-weight: 700;
-  opacity: 1;
-}
 .project-wizard details,
 .project-wizard fieldset,
 .project-wizard label,
@@ -1135,9 +1116,6 @@ td {
   align-items: flex-start;
 }
 @media (max-width: 620px) {
-  .project-wizard ol {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
   .project-wizard .toolbar button {
     flex: 1;
     min-height: 44px;
@@ -1146,14 +1124,6 @@ td {
   .project-wizard select {
     font-size: 16px;
   }
-}
-.project-wizard .runtime-field {
-  display: grid;
-  gap: 0.4rem;
-  min-width: 0;
-}
-.project-wizard .runtime-field button {
-  justify-self: start;
 }
 .project-wizard details summary {
   cursor: pointer;

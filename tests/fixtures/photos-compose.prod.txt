@@ -1,0 +1,242 @@
+name: photos-prod
+
+# Runtime requirements consumed by the orchestrator. Compose ignores this extension.
+x-private-server:
+  profiles: [processing]
+  web: { service: web, target: 8080 }
+  origins: WEB_ORIGINS
+  inputs:
+    JWT_SECRET:
+      {
+        label: Firma de sesiones,
+        help: Clave de firma generada al instalar.,
+        kind: secret,
+        automatic: token,
+      }
+    MEDIA_VOLUME_ID:
+      {
+        label: Identidad de la biblioteca,
+        help: Identifica el volumen persistente.,
+        kind: uuid,
+        automatic: uuid,
+      }
+    TAKEOUT_INBOX_OWNER:
+      {
+        label: Cuenta que importa discos,
+        help: 'Correo del administrador de Photos que puede importar desde la bandeja y los discos montados. Si lo dejas vacío, se usa el administrador inicial.',
+        kind: email,
+      }
+  proxy:
+    network: edge
+    service: web
+    services: [api]
+    key: TRUSTED_PROXIES
+    gateway: PHOTOS_TLS_PROXY_IP
+  owners: { media: 1000, document-jobs: 1000 }
+  postgres:
+    service: db
+    connection: PROD_DATABASE_URL
+    permissions: infrastructure/postgres/photos-app-grants.sql
+  tasks: [migrate]
+  migrationCheck: { task: migrate, args: [status], storage: stable }
+  prepare:
+    - service: api
+      args: [node, apps/api/dist/modules/storage/cli.js, init]
+
+# Optional Private Server extension: it binds its read-only disk folder here
+# and sets the variable. Without it, TAKEOUT_INBOX stays empty.
+x-private-server-imports:
+  service: api
+  target: /var/lib/photos/imports
+  key: TAKEOUT_INBOX
+
+x-log: &log
+  driver: json-file
+  options:
+    max-size: '10m'
+    max-file: '3'
+
+x-security: &security
+  - no-new-privileges:true
+
+x-api: &api
+  build:
+    context: .
+    dockerfile: apps/api/Dockerfile
+  logging: *log
+  security_opt: *security
+  cpus: '2.0'
+  mem_limit: 768m
+  pids_limit: 128
+  environment: &api-env
+    NODE_ENV: production
+    DATABASE_URL: ${PROD_DATABASE_URL:?Configura la URL interna de PostgreSQL}
+    # Hereda solo ajustes explícitos. Los valores predeterminados pertenecen al servicio.
+    DB_POOL_MAX:
+    DB_CONNECT_TIMEOUT_MS:
+    JWT_SECRET: ${JWT_SECRET:?Configura un secreto único de producción}
+    JWT_ISSUER:
+    JWT_AUDIENCE:
+    ACCESS_TTL_SECONDS:
+    REFRESH_TTL_SECONDS:
+    WEB_ORIGINS: ${WEB_ORIGINS:?Configura el origen HTTPS}
+    ANDROID_ORIGINS:
+    TRUSTED_PROXIES: ${TRUSTED_PROXIES:-172.30.106.10}
+    MEDIA_ROOT: ${MEDIA_VOLUME_ID:+/var/lib/photos/media}
+    MEDIA_VOLUME_ID: ${MEDIA_VOLUME_ID:-}
+    MEDIA_REQUIRE_MOUNT: '1'
+    MEDIA_MAX_BYTES:
+    DOCUMENT_MAX_BYTES:
+    MEDIA_QUOTA_BYTES: ${MEDIA_QUOTA_BYTES:-107374182400}
+
+  depends_on:
+    db:
+      condition: service_healthy
+
+services:
+  db:
+    image: postgres:18-alpine
+    logging: *log
+    cpus: '2.0'
+    mem_limit: 1g
+    pids_limit: 128
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-photos}
+      POSTGRES_USER: ${POSTGRES_USER:-photos_owner}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Configura la contraseña de PostgreSQL}
+    volumes:
+      - db:/var/lib/postgresql
+    networks: [data]
+    restart: unless-stopped
+    healthcheck:
+      test:
+        [
+          'CMD-SHELL',
+          'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"',
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  migrate:
+    <<: *api
+    profiles: [maintenance]
+    entrypoint: ['node', 'apps/api/dist/database/cli.js']
+    command: ['run']
+    environment:
+      DATABASE_URL: ${PROD_MIGRATION_DATABASE_URL:?Configura la URL del propietario para migraciones}
+    networks: [data]
+
+  api:
+    <<: *api
+    environment:
+      <<: *api-env
+      PHOTOS_ADMIN_EMAIL: ${PHOTOS_ADMIN_EMAIL:-}
+      PHOTOS_ADMIN_PASSWORD_FILE: ${PHOTOS_ADMIN_PASSWORD_FILE:-}
+      PHOTOS_ADMIN_PASSWORD: ${PHOTOS_ADMIN_PASSWORD:-}
+      TAKEOUT_INBOX: ${TAKEOUT_INBOX:-}
+      TAKEOUT_INBOX_OWNER: ${TAKEOUT_INBOX_OWNER:-${PHOTOS_ADMIN_EMAIL:-}}
+    volumes:
+      - media:/var/lib/photos/media
+      - ./.photos-secrets:/run/photos-secrets:ro
+    networks: [edge, data]
+    restart: unless-stopped
+    stop_grace_period: 20s
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:3000/api/v1/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  worker:
+    <<: *api
+    mem_limit: 1536m
+    profiles: [processing]
+    environment:
+      <<: *api-env
+      DOCUMENT_JOBS_ROOT: /var/lib/photos/document-jobs
+    volumes:
+      - media:/var/lib/photos/media
+      - document-jobs:/var/lib/photos/document-jobs
+    command:
+      [
+        'node',
+        'apps/api/dist/modules/processing/cli.js',
+        'watch',
+        '${PROCESSING_CONCURRENCY:-1}',
+      ]
+    depends_on:
+      api:
+        condition: service_healthy
+    networks: [data]
+    restart: unless-stopped
+    stop_grace_period: 45s
+
+  document-renderer:
+    environment:
+      DOCUMENT_PREVIEW_PAGES:
+      DOCUMENT_OCR_PAGES:
+      DOCUMENT_PROCESS_SECONDS:
+    profiles: [processing]
+    build:
+      context: .
+      dockerfile: infrastructure/documents/Dockerfile
+    logging: *log
+    network_mode: none
+    read_only: true
+    security_opt: *security
+    cap_drop: [ALL]
+    cpus: '1.0'
+    mem_limit: 768m
+    pids_limit: 96
+    tmpfs:
+      - /tmp:size=384m,mode=1777,noexec,nosuid,nodev
+    volumes:
+      - document-jobs:/var/lib/photos/document-jobs
+    restart: unless-stopped
+
+  web:
+    environment:
+      PHOTOS_TLS_PROXY_IP: ${PHOTOS_TLS_PROXY_IP:-172.30.106.1}
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    logging: *log
+    security_opt: *security
+    cpus: '1.0'
+    mem_limit: 128m
+    pids_limit: 64
+    ports:
+      - '127.0.0.1:${WEB_PORT:-8080}:8080'
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      edge:
+        ipv4_address: 172.30.106.10
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '--spider', 'http://127.0.0.1:8080/']
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+volumes:
+  db:
+  media:
+  document-jobs:
+
+networks:
+  data:
+    internal: true
+  edge:
+    ipam:
+      config:
+        - subnet: 172.30.106.0/24
+          gateway: 172.30.106.1

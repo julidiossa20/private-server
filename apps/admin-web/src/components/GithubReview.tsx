@@ -1,23 +1,30 @@
+import { CircleCheck, FolderGit2, HardDrive, RefreshCw, Rocket, TriangleAlert } from "lucide-react";
 import { type FormEvent, useId, useRef, useState } from "react";
+import { useLiveOperation } from "../hooks/useLiveOperation";
 import { ApiError, api } from "../services/api";
-import { guide, type InputGuide } from "./field-guide";
+import { DeployVariables } from "./DeployVariables";
+import {
+  classifyVariables,
+  type DeployVariable,
+  isAutomatic,
+  looksLikeExample,
+  repositoryLabel,
+  type ServerEnv,
+  suggestName,
+} from "./deploy-variables";
+import { guide } from "./field-guide";
 import { ErrorSummary } from "./form-errors";
-
+import { OperationProgress } from "./OperationProgress";
 import {
   configurationErrors,
   type FieldErrors,
-  fieldStep,
+  groupErrors,
+  hostnameError,
   repositoryErrors,
   storageErrors,
 } from "./wizardValidation";
 import "../styles/wizard-fields.css";
 
-import { CircleCheck, HardDrive, Rocket, Settings } from "lucide-react";
-
-function StepIcon({ index }: { index: number }) {
-  const Icon = [Rocket, Settings, HardDrive, CircleCheck][index] ?? Rocket;
-  return <Icon aria-hidden size={19} />;
-}
 type Disk = {
   state: string;
   path?: string;
@@ -26,6 +33,7 @@ type Disk = {
   model?: string;
   capacity?: number;
 };
+type Entry = { service: string; target: number };
 type Inspection = {
   repository: string;
   reference: string;
@@ -39,21 +47,22 @@ type Inspection = {
     digest: string;
     automatic?: boolean;
     profiles: string[];
-    entries: { service: string; target: number }[];
+    entries: Entry[];
     tasks: string[];
-    plan: { profiles: string[]; web?: { service: string; target: number }; origins?: string };
+    /** Optional in newer servers. */
+    networks?: string[];
+    plan: { profiles: string[]; web?: Entry; origins?: string };
   };
   plan?: string;
+  /** Optional one-screen summary from newer servers. Older servers omit it. */
+  selection?: { ambiguous?: boolean };
+  summary?: {
+    project?: { ambiguousFile?: boolean };
+    variables?: { items?: { key: string; category?: string }[] };
+  };
   review: {
     services: { name: string; image: string | null; build: boolean }[];
-    variables: {
-      name: string;
-      secret: boolean;
-      required: boolean;
-      fallback?: string;
-      uses: string[];
-      input?: InputGuide;
-    }[];
+    variables: DeployVariable[];
     volumes: { service: string; source: string; target: string; kind: string }[];
     details: {
       service: string;
@@ -67,7 +76,35 @@ type Inspection = {
     blockers: string[];
   } | null;
 };
+type Busy = "" | "analyze" | "validate" | "deploy" | "disk";
 
+const labels: Record<string, string> = {
+  url: "Repositorio",
+  revision: "Rama o revisión",
+  file: "Archivo Compose",
+  name: "Nombre del proyecto",
+  hostname: "Dominio privado",
+  entry: "Servicio publicado",
+  folder: "Carpeta de datos",
+  expectedUuid: "Almacenamiento",
+};
+const gib = (bytes: number) =>
+  (bytes / 1024 ** 3).toLocaleString("es", { maximumFractionDigits: 1 }) + " GiB";
+
+function defaultEntry(native: Inspection["native"]) {
+  if (!native) return "-1";
+  const web = native.plan.web;
+  const index = native.entries.findIndex((e) => e.service === web?.service && e.target === web?.target);
+  if (index !== -1) return String(index);
+  if (native.entries.length === 1) return "0";
+  // Several candidates and no declaration: the administrator must choose.
+  return native.entries.length > 1 ? "" : "-1";
+}
+
+/**
+ * Single deployment screen: paste a GitHub URL, analyse, complete the variables that cannot be
+ * resolved automatically and deploy. Technical choices stay inside «Configuración avanzada».
+ */
 export function GithubReview({
   csrf,
   children,
@@ -92,17 +129,61 @@ export function GithubReview({
   const [imageMode, setImageMode] = useState(false);
   const [url, setUrl] = useState(installed?.repository ?? "");
   const [revision, setRevision] = useState(installed?.reference ?? "");
-  const [step, setStep] = useState(0);
+  const [composeFile, setComposeFile] = useState(installed?.file ?? "");
+  const [inspection, setInspection] = useState<Inspection>();
+  const [name, setName] = useState(installed?.name ?? "");
+  const [hostname, setHostname] = useState<string>();
+  const [publish, setPublish] = useState(true);
+  const [entry, setEntry] = useState("-1");
+  const [folder, setFolder] = useState<string>();
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [stored, setStored] = useState<string[]>([]);
   const [disk, setDisk] = useState<Disk>();
-  const [selected, setSelected] = useState("");
-  const [confirmed, setConfirmed] = useState(false);
+  const [diskFailed, setDiskFailed] = useState(false);
   const [issues, setIssues] = useState<FieldErrors>({});
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState<Busy>("");
+  const [confirming, setConfirming] = useState(false);
   const prefix = useId();
   const form = useRef<HTMLFormElement>(null);
+  const confirmation = useRef<HTMLHeadingElement>(null);
+  const live = useLiveOperation(["deployment"], busy === "deploy");
+  const headers = { "Content-Type": "application/json", "X-CSRF-Token": csrf };
+
+  const review = inspection?.review;
+  const native = inspection?.native;
+  const entries = native?.entries ?? [];
+  const ambiguous = Boolean(native && !native.plan.web && entries.length > 1);
+  const web = entries[Number(entry)];
+  const hasWeb = entry !== "" && Boolean(web);
+  const suggestedHost = name ? name + ".home.arpa" : "";
+  const primaryHost =
+    hasWeb && !installed && publish ? (hostname ?? suggestedHost).trim().toLowerCase() : "";
+  const origins = native?.plan.origins;
+  const persistent = Boolean(review?.volumes.length || (installed?.folder && !installed.internal));
+  const dataFolder = installed?.folder || folder || name;
+  const variables = (review?.variables ?? []).map((v) =>
+    stored.includes(v.name) ? { ...v, configured: true } : v,
+  );
+  const serverManaged = new Set(
+    (inspection?.summary?.variables?.items ?? [])
+      .filter((item) => item.category === "automatic" && item.key !== origins)
+      .map((item) => item.key),
+  );
+  const managed = (v: DeployVariable) =>
+    isAutomatic(v) || serverManaged.has(v.name) || Boolean(v.name === origins && primaryHost);
+  const groups = classifyVariables(variables, { managed, stored, updating: Boolean(installed) });
+  const variableLabel = (key: string) => {
+    const variable = variables.find((item) => item.name === key);
+    return variable && native ? guide(variable).label : "Variable " + key;
+  };
+  const ready = Boolean(inspection?.plan && review && !review.blockers.length);
+  const diskReady = disk?.state === "operativo" && Boolean(disk.uuid);
+
   function field(key: string) {
     return {
       "data-field": key,
-      "aria-invalid": !!issues[key],
+      "aria-invalid": issues[key] ? true : undefined,
       "aria-describedby": issues[key] ? prefix + key : undefined,
     };
   }
@@ -113,194 +194,87 @@ export function GithubReview({
       </span>
     ) : null;
   }
+  function focusField(key: string) {
+    const target = Array.from(form.current?.querySelectorAll<HTMLElement>("[data-field]") ?? []).find(
+      (element) => element.dataset.field === key,
+    );
+    if (!target) return;
+    target.closest("details")?.setAttribute("open", "");
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: "center" });
+  }
   function fail(fields: FieldErrors) {
     const first = Object.keys(fields)[0];
     if (!first) return;
-    const target = fieldStep(first);
-    setStep(target);
-    setConfirmed(false);
+    setConfirming(false);
     setIssues(fields);
     setError("");
-    requestAnimationFrame(() => {
-      const input = Array.from(form.current?.querySelectorAll<HTMLElement>("[data-field]") ?? []).find(
-        (el) => el.dataset.field === first,
-      );
-      if (input) {
-        input.closest("details")?.setAttribute("open", "");
-        input.focus({ preventScroll: true });
-        input.scrollIntoView({ block: "center" });
-      }
-    });
+    requestAnimationFrame(() => focusField(first));
   }
   function handleError(reason: unknown, defaultField?: string) {
     const text = reason instanceof Error ? reason.message : "No se pudo completar la comprobación.";
     const key = (reason instanceof ApiError ? reason.field : undefined) ?? defaultField;
-    if (!key) {
+    setConfirming(false);
+    if (!key || !(key in labels || key.startsWith("values."))) {
       setError(text);
       return;
     }
-    const match = /^extra\.(\d+)\.value$/.exec(key);
-    const resolved = match ? "values." + (extra[Number(match[1])]?.name ?? "") : key;
-    if (resolved === "expectedUuid") setDisk(undefined);
-    fail({ [resolved]: text });
+    if (key === "expectedUuid") setDisk(undefined);
+    fail({ [key]: text });
   }
   async function loadDisk() {
-    setBusy(true);
+    setBusy("disk");
+    setDiskFailed(false);
     try {
       const external = await api<Disk>("/storage");
       setDisk(external);
-      setSelected(external.uuid ?? "");
       if (external.state !== "operativo" || !external.uuid)
         setIssues({
-          expectedUuid: "La unidad no está disponible. Verifica el disco y actualiza la lista.",
+          expectedUuid:
+            "El almacenamiento externo no está disponible. Conecta o monta la unidad y vuelve a comprobarla.",
         });
-      else setIssues({});
     } catch {
       setDisk(undefined);
-      setSelected("");
-      setIssues({ expectedUuid: "No se pudo consultar la unidad. Vuelve a comprobar el montaje." });
+      setDiskFailed(true);
+      setIssues({
+        expectedUuid:
+          "No se pudo consultar el almacenamiento. Comprueba el montaje y vuelve a intentarlo.",
+      });
     } finally {
-      setBusy(false);
+      setBusy("");
     }
   }
-  const [scope, setScope] = useState("");
-  const [extra, setExtra] = useState<{ name: string; service: string }[]>([]);
-  const [folder, setFolder] = useState("");
-  const [profiles, setProfiles] = useState<string[]>([]);
-  const [tasks, setTasks] = useState<string[]>([]);
-  const [entry, setEntry] = useState("");
-  const [origins, setOrigins] = useState("");
-  const [composeFile, setComposeFile] = useState("");
-  const [name, setName] = useState(installed?.name ?? "");
-  const [values, setValues] = useState<Record<string, string>>({});
-  const [inspection, setInspection] = useState<Inspection>();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const headers = { "Content-Type": "application/json", "X-CSRF-Token": csrf };
-  const review = inspection?.review;
-  const persistent = Boolean(review?.volumes.length || (installed?.folder && !installed.internal));
 
-  const [hostname, setHostname] = useState("");
-  const [domainEnabled, setDomainEnabled] = useState(true);
-  const hasWeb = Boolean(inspection?.native?.entries[Number(entry)]);
-  const primaryHost =
-    hasWeb && !installed && domainEnabled
-      ? hostname.trim().toLowerCase() || (name.trim() ? name + ".home.arpa" : "")
-      : "";
-  const managed = (field: { name: string; input?: InputGuide }) =>
-    Boolean(field.input?.automatic || (field.name === origins && primaryHost));
-  const human = review?.variables.filter((v) => !managed(v)) ?? [];
-  const managedInputs = review?.variables.filter(managed) ?? [];
-  const primaryFields = human.filter((v) => v.required || v.input?.group);
-  const optionalFields = human.filter((v) => !primaryFields.includes(v));
-
-  function renderField(v: NonNullable<typeof review>["variables"][number]) {
-    const info = guide(v);
-    const bound =
-      Boolean(inspection?.native) ||
-      Object.values(review?.bindings ?? {}).some((b) => Object.hasOwn(b, v.name));
-    return (
-      <div className="runtime-field" key={v.name}>
-        <label htmlFor={"runtime-" + v.name}>
-          {inspection?.native ? info.label : v.name}{" "}
-          {v.required && !scope ? (
-            <span className="mandatory">*</span>
-          ) : scope && v.required ? (
-            "(borrador)"
-          ) : (
-            "(opcional)"
-          )}
-          <small>
-            {inspection?.native ? (
-              <>
-                {info.help} · {v.name} {info.default && "· Predeterminado: " + info.default}
-              </>
-            ) : (
-              v.uses.join(", ")
-            )}
-          </small>
-        </label>
-        {bound && inspection?.plan ? (
-          <input
-            {...field("values." + v.name)}
-            id={"runtime-" + v.name}
-            type={
-              v.secret
-                ? "password"
-                : info.kind === "email"
-                  ? "email"
-                  : info.kind === "number"
-                    ? "number"
-                    : info.kind === "url"
-                      ? "url"
-                      : "text"
-            }
-            min={info.kind === "number" ? info.min : undefined}
-            max={info.kind === "number" ? info.max : undefined}
-            minLength={info.kind === "password" ? info.min : undefined}
-            required={v.required && !scope}
-            autoComplete="new-password"
-            placeholder={
-              scope || installed
-                ? "Conservar el valor guardado"
-                : (info.example ?? (v.secret ? "Valor protegido" : v.fallback))
-            }
-            value={values[v.name] ?? ""}
-            onChange={(e) => setValues({ ...values, [v.name]: e.target.value })}
-          />
-        ) : (
-          <output id={"runtime-" + v.name}>Detectada para revisión</output>
-        )}
-        {message("values." + v.name)}
-        {v.secret && bound && inspection?.plan && /(?:SECRET|TOKEN|PASSWORD|KEY)$/.test(v.name) && (
-          <button
-            type="button"
-            className="secondary"
-            onClick={() => {
-              setIssues((old) => {
-                const next = { ...old };
-                delete next["values." + v.name];
-                return next;
-              });
-              setValues({
-                ...values,
-                [v.name]: Array.from(crypto.getRandomValues(new Uint8Array(32)), (n) =>
-                  n.toString(16).padStart(2, "0"),
-                ).join(""),
-              });
-            }}
-          >
-            Generar para una instalación nueva
-          </button>
-        )}
-      </div>
-    );
-  }
-  const steps = ["Repositorio", "Configuración", "Almacenamiento", "Revisar y desplegar"];
-  async function inspect(file?: string) {
-    setBusy(true);
+  async function analyze() {
+    if (busy) return;
+    const errors = repositoryErrors(url, revision);
+    if (Object.keys(errors).length) return fail(errors);
+    setBusy("analyze");
     setError("");
     setIssues({});
+    setConfirming(false);
+    let next: Inspection;
     try {
-      const next = await api<Inspection>("/repositories/inspect", {
+      let keys: string[] = [];
+      if (installed?.folder) {
+        const known = await api<{ keys: string[]; revision: string }>(
+          "/deployments/" + installed.name + "/variables",
+        );
+        if (known.revision !== installed.commit)
+          throw Error("La versión instalada cambió. Vuelve a abrir la actualización.");
+        keys = known.keys;
+      }
+      next = await api<Inspection>("/repositories/inspect", {
         method: "POST",
         headers,
         body: JSON.stringify({
           url: url.trim(),
-          revision: file ? inspection?.commit : revision.trim() || undefined,
-          file: file ?? installed?.file ?? (composeFile.trim() || undefined),
+          revision: revision.trim() || undefined,
+          file: composeFile.trim() || undefined,
+          // Keys only, never values: the server then lists just the new mandatory variables.
+          configured: installed ? keys : undefined,
         }),
       });
-      if (
-        inspection?.commit !== next.commit ||
-        inspection?.repository !== next.repository ||
-        inspection?.file !== next.file
-      ) {
-        setValues({});
-        setExtra([]);
-        setScope("");
-        setFolder("");
-      }
       if (installed && next.commit === installed.commit)
         throw Error("La revisión propuesta ya está instalada.");
       if (installed && next.file !== installed.file)
@@ -310,207 +284,228 @@ export function GithubReview({
         (next.repository !== installed.repository || (!next.native && next.review?.volumes.length))
       )
         throw Error("La actualización requiere el mismo repositorio y datos temporales.");
-      if (installed?.folder && next.review) {
-        const known = await api<{ keys: string[]; revision: string }>(
-          "/deployments/" + installed.name + "/variables",
-        );
-        if (known.revision !== installed.commit)
-          throw Error("La versión instalada cambió. Vuelve a abrir la actualización.");
-        for (const v of next.review.variables) {
-          if (known.keys.includes(v.name)) {
-            v.required = false;
-            v.fallback = "Guardada · Dejar en blanco para conservar";
-          } else if (v.required) v.uses = ["Nueva · completa este valor", ...v.uses];
-        }
-      }
+      if (
+        inspection?.commit !== next.commit ||
+        inspection?.repository !== next.repository ||
+        inspection?.file !== next.file
+      )
+        setValues({});
+      setStored(keys);
       setInspection(next);
-      setHostname("");
-      setDomainEnabled(true);
+      setEntry(defaultEntry(next.native));
+      setHostname(undefined);
+      setPublish(true);
       setDisk(undefined);
-      setSelected("");
+      setDiskFailed(false);
       if (!installed && (!name || inspection?.repository !== next.repository)) {
-        const suggestion =
-          next.repository
-            .split("/")
-            .at(-1)
-            ?.toLowerCase()
-            .replace(/[^a-z0-9-]/g, "-")
-            .slice(0, 32)
-            .replace(/^-+|-+$/g, "") ?? "";
-        setName(
-          /^[a-z]/.test(suggestion) && suggestion.length >= 3
-            ? suggestion
-            : ("app-" + (suggestion || "demo")).slice(0, 32),
-        );
+        setName(suggestName(next.repository));
+        setFolder(undefined);
       }
-
-      setProfiles(next.native?.plan.profiles ?? []);
-      setTasks(next.native?.tasks ?? []);
-      setEntry(
-        String(
-          next.native?.entries.findIndex(
-            (e) =>
-              e.service === next.native?.plan.web?.service && e.target === next.native?.plan.web?.target,
-          ) === -1
-            ? next.native?.entries.length === 1
-              ? 0
-              : -1
-            : next.native?.entries.findIndex(
-                (e) =>
-                  e.service === next.native?.plan.web?.service &&
-                  e.target === next.native?.plan.web?.target,
-              ),
-        ),
-      );
-      setOrigins(next.native?.plan.origins ?? "");
-      if (installed?.folder) setFolder(installed.folder);
-      setStep(1);
-    } catch (e) {
+    } catch (reason) {
+      setBusy("");
       handleError(
-        e,
-        file
-          ? "file"
-          : revision && /rama|commit|revisión/i.test(e instanceof Error ? e.message : "")
-            ? "revision"
+        reason,
+        revision && /rama|commit|revisión/i.test(reason instanceof Error ? reason.message : "")
+          ? "revision"
+          : composeFile && /compose|archivo/i.test(reason instanceof Error ? reason.message : "")
+            ? "file"
             : "url",
       );
-    } finally {
-      setBusy(false);
+      return;
     }
+    setBusy("");
+    if (next.review?.volumes.length || (installed?.folder && !installed.internal)) await loadDisk();
   }
-  async function submit(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    if (busy) return;
-    setError("");
-    setIssues({});
-    if (step === 0) {
-      const errors = repositoryErrors(url, revision);
-      if (Object.keys(errors).length) return fail(errors);
-      return inspect();
-    }
-    if (!review || !inspection?.plan || review.blockers.length)
-      return fail({
-        file: "Elige un archivo Compose compatible y corrige los bloqueos antes de continuar.",
-      });
-    if (step === 1) {
-      const errors = configurationErrors({
-        name,
-        variables: human.filter(
-          (v) =>
-            inspection.native || Object.values(review.bindings).some((b) => Object.hasOwn(b, v.name)),
-        ),
-        extra,
-        scope,
-        values,
-      });
-      if (
-        primaryHost &&
-        (!/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:lan|home\.arpa|internal)$/.test(primaryHost) ||
-          primaryHost.length > 180 ||
-          /^private-server\.(?:lan|home\.arpa|internal)$/.test(primaryHost))
-      )
-        return fail({ hostname: "Escribe un dominio privado como galeria.home.arpa." });
-      if (!installed && !scope) {
-        const parts = primaryFields.filter((v) => v.input?.group);
-        for (const field of parts)
-          if (
-            !values[field.name] &&
-            parts.some((v) => v.input?.group === field.input?.group && values[v.name])
-          )
-            return fail({
-              ["values." + field.name]: "Completa el grupo o deja todos sus campos en blanco.",
-            });
-      }
-      if (Object.keys(errors).length) return fail(errors);
-    }
-    if (step >= 2 && persistent) {
-      const errors = storageErrors(folder, selected, disk?.state);
-      if (selected !== disk?.uuid)
-        errors.expectedUuid = "El disco seleccionado ha cambiado. Verifica su identidad.";
-      if (Object.keys(errors).length) return fail(errors);
-    }
-    if (step === 3 && !confirmed)
-      return fail({
-        confirmed: "Confirma la revisión, las variables y el almacenamiento para desplegar.",
-      });
-    const payload = {
+
+  function payload() {
+    const filled = Object.fromEntries(Object.entries(values).filter(([, value]) => value !== ""));
+    return {
       name,
       hostname: primaryHost || undefined,
       replaceCommit: installed?.commit,
-      drafts: scope || undefined,
-      extra,
-      values,
-      plan: inspection.plan,
-      compose: inspection.native
+      extra: [],
+      values: filled,
+      plan: inspection?.plan,
+      compose: native
         ? {
-            profiles,
-            tasks,
-            web: entry === "-1" ? null : (inspection.native.entries[Number(entry)] ?? null),
+            profiles: native.plan.profiles,
+            tasks: native.tasks,
+            web: hasWeb ? (web ?? null) : null,
             origins: origins || undefined,
           }
         : undefined,
-      folder: step >= 2 && persistent ? folder : undefined,
-      expectedUuid: step >= 2 && persistent ? selected : undefined,
+      folder: persistent ? dataFolder : undefined,
+      expectedUuid: persistent ? disk?.uuid : undefined,
     };
-    setBusy(true);
-    try {
-      if (step < 3) {
+  }
+
+  function localErrors(): FieldErrors {
+    const errors: FieldErrors = {
+      ...configurationErrors({
+        name,
+        variables: [...groups.required, ...groups.optional.filter((v) => Object.hasOwn(values, v.name))]
+          .filter((v) => !v.input?.group)
+          .map((v) => ({ name: v.name, required: v.required && !v.configured })),
+        scope: "",
+        extra: [],
+        values,
+      }),
+    };
+    if (ambiguous && entry === "")
+      errors.entry = "Elige qué servicio quieres publicar o selecciona «Solo red interna».";
+    if (primaryHost) {
+      const problem = hostnameError(primaryHost);
+      if (problem) errors.hostname = problem;
+    }
+    if (!installed) Object.assign(errors, groupErrors(groups.required, values));
+    for (const v of variables)
+      if (v.secret && values[v.name] && looksLikeExample(values[v.name] ?? ""))
+        errors["values." + v.name] ??=
+          "Este valor parece de un archivo de ejemplo. Escribe un valor propio o pulsa Generar.";
+    if (persistent) {
+      const storage = storageErrors(dataFolder, disk?.uuid ?? "", disk?.state);
+      if (storage.folder) errors.folder = storage.folder;
+      if (storage.expectedUuid)
+        errors.expectedUuid =
+          "El almacenamiento externo no está disponible. Conecta o monta la unidad y vuelve a comprobarla.";
+    }
+    return errors;
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    if (!inspection) return analyze();
+    setError("");
+    setIssues({});
+    if (!ready)
+      return fail({
+        file: "Elige un archivo Compose compatible en Configuración avanzada y vuelve a analizar.",
+      });
+    if (!confirming) {
+      const errors = localErrors();
+      if (Object.keys(errors).length) return fail(errors);
+      setBusy("validate");
+      try {
         await api("/repositories/validate", {
           method: "POST",
           headers,
-          body: JSON.stringify({ ...payload, step }),
+          body: JSON.stringify({ ...payload(), step: 2 }),
         });
-        if (step === 1 && persistent) {
-          if (!installed && !folder) setFolder(name);
-          await loadDisk();
-        }
-        setStep(step + 1);
-        return;
+        setConfirming(true);
+        requestAnimationFrame(() => {
+          confirmation.current?.focus();
+          confirmation.current?.scrollIntoView({ block: "center" });
+        });
+      } catch (reason) {
+        handleError(reason);
+      } finally {
+        setBusy("");
       }
+      return;
+    }
+    setBusy("deploy");
+    try {
       await api("/repositories/deploy", {
         method: "POST",
         headers,
-        body: JSON.stringify({ ...payload, confirmed: true }),
+        body: JSON.stringify({ ...payload(), confirmed: true }),
       });
       setValues({});
       onDeploy();
-    } catch (e) {
-      handleError(e);
+    } catch (reason) {
+      handleError(reason);
     } finally {
-      setBusy(false);
+      setBusy("");
     }
   }
+
+  const sourceFields = (
+    <fieldset className="advanced-group">
+      <legend>Archivo Compose y revisión</legend>
+      <label>
+        Rama o revisión
+        <input
+          {...field("revision")}
+          value={revision}
+          autoComplete="off"
+          spellCheck={false}
+          placeholder="Rama predeterminada"
+          onChange={(e) => setRevision(e.target.value)}
+        />
+        {message("revision")}
+      </label>
+      <label>
+        Archivo Compose
+        <input
+          {...field("file")}
+          value={composeFile}
+          readOnly={Boolean(installed)}
+          list={prefix + "files"}
+          autoComplete="off"
+          spellCheck={false}
+          placeholder={inspection?.file ?? "Detectar automáticamente"}
+          onChange={(e) => setComposeFile(e.target.value)}
+        />
+        <datalist id={prefix + "files"}>
+          {inspection?.files.map((file) => (
+            <option key={file} value={file} />
+          ))}
+        </datalist>
+        {message("file")}
+      </label>
+      {inspection && (
+        <button
+          type="button"
+          className="secondary"
+          disabled={Boolean(busy)}
+          onClick={() => void analyze()}
+        >
+          <RefreshCw size={16} aria-hidden /> Volver a analizar
+        </button>
+      )}
+    </fieldset>
+  );
+
   return (
     <form
       ref={form}
       noValidate={!imageMode}
       onChangeCapture={(e) => {
         if (imageMode) return;
-        const target = e.target as HTMLElement;
-        const key = target.dataset.field;
+        const key = (e.target as HTMLElement).dataset.field;
         setError("");
+        setConfirming(false);
         if (key)
           setIssues((old) => {
+            if (!(key in old)) return old;
             const next = { ...old };
             delete next[key];
-            if (key === "scope")
-              for (const k of Object.keys(next)) if (k.startsWith("values.")) delete next[k];
             return next;
           });
       }}
-      className="settings deployment-form project-wizard"
+      className="settings deployment-form project-wizard deploy-screen"
       onSubmit={imageMode ? onImages : submit}
       autoComplete="off"
     >
-      {step === 0 && !installed && children && (
+      <header className="deploy-title">
+        <h2>{installed ? "Actualizar " + installed.name : "Nuevo despliegue"}</h2>
+        {!imageMode && (
+          <small>
+            {installed
+              ? "Analiza la nueva revisión. Las variables y los datos guardados se conservan."
+              : "Pega la URL de GitHub, pulsa Analizar, completa las variables y despliega."}
+          </small>
+        )}
+      </header>
+      {!installed && !inspection && children && (
         <label>
-          Origen <span className="mandatory">*</span>
+          Origen
           <select
-            required
             value={imageMode ? "docker" : "github"}
             onChange={(event) => setImageMode(event.target.value === "docker")}
           >
-            <option value="github">GitHub</option>
+            <option value="github">Repositorio de GitHub</option>
             <option value="docker">Imágenes Docker</option>
           </select>
         </label>
@@ -519,610 +514,496 @@ export function GithubReview({
         children
       ) : (
         <>
-          <ol aria-label="Pasos del despliegue">
-            {steps.map((title, i) => (
-              <li key={title} aria-current={i === step ? "step" : undefined}>
-                <StepIcon index={i} />
-                <b>
-                  {i + 1}. {title}
-                </b>
-                <small>
-                  {
-                    [
-                      "Elige el origen de la aplicación.",
-                      "Define su nombre y acceso.",
-                      "Selecciona dónde guardar los datos.",
-                      "Comprueba la versión y confirma.",
-                    ][i]
-                  }
-                </small>
-              </li>
-            ))}
-          </ol>
           <ErrorSummary
             errors={issues}
             labels={Object.fromEntries(
               Object.keys(issues).map((key) => [
                 key,
-                {
-                  url: "Repositorio",
-                  revision: "Rama o etiqueta",
-                  name: "Nombre del proyecto",
-                  folder: "Carpeta de datos",
-                  expectedUuid: "Disco de datos",
-                  confirmed: "Confirmación",
-                }[key] ??
-                  (key.startsWith("values.") ? "Variable " + key.slice(7) : "Variable adicional"),
+                labels[key] ?? (key.startsWith("values.") ? variableLabel(key.slice(7)) : key),
               ]),
             )}
-            onSelect={(key) => {
-              setStep(fieldStep(key));
-              requestAnimationFrame(() =>
-                Array.from(form.current?.querySelectorAll<HTMLElement>("[data-field]") ?? [])
-                  .find((element) => element.dataset.field === key)
-                  ?.focus(),
-              );
-            }}
+            onSelect={focusField}
           />
-          <h2>{steps[step]}</h2>
-          <small>
-            Los campos con <strong className="mandatory">*</strong> son obligatorios.
-          </small>
-          {installed && (
-            <p>
-              Actualizar {installed.name} · Versión actual {installed.commit.slice(0, 10)}. Confirma los
-              valores de la nueva instalación. Los datos temporales se reemplazan.
-            </p>
-          )}
-          {step === 0 && (
-            <>
-              <label>
-                URL del repositorio <span className="mandatory">*</span>
-                <input
-                  {...field("url")}
-                  readOnly={Boolean(installed)}
-                  type="url"
-                  required
-                  placeholder="https://github.com/organizacion/proyecto"
-                  value={url}
-                  onChange={(e) => {
-                    setUrl(e.target.value);
-                    setValues({});
-                    setInspection(undefined);
-                    setScope("");
-                    setExtra([]);
-                  }}
-                />
-                {message("url")}
-              </label>
-              <>
-                <details>
-                  <summary>Opciones avanzadas · rama o archivo Compose</summary>
-                  <label>
-                    Rama o versión
-                    <input
-                      {...field("revision")}
-                      value={revision}
-                      onChange={(e) => setRevision(e.target.value)}
-                      placeholder="Rama predeterminada"
-                    />
-                    {message("revision")}
-                  </label>
-                  {!installed && (
-                    <label>
-                      Ruta Compose (opcional)
-                      <input
-                        {...field("file")}
-                        value={composeFile}
-                        placeholder="Detectar automáticamente"
-                        onChange={(e) => setComposeFile(e.target.value)}
-                      />
-                      {message("file")}
-                    </label>
-                  )}
-                </details>
-              </>
+          <div className="deploy-source">
+            <label htmlFor={prefix + "url"}>
+              URL del repositorio de GitHub <span className="mandatory">*</span>
+            </label>
+            <div className="deploy-url">
+              <input
+                {...field("url")}
+                id={prefix + "url"}
+                readOnly={Boolean(installed)}
+                type="url"
+                inputMode="url"
+                required
+                spellCheck={false}
+                placeholder="https://github.com/organizacion/proyecto"
+                value={url}
+                onChange={(e) => {
+                  setUrl(e.target.value);
+                  setValues({});
+                  setInspection(undefined);
+                }}
+              />
+              <button
+                type="button"
+                className={inspection ? "secondary" : "primary"}
+                disabled={Boolean(busy)}
+                onClick={() => void analyze()}
+              >
+                {busy === "analyze" ? "Analizando…" : inspection ? "Volver a analizar" : "Analizar"}
+              </button>
+            </div>
+            {message("url")}
+            {!inspection && (
               <small>
-                Solo repositorios públicos de GitHub. Si es privado, el acceso de lectura aún no está
-                disponible.
+                Repositorios públicos de GitHub. Puedes pegar la URL de una rama (…/tree/develop).
               </small>
-            </>
+            )}
+          </div>
+          {busy === "analyze" && (
+            <OperationProgress
+              compact
+              icon={FolderGit2}
+              title="Analizando el repositorio"
+              state="running"
+              detail="Se leen el archivo Compose y las variables declaradas. No se ejecuta código del repositorio."
+            />
           )}
-          {step === 1 && inspection && (
+          {!inspection && (
+            <details className="deploy-details deploy-advanced">
+              <summary>Configuración avanzada</summary>
+              {sourceFields}
+            </details>
+          )}
+          {inspection && (
             <>
-              <label>
-                Nombre de la aplicación <span className="mandatory">*</span>
-                <input
-                  required
-                  pattern="[a-z](?:[a-z0-9]|-){1,30}[a-z0-9]"
-                  {...field("name")}
-                  readOnly={Boolean(installed)}
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                />
-                {message("name")}
-                {inspection.native && (
-                  <small>Usaremos este nombre para sugerir el dominio y la carpeta de datos.</small>
-                )}
-              </label>
-              {inspection.native && (
-                <>
-                  <section className="contract-summary">
-                    <strong>Configuración automática disponible</strong>
-                    <p>
-                      El servidor ha identificado los servicios, las dependencias y las variables de la
-                      aplicación.
-                    </p>
-                    <details>
-                      <summary>Opciones avanzadas · detalles técnicos</summary>
-                      <dl>
-                        <dt>Archivo aprobado</dt>
-                        <dd>{inspection.file}</dd>
-                        <dt>Entrada</dt>
-                        <dd>
-                          {inspection.native.entries[Number(entry)]?.service ?? "Red interna"}{" "}
-                          {inspection.native.entries[Number(entry)]?.target}
-                        </dd>
-                        <dt>Perfiles</dt>
-                        <dd>{profiles.join(", ") || "Predeterminados"}</dd>
-                        <dt>Preparación</dt>
-                        <dd>{tasks.join(", ") || "Sin tareas previas"}</dd>
-                        <dt>Origen web</dt>
-                        <dd>{origins || "Gestionado por la aplicación"}</dd>
-                      </dl>
-                    </details>
-                  </section>
-                  {!inspection.native.plan.web && inspection.native.entries.length > 1 && (
-                    <label>
-                      ¿Qué servicio quieres publicar?
-                      <select value={entry} onChange={(e) => setEntry(e.target.value)}>
-                        <option value="-1">Solo red interna</option>
-                        {inspection.native.entries.map((s, i) => (
-                          <option key={s.service + s.target} value={i}>
-                            {s.service} · {s.target}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  )}
-                  <section className="project-fields">
-                    {hasWeb && !installed && (
-                      <>
-                        <label className="confirmation">
-                          <input
-                            type="checkbox"
-                            checked={domainEnabled}
-                            onChange={(e) => setDomainEnabled(e.target.checked)}
-                          />
-                          Publicar mediante HTTPS privado
-                        </label>
-                        {domainEnabled && (
-                          <label>
-                            Dominio privado <span className="mandatory">*</span>
-                            <input
-                              {...field("hostname")}
-                              placeholder={name + ".home.arpa"}
-                              value={hostname}
-                              onChange={(e) => setHostname(e.target.value)}
-                            />
-                            <small>
-                              Usaremos {primaryHost} para el certificado y el origen web. Añade el
-                              registro en el DNS del router.
-                            </small>
-                            {message("hostname")}
-                          </label>
-                        )}
-                      </>
-                    )}
-                    {managedInputs.length > 0 && (
-                      <div className="notice">
-                        <b>
-                          {installed
-                            ? "Se conservan los datos de la instalación"
-                            : "Lo prepara el servidor"}
-                        </b>
-                        <p>
-                          {Array.from(new Set(managedInputs.map((v) => guide(v).label))).join(" · ")}
-                          {hasWeb ? " · Puerto privado disponible" : ""}
-                        </p>
-                      </div>
-                    )}
-                  </section>
-                </>
-              )}
-              {review?.blockers.length ? (
-                <section className="notice" role="status">
-                  <h3>Revisión necesaria</h3>
-                  <p>
-                    Este proyecto necesita ajustes antes de instalarse. Revisa los motivos antes de
-                    continuar.
-                  </p>
-                  <details>
-                    <summary>Ver motivos ({review.blockers.length})</summary>
-                    {review.blockers.map((reason) => (
-                      <div key={reason}>{reason}</div>
-                    ))}
-                  </details>
-                </section>
-              ) : null}
-              {inspection.plan && !inspection.native && (
-                <label>
-                  Variables guardadas
-                  <select {...field("scope")} value={scope} onChange={(e) => setScope(e.target.value)}>
-                    <option value="">Completar aquí</option>
-                    <option value="test">Borrador de pruebas de {name}</option>
-                    <option value="development">Borrador de desarrollo de {name}</option>
-                    <option value="production">Borrador de producción de {name}</option>
-                  </select>
-                  {message("scope")}
+              <div className="deploy-repo">
+                <FolderGit2 size={20} aria-hidden />
+                <div>
+                  <strong>{repositoryLabel(inspection.repository)}</strong>
                   <small>
-                    Los valores que escribas sustituyen a los del borrador solo en este despliegue.
+                    {inspection.reference} · {inspection.file ?? "Sin archivo Compose"} ·{" "}
+                    {inspection.commit.slice(0, 7)}
+                  </small>
+                </div>
+                <span className={"status " + (ready ? "healthy" : "warn")}>
+                  <span />
+                  {ready ? "Analizado" : "Revisión necesaria"}
+                </span>
+              </div>
+              <div className="deploy-row">
+                <label>
+                  Nombre del proyecto <span className="mandatory">*</span>
+                  <input
+                    {...field("name")}
+                    required
+                    readOnly={Boolean(installed)}
+                    autoComplete="off"
+                    spellCheck={false}
+                    maxLength={32}
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                  />
+                  {message("name")}
+                </label>
+                {installed ? (
+                  <div className="deploy-readonly">
+                    <span>Dominio privado</span>
+                    <output>Se conserva la publicación actual</output>
+                  </div>
+                ) : hasWeb && publish ? (
+                  <label>
+                    Dominio privado <span className="mandatory">*</span>
+                    <input
+                      {...field("hostname")}
+                      autoComplete="off"
+                      spellCheck={false}
+                      inputMode="url"
+                      value={hostname ?? suggestedHost}
+                      onChange={(e) => setHostname(e.target.value)}
+                    />
+                    {message("hostname")}
+                    {!issues.hostname && (
+                      <small>Crea el registro DNS en el router si aún no existe.</small>
+                    )}
+                  </label>
+                ) : (
+                  <div className="deploy-readonly">
+                    <span>Dominio privado</span>
+                    <output>
+                      {entries.length
+                        ? "Sin publicar · Solo red interna"
+                        : "Sin servicio web publicable"}
+                    </output>
+                  </div>
+                )}
+              </div>
+              {ambiguous && (
+                <label>
+                  Servicio que quieres publicar <span className="mandatory">*</span>
+                  <select {...field("entry")} value={entry} onChange={(e) => setEntry(e.target.value)}>
+                    <option value="" disabled>
+                      Elige un servicio
+                    </option>
+                    <option value="-1">Solo red interna</option>
+                    {entries.map((s, i) => (
+                      <option key={s.service + s.target} value={i}>
+                        {s.service} · puerto {s.target}
+                      </option>
+                    ))}
+                  </select>
+                  {message("entry")}
+                  <small>
+                    El proyecto declara varios servicios web y no indica cuál es el principal.
                   </small>
                 </label>
               )}
-              {installed?.folder && (
-                <p>
-                  Completa las variables nuevas. Los campos guardados permanecen ocultos. Deja su valor
-                  en blanco para conservarlo.
-                </p>
-              )}
-              {inspection.native && primaryFields.length > 0 && <h3>Datos de la aplicación</h3>}
-              {inspection.native && primaryFields.some((v) => v.input?.group) && (
-                <p>
-                  Completa correo y contraseña si quieres preparar la cuenta inicial. Deja ambos en
-                  blanco para mantener la configuración existente.
-                </p>
-              )}
-              {inspection.native && human.length === 0 && (
-                <small>El contrato incluye todo lo necesario para configurar los servicios.</small>
-              )}
-              {inspection.native ? (
-                <>
-                  {primaryFields.map(renderField)}
-                  {optionalFields.length > 0 && (
-                    <details className="compose-options">
-                      <summary>
-                        Opciones avanzadas · {optionalFields.length} variables opcionales
-                      </summary>
-                      {optionalFields.map(renderField)}
-                    </details>
+              <article className={"deploy-storage" + (persistent && !diskReady ? " unavailable" : "")}>
+                <HardDrive size={20} aria-hidden />
+                <div>
+                  {persistent ? (
+                    <>
+                      <strong>{disk?.model || "Almacenamiento externo"}</strong>
+                      <small>Almacenamiento persistente asignado automáticamente</small>
+                      <code>
+                        {(disk?.path ?? "/mnt/private-storage") + "/deployments/" + dataFolder + "/"}
+                      </code>
+                      {diskReady && disk?.free !== undefined && <small>{gib(disk.free)} libres</small>}
+                    </>
+                  ) : (
+                    <>
+                      <strong>Disco interno</strong>
+                      <small>
+                        Sin datos persistentes. El código y las imágenes se guardan en el disco del
+                        sistema.
+                      </small>
+                    </>
                   )}
-                </>
-              ) : (
-                review?.variables.map(renderField)
-              )}
-              {inspection.plan && !inspection.native && review && (
-                <>
-                  {extra.map((x, i) => (
-                    <fieldset key={x.service + ":" + i}>
-                      <legend>Variable adicional {i + 1}</legend>
-                      <label>
-                        Servicio <span className="mandatory">*</span>
-                        <select
-                          required
-                          {...field("extra." + i + ".service")}
-                          value={x.service}
-                          onChange={(e) =>
-                            setExtra(
-                              extra.map((a, j) => (j === i ? { ...a, service: e.target.value } : a)),
-                            )
-                          }
-                        >
-                          {review.services.map((s) => (
-                            <option key={s.name}>{s.name}</option>
-                          ))}
-                        </select>
-                        {message("extra." + i + ".service")}
-                      </label>
-                      <label>
-                        Nombre <span className="mandatory">*</span>
-                        <input
-                          required
-                          pattern="[A-Z_][A-Z0-9_]{0,95}"
-                          {...field("extra." + i + ".name")}
-                          value={x.name}
-                          onChange={(e) => {
-                            const key = e.target.value.toUpperCase();
-                            setExtra(extra.map((a, j) => (j === i ? { ...a, name: key } : a)));
-                            setValues((old) => {
-                              const next = { ...old };
-                              delete next[x.name];
-                              return next;
-                            });
-                          }}
-                        />
-                        {message("extra." + i + ".name")}
-                      </label>
-                      <label>
-                        Valor privado {!scope && <span className="mandatory">*</span>}
-                        <input
-                          autoComplete="new-password"
-                          type="password"
-                          required={!scope}
-                          {...field("values." + x.name)}
-                          value={values[x.name] ?? ""}
-                          onChange={(e) => setValues({ ...values, [x.name]: e.target.value })}
-                        />
-                        {message("values." + x.name)}
-                      </label>
-                      <button
-                        type="button"
-                        className="secondary"
-                        onClick={() => {
-                          setIssues({});
-                          setExtra(extra.filter((_, j) => i !== j));
-                          setValues((old) => {
-                            const next = { ...old };
-                            delete next[x.name];
-                            return next;
-                          });
-                        }}
-                      >
-                        Quitar
-                      </button>
-                    </fieldset>
-                  ))}
-                  {extra.length < 12 && (
-                    <button
-                      type="button"
-                      className="secondary"
-                      onClick={() =>
-                        setExtra([...extra, { service: review.services[0]?.name ?? "", name: "" }])
-                      }
-                    >
-                      Añadir variable
-                    </button>
-                  )}
-                </>
-              )}
-              <details>
-                <summary>Documentación y dependencias</summary>
-                <p>
-                  {inspection.reference} · {inspection.commit.slice(0, 10)}
-                </p>
-                {[...inspection.documentation, ...inspection.dockerfiles, ...inspection.examples].map(
-                  (path) => (
-                    <div key={path}>
-                      <a
-                        target="_blank"
-                        rel="noreferrer"
-                        href={
-                          inspection.repository +
-                          "/blob/" +
-                          inspection.commit +
-                          "/" +
-                          path.split("/").map(encodeURIComponent).join("/")
-                        }
-                      >
-                        {path}
-                      </a>
-                    </div>
-                  ),
+                </div>
+                {persistent ? (
+                  <span
+                    className={
+                      "status " +
+                      (busy === "disk" || (!disk && !diskFailed)
+                        ? "info"
+                        : diskReady
+                          ? "healthy"
+                          : "danger")
+                    }
+                  >
+                    <span />
+                    {busy === "disk" || (!disk && !diskFailed)
+                      ? "Comprobando"
+                      : diskReady
+                        ? "Disponible"
+                        : "No disponible"}
+                  </span>
+                ) : (
+                  <span className="status">
+                    <span />
+                    No necesario
+                  </span>
                 )}
-                {review?.details.map((d) => (
-                  <p key={d.service}>
-                    {d.service} {d.database ? " · PostgreSQL" : ""}{" "}
-                    {d.healthcheck ? " · Con comprobación de salud" : ""}{" "}
-                    {d.ports.length ? " · Puertos internos " + d.ports.join(", ") : ""}{" "}
-                    {d.dependsOn.length ? " · Depende de " + d.dependsOn.join(", ") : ""}{" "}
-                    {d.args.length ? " · Compilación " + d.args.join(", ") : ""}
-                  </p>
-                ))}
-              </details>
-            </>
-          )}
-          {step === 2 && (
-            <>
-              <h3>Almacenamiento de la aplicación</h3>
-              {persistent ? (
-                <article className="disk-choice">
-                  <strong>{disk?.model || "Disco registrado"}</strong>
-                  <span>{disk?.state ?? "Sin verificar"}</span>
-                  {disk?.capacity !== undefined && (
-                    <p>
-                      Capacidad ·{" "}
-                      {(disk.capacity / 1024 ** 3).toLocaleString("es", { maximumFractionDigits: 1 })}{" "}
-                      GiB
-                    </p>
-                  )}
-                  {disk?.free !== undefined && (
-                    <p>
-                      Disponible ·{" "}
-                      {(disk.free / 1024 ** 3).toLocaleString("es", { maximumFractionDigits: 1 })} GiB
-                    </p>
-                  )}
-                  <details>
-                    <summary>Identificación del disco</summary>
-                    <code>{disk?.uuid ?? "Sin conexión"}</code>
-                  </details>
-                </article>
-              ) : (
-                <p className="notice">
-                  Sin datos persistentes. Se usará el disco interno para el código y las imágenes.
-                </p>
-              )}
-              {message("expectedUuid")}
-              {Boolean(persistent) && (
-                <>
+                {persistent && !diskReady && busy !== "disk" && (disk || diskFailed) && (
                   <button
                     type="button"
                     className="secondary"
-                    disabled={busy}
+                    {...field("expectedUuid")}
                     onClick={() => void loadDisk()}
                   >
-                    Actualizar discos
+                    <RefreshCw size={16} aria-hidden /> Volver a comprobar
                   </button>
-                  {disk?.state === "operativo" ? (
-                    <>
-                      <label>
-                        Carpeta de este proyecto <span className="mandatory">*</span>
+                )}
+              </article>
+              {message("expectedUuid")}
+              {!issues.expectedUuid && message("folder")}
+              <hr />
+              <DeployVariables
+                variables={variables}
+                required={groups.required}
+                optional={groups.optional}
+                automatic={groups.automatic}
+                values={values}
+                onChange={(next) => {
+                  setValues(next);
+                  setConfirming(false);
+                }}
+                attrs={field}
+                message={message}
+                updating={Boolean(installed)}
+                native={Boolean(native)}
+                origins={origins}
+                parseOnServer={(text) =>
+                  api<ServerEnv>("/repositories/env", {
+                    method: "POST",
+                    headers,
+                    body: JSON.stringify({ text, plan: inspection?.plan }),
+                  })
+                }
+              />
+              <details className="deploy-details deploy-advanced">
+                <summary>Configuración avanzada</summary>
+                <div className="advanced-grid">
+                  {sourceFields}
+                  <fieldset className="advanced-group">
+                    <legend>Publicación y opciones especiales</legend>
+                    {entries.length > 0 && !installed && (
+                      <label className="confirmation">
                         <input
-                          pattern="[a-z](?:[a-z0-9]|-){1,30}[a-z0-9]"
-                          required
+                          type="checkbox"
+                          checked={publish}
+                          onChange={(e) => setPublish(e.target.checked)}
+                        />
+                        Publicar mediante HTTPS privado
+                      </label>
+                    )}
+                    {entries.length > 0 && !ambiguous && (
+                      <label>
+                        Servicio publicado
+                        <select value={entry} onChange={(e) => setEntry(e.target.value)}>
+                          <option value="-1">Solo red interna</option>
+                          {entries.map((s, i) => (
+                            <option key={s.service + s.target} value={i}>
+                              {s.service} · puerto {s.target}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+                    {persistent && (
+                      <label>
+                        Carpeta de datos
+                        <input
                           {...field("folder")}
                           readOnly={Boolean(installed?.folder)}
-                          value={folder}
+                          autoComplete="off"
+                          spellCheck={false}
+                          maxLength={32}
+                          value={dataFolder}
                           onChange={(e) => setFolder(e.target.value)}
                         />
                         {message("folder")}
+                        <small>Usa una carpeta nueva para una instalación independiente.</small>
                       </label>
-                      <p>
-                        Destino · {disk.path}/deployments/{folder}/
-                      </p>
-                      <p>
-                        Se guardarán aquí los datos de{" "}
-                        {Array.from(new Set(review?.volumes.map((v) => v.service))).join(", ")}.
-                      </p>
-                    </>
-                  ) : (
-                    <p role="alert">
-                      Almacenamiento no disponible. El despliegue no se ha iniciado para proteger sus
-                      datos.
-                    </p>
+                    )}
+                    {!entries.length && (
+                      <p className="deploy-hint">La aplicación no publica servicios web.</p>
+                    )}
+                  </fieldset>
+                  <dl className="advanced-facts">
+                    <dt>Servicios</dt>
+                    <dd>
+                      {review?.services
+                        .map(
+                          (s) => s.name + (s.build ? " (compilación)" : s.image ? " · " + s.image : ""),
+                        )
+                        .join(", ") || "—"}
+                    </dd>
+                    <dt>Perfiles</dt>
+                    <dd>{native?.plan.profiles.join(", ") || "Predeterminados"}</dd>
+                    <dt>Tareas</dt>
+                    <dd>{native?.tasks.join(", ") || "Sin tareas previas"}</dd>
+                    <dt>Redes</dt>
+                    <dd>{native?.networks?.join(", ") || "Red interna propia del proyecto"}</dd>
+                    <dt>Puertos</dt>
+                    <dd>
+                      {[
+                        ...entries.map((e) => e.service + ":" + e.target),
+                        ...(review?.details.flatMap((d) => d.ports.map((p) => d.service + ":" + p)) ??
+                          []),
+                      ]
+                        .filter((item, index, all) => all.indexOf(item) === index)
+                        .join(", ") || "Sin puertos"}
+                      . No se publican puertos en el anfitrión.
+                    </dd>
+                    <dt>Volúmenes</dt>
+                    <dd>
+                      {review?.volumes
+                        .map((v) => v.service + " · " + (v.source || "anónimo") + " → " + v.target)
+                        .join(", ") || "Sin volúmenes persistentes"}
+                    </dd>
+                    {persistent && disk?.uuid && (
+                      <>
+                        <dt>Identidad del disco</dt>
+                        <dd>
+                          <code>{disk.uuid}</code>
+                        </dd>
+                      </>
+                    )}
+                    <dt>Revisión</dt>
+                    <dd>
+                      <code>{inspection.commit}</code>
+                    </dd>
+                  </dl>
+                  {[...inspection.documentation, ...inspection.dockerfiles, ...inspection.examples]
+                    .length > 0 && (
+                    <div className="advanced-links">
+                      <strong>Documentación del proyecto</strong>
+                      {[
+                        ...inspection.documentation,
+                        ...inspection.dockerfiles,
+                        ...inspection.examples,
+                      ].map((path) => (
+                        <a
+                          key={path}
+                          target="_blank"
+                          rel="noreferrer"
+                          href={
+                            inspection.repository +
+                            "/blob/" +
+                            inspection.commit +
+                            "/" +
+                            path.split("/").map(encodeURIComponent).join("/")
+                          }
+                        >
+                          {path}
+                        </a>
+                      ))}
+                    </div>
                   )}
-                  <details>
-                    <summary>Opciones avanzadas · volúmenes</summary>
-                    {review?.volumes.map((v) => (
-                      <p key={v.service + v.target}>
-                        {v.service} · {v.source || "Anónimo"} → {v.target}
+                </div>
+              </details>
+              {review?.blockers.length ? (
+                <div className="deploy-notice warn" role="status">
+                  <TriangleAlert size={18} aria-hidden />
+                  <div>
+                    <strong>El proyecto necesita ajustes antes de desplegarse</strong>
+                    <ul>
+                      {review.blockers.map((reason) => (
+                        <li key={reason}>{reason}</li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+              ) : ready ? (
+                <div className="deploy-notice ok">
+                  <CircleCheck size={18} aria-hidden />
+                  <div>
+                    <span>Configuración del proyecto detectada correctamente.</span>
+                    {(inspection.summary?.project?.ambiguousFile ?? inspection.selection?.ambiguous) && (
+                      <p>
+                        El repositorio tiene varios archivos Compose. Se usa {inspection.file}; puedes
+                        cambiarlo en Configuración avanzada.
                       </p>
-                    ))}
-                  </details>
-                </>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <div className="deploy-notice warn" role="status">
+                  <TriangleAlert size={18} aria-hidden />
+                  <div>
+                    <strong>No se ha identificado un archivo Compose desplegable</strong>
+                    <p>Elige el archivo en Configuración avanzada y vuelve a analizar.</p>
+                    <button type="button" className="link-button" onClick={() => focusField("file")}>
+                      Elegir archivo Compose
+                    </button>
+                  </div>
+                </div>
               )}
-            </>
-          )}
-          {step === 3 && inspection && (
-            <>
-              <div className="deploy-cards">
-                <article>
-                  <h3>Aplicación y versión</h3>
-                  <strong>{name}</strong>
-                  <p>
-                    {inspection.reference} · {inspection.commit.slice(0, 12)}
-                  </p>
-                </article>
-                <article>
-                  <h3>Repositorio</h3>
-                  <p>{inspection.repository}</p>
-                  <details>
-                    <summary>Opciones avanzadas · archivo Compose</summary>
-                    <small>{inspection.file}</small>
-                  </details>
-                </article>
-                <article>
-                  <h3>Acceso privado</h3>
-                  {primaryHost
-                    ? "https://" + primaryHost
-                    : installed
-                      ? "Se conservará la publicación actual"
-                      : "Red interna"}
-                </article>
-                <article>
-                  <h3>Almacenamiento</h3>
-                  {persistent ? (
-                    <>
-                      <p>
-                        {disk?.model} · {folder}
-                      </p>
-                      <details>
-                        <summary>Datos que se conservarán</summary>
-                        {review?.volumes.map((v) => (
-                          <p key={v.service + v.target}>
-                            {v.service} · {v.source} → {v.target}
-                          </p>
-                        ))}
-                      </details>
-                    </>
-                  ) : (
-                    "Sin volúmenes persistentes"
-                  )}
-                </article>
-                <article>
-                  <h3>Servicios detectados</h3>
-                  <details>
-                    <summary>{review?.services.length} servicios · Ver imágenes</summary>
-                    {review?.services.map((s) => (
-                      <p key={s.name}>
-                        {s.name} · {s.image || "Compilación local"}
-                      </p>
-                    ))}
-                  </details>
-                </article>
-                <article>
-                  <h3>Comprobaciones previas</h3>
-                  <p>Revisión y campos validados. Se comprobará la disponibilidad al arrancar.</p>
-                </article>
-                <article>
-                  <h3>Configuración automática</h3>
-                  <p>
-                    {installed
-                      ? "Se conservan los valores existentes salvo los cambios indicados."
-                      : "Los valores privados se guardan en el servidor."}
-                  </p>
-                  <details>
-                    <summary>Preparación de servicios</summary>
-                    {tasks.join(", ") || "Sin tareas previas"} ·{" "}
-                    {profiles.join(", ") || "Perfil predeterminado"}
-                  </details>
-                </article>
-              </div>
-              {review?.blockers.map((b) => (
-                <p key={b} role="alert">
-                  {b}
+              {confirming && (
+                <section className="deploy-confirm" aria-labelledby={prefix + "confirm"}>
+                  <h3 id={prefix + "confirm"} ref={confirmation} tabIndex={-1}>
+                    {installed ? "Confirma la actualización" : "Confirma el despliegue"}
+                  </h3>
+                  <ul>
+                    <li>
+                      Se {installed ? "actualizará" : "instalará"} <b>{name}</b> desde{" "}
+                      {repositoryLabel(inspection.repository)} ({inspection.reference} ·{" "}
+                      {inspection.commit.slice(0, 7)}).
+                    </li>
+                    <li>
+                      Servicios: {review?.services.map((s) => s.name).join(", ")}
+                      {review?.services.some((s) => s.build) ? ". Se compilan en el servidor." : "."}
+                    </li>
+                    <li>
+                      {primaryHost ? (
+                        <>
+                          Se publica en <b>https://{primaryHost}</b> (red privada, no en Internet).
+                        </>
+                      ) : installed ? (
+                        "Se conserva la publicación actual."
+                      ) : (
+                        "No se publica ningún servicio: solo red interna."
+                      )}
+                    </li>
+                    <li>
+                      {persistent
+                        ? "Datos persistentes en " +
+                          (disk?.path ?? "/mnt/private-storage") +
+                          "/deployments/" +
+                          dataFolder +
+                          "/."
+                        : "Sin datos persistentes."}
+                    </li>
+                    <li>
+                      Variables: {Object.values(values).filter(Boolean).length} indicadas,{" "}
+                      {groups.automatic.length} gestionadas por el servidor
+                      {installed ? " y las guardadas se conservan" : ""}. Los valores privados no se
+                      muestran.
+                    </li>
+                    {native?.tasks.length ? (
+                      <li>Tareas de preparación: {native.tasks.join(", ")}.</li>
+                    ) : null}
+                  </ul>
+                </section>
+              )}
+              {busy === "deploy" && (
+                <OperationProgress
+                  compact
+                  icon={Rocket}
+                  title={(installed ? "Actualizando " : "Desplegando ") + name}
+                  state="running"
+                  done={live?.done}
+                  total={live?.total}
+                  unit="pasos"
+                  detail={
+                    live?.detail ?? "Se descarga la revisión verificada y se preparan los servicios."
+                  }
+                  startedAt={live?.startedAt}
+                  updatedAt={live?.updatedAt}
+                />
+              )}
+              {error && (
+                <p role="alert" className="error">
+                  {error}
                 </p>
-              ))}
-              {inspection.plan && (
-                <label className="confirmation">
-                  <input
-                    required
-                    {...field("confirmed")}
-                    checked={confirmed}
-                    onChange={(e) => setConfirmed(e.target.checked)}
-                    type="checkbox"
-                  />
-                  Confirmo la revisión, las variables y el almacenamiento seleccionados.{" "}
-                  <span className="mandatory">*</span>
-                </label>
               )}
-              {message("confirmed")}
+              <div className="deploy-actions">
+                {confirming && (
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={Boolean(busy)}
+                    onClick={() => setConfirming(false)}
+                  >
+                    Volver a editar
+                  </button>
+                )}
+                <button
+                  type="submit"
+                  className="primary deploy-submit"
+                  disabled={Boolean(busy) || !ready}
+                  aria-busy={busy === "validate" || busy === "deploy" ? true : undefined}
+                >
+                  <Rocket size={18} aria-hidden />
+                  {busy === "validate"
+                    ? "Comprobando…"
+                    : busy === "deploy"
+                      ? installed
+                        ? "Actualizando…"
+                        : "Desplegando…"
+                      : confirming
+                        ? installed
+                          ? "Confirmar y actualizar"
+                          : "Confirmar y desplegar"
+                        : installed
+                          ? "Actualizar aplicación"
+                          : "Desplegar aplicación"}
+                </button>
+              </div>
             </>
           )}
-          {error && (
-            <p role="alert" className="error">
-              {error}
-            </p>
-          )}
-          <div className="toolbar">
-            {step > 0 && (
-              <button
-                type="button"
-                className="secondary"
-                disabled={busy}
-                onClick={() => {
-                  setError("");
-                  setConfirmed(false);
-                  setIssues({});
-                  setStep(step - 1);
-                }}
-              >
-                Atrás
-              </button>
-            )}
-            {(step !== 3 || inspection?.plan) && (
-              <button type="submit" className="primary" disabled={busy}>
-                {busy
-                  ? "Procesando…"
-                  : step === 0
-                    ? "Analizar proyecto"
-                    : step === 3
-                      ? installed
-                        ? "Actualizar"
-                        : "Desplegar"
-                      : "Continuar"}
-              </button>
-            )}
-          </div>
         </>
       )}
     </form>

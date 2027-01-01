@@ -1,24 +1,35 @@
 # Desplegar desde un repositorio
 
-**Pegar URL → Completar configuración → Seleccionar almacenamiento → Desplegar.**
+**Pegar URL → Analizar → Completar variables → Desplegar.**
+
+Todo ocurre en una sola pantalla, **Nuevo despliegue**. Después del análisis aparecen el repositorio con la insignia **Analizado**, el nombre del proyecto y el dominio privado, el almacenamiento persistente asignado, las variables que necesitan un valor y, plegadas, las variables automáticas y la **Configuración avanzada**. El botón **Desplegar aplicación** comprueba todo en el servidor y muestra un resumen de lo que se instala y publica; el despliegue empieza al pulsar **Confirmar y desplegar**.
 
 ## Repositorio
 
-En **Despliegues → Nuevo despliegue** pega una URL HTTPS pública de GitHub, incluida una URL con `/tree/develop`. Pulsa **Analizar proyecto**. Para una rama distinta usa **Opciones avanzadas · rama o archivo Compose**. Comprueba el archivo recomendado, la revisión y las alternativas antes de seguir. Las definiciones se inspeccionan por separado. Un override puede depender de una base. Revisa los bloqueos cuando haya más de una definición. Las revisiones caducan a los diez minutos. Una rama que haya avanzado requiere un nuevo análisis.
+En **Despliegues → Nuevo despliegue** pega una URL HTTPS pública de GitHub, incluida una URL con `/tree/develop`. Pulsa **Analizar**. Para otra rama o archivo Compose abre **Configuración avanzada** y vuelve a analizar. Comprueba el archivo recomendado, la revisión y las alternativas antes de seguir. Las definiciones se inspeccionan por separado. Un override puede depender de una base. Revisa los bloqueos cuando haya más de una definición. Las revisiones caducan a los diez minutos. Una rama que haya avanzado requiere un nuevo análisis.
 
 El panel lee el árbol de la revisión y el contenido del Compose elegido. Localiza documentación, Dockerfiles y ejemplos. La lectura de archivos complementarios está acotada y solo extrae nombres de variables. No ejecuta comandos de la documentación, no descarga secretos desde un archivo de entorno real y no compila durante el análisis. La API solo consulta github.com a través de la API de GitHub. El acceso a repositorios privados sigue pendiente.
 
-Si hay un único Compose de producción con `x-private-server` en la raíz y el archivo predeterminado carece de contrato, el panel lo propone automáticamente. Una selección explícita tiene prioridad. El contrato de Photos en `develop` define el perfil, las tareas, la entrada HTTPS y los permisos de PostgreSQL en `docker-compose.prod.yml`. La instalación nueva obtiene estas instrucciones de la revisión publicada.
+Si hay un único Compose de producción con `x-private-server` en la raíz y el archivo predeterminado carece de contrato, el panel lo propone automáticamente. Si hay varios Compose en la raíz sin contrato, el análisis lo marca como elección ambigua para que confirmes el archivo. Una selección explícita tiene prioridad. Un proyecto sin extensión se despliega con lo que declara Compose; el contrato versionado que añade entrada HTTPS, tareas, volúmenes temporales y PostgreSQL se describe en [Contrato x-private-server](contrato-x-private-server.md).
 
 ## Configuración
 
-Elige el nombre y revisa las variables de cada servicio. Una referencia obligatoria sin valor detiene la solicitud. Los campos muestran dónde se utilizan. Una sugerencia no sensible procede del archivo seleccionado. Los ejemplos y los argumentos de compilación sirven para la revisión. Solo se traspasan asignaciones de ejecución admitidas y confirmadas. Comprueba que confías en la imagen antes de compartir con ella un borrador de otro entorno. Un valor escrito en el formulario prevalece sobre el borrador elegido.
+El nombre del proyecto se propone a partir del repositorio y el dominio privado como `<nombre>.home.arpa` (también se admiten `.lan` e `.internal`). Si el proyecto no publica una web, el dominio no se pide.
+
+**Variables de entorno** muestra solo las que necesitan un valor, con el contador «N requieren configuración». Los campos sensibles se ocultan y tienen un botón para mostrarlos u ocultarlos. Los datos de la cuenta inicial se completan todos o se dejan todos en blanco. Además puedes:
+
+- **Añadir variable:** elige una variable opcional que declare el proyecto y escribe su valor. Las añadidas se pueden quitar.
+- **Pegar varias líneas** o **Importar .env** (hasta 12 000 caracteres): el servidor interpreta las líneas `CLAVE=VALOR` y descarta comentarios, valores de ejemplo, claves ajenas a la revisión y variables automáticas. El aviso nombra las claves omitidas y su motivo, nunca los valores.
+
+**Variables gestionadas automáticamente** lista lo que genera o deriva el servidor (claves, conexiones internas de PostgreSQL, orígenes HTTPS). Los ejemplos y los argumentos de compilación sirven para la revisión; sus valores nunca se copian. **Configuración avanzada** reúne el archivo Compose, la rama, el servicio publicado, la carpeta de datos y el resumen de servicios, perfiles, tareas, redes, puertos y volúmenes. Cada error aparece junto a su campo y el formulario lleva el foco al primero.
+
+Solo se generan valores que el contrato declara con `automatic`; el nombre de una variable no basta. Al actualizar se conservan las variables y secretos instalados, se generan únicamente las variables automáticas nuevas y se piden solo las obligatorias nuevas.
 
 La opción de generar crea una clave aleatoria de 32 bytes para una instalación nueva. Al cambiar una contraseña de inicialización no se altera una cuenta existente. Para una base existente conserva sus credenciales y prepara una rotación por separado.
 
 ## Almacenamiento
 
-Las pruebas efímeras no reservan directorios para datos. Los proyectos con volúmenes compatibles requieren el disco verificado. Revisa **Almacenamiento → Comprobar escritura**. Solo después de confirmarlo, el ejecutor usa la marca reservada `deployments/.write-check`. Elige una carpeta nueva dentro de `/mnt/private-storage/deployments`. La revisión conserva la ruta de destino declarada por el servicio.
+Las pruebas efímeras no reservan directorios para datos. Los proyectos con volúmenes compatibles requieren el disco verificado; si TerraMaster no está disponible, el despliegue se bloquea y nunca se usa el disco interno como sustituto. Los volúmenes que el contrato marca como `temporary` (cachés regenerables) quedan con Docker en el disco del sistema. Revisa **Almacenamiento → Comprobar escritura**. Solo después de confirmarlo, el ejecutor usa la marca reservada `deployments/.write-check`. La pantalla asigna automáticamente la carpeta `/mnt/private-storage/deployments/<nombre>/` y muestra el disco, el espacio libre y la insignia **Disponible**; puedes cambiar la carpeta en **Configuración avanzada** por otra nueva. La revisión conserva la ruta de destino declarada por el servicio.
 
 Ejemplo de prueba aislada para una imagen autorizada con un volumen llamado cache:
 
@@ -38,7 +49,7 @@ Para el proyecto `web-demo` se usa `/mnt/private-storage/deployments/web-demo/ca
 
 ## Importaciones locales desde discos conectados
 
-Un proyecto puede recibir discos conectados al servidor en solo lectura declarando una extensión propia, separada de `x-private-server` para que las versiones anteriores del panel la ignoren:
+Un proyecto puede recibir discos conectados al servidor en solo lectura declarando una extensión propia, separada de `x-private-server` para que las versiones anteriores del panel la ignoren. Es un adaptador opcional: el panel arranca y despliega otras aplicaciones sin Photos ni Documents. Ejemplo tomado de Photos:
 
 ```yaml
 x-private-server-imports:
@@ -85,7 +96,7 @@ Las imágenes permitidas se limitan a las definidas en la instalación. Comprueb
 
 ### Conservación de revisiones
 
-El ejecutor verifica el montaje y analiza la revisión candidata antes de detener los servicios. El contrato de Photos permite consultar migraciones pendientes. La respuesta es `{"pending": [...]}` y puede incluir `"unrecognized": [...]` con las migraciones aplicadas en la base que la revisión nueva no reconoce (por ejemplo, una línea base consolidada que no declara el historial que sustituye). Si esa lista no está vacía, la actualización se bloquea antes de detener nada: nunca se borra el historial de migraciones ni se reinicializa la base. Las imágenes se compilan o descargan antes de detener los servicios. Sin cambios de permisos o del esquema se conserva el software para volver a la revisión anterior. Si cambia la base, se detienen los servicios que escriben, se comprueban las conexiones y se protege PostgreSQL en el disco interno. Una reversión del software por sí sola no deshace las escrituras. Los diarios de operaciones anteriores pueden seguir necesitando las copias externas de .revisions. Consérvalas hasta verificar la recuperación.
+El ejecutor verifica el montaje y analiza la revisión candidata antes de detener los servicios. Un contrato con `migrationCheck` permite consultar migraciones pendientes. La respuesta es `{"pending": [...]}` y puede incluir `"unrecognized": [...]` con las migraciones aplicadas en la base que la revisión nueva no reconoce (por ejemplo, una línea base consolidada que no declara el historial que sustituye). Si esa lista no está vacía, la actualización se bloquea antes de detener nada: nunca se borra el historial de migraciones ni se reinicializa la base. Las imágenes se compilan o descargan antes de detener los servicios. Sin cambios de permisos o del esquema se conserva el software para volver a la revisión anterior. Si cambia la base, se detienen los servicios que escriben, se comprueban las conexiones y se protege PostgreSQL en el disco interno. Una reversión del software por sí sola no deshace las escrituras. Los diarios de operaciones anteriores pueden seguir necesitando las copias externas de .revisions. Consérvalas hasta verificar la recuperación.
 
 ### Recuperar un proyecto en otro equipo
 
@@ -116,6 +127,6 @@ La vista de **Almacenamiento interno** muestra «X GB de Y GB utilizados» con u
 
 ### Dominios y acceso
 
-En Dominios, elige la aplicación y comprueba el nombre y la IP antes de publicar. Copia el registro DNS mostrado por el panel. El certificado CA público se distribuye por separado del certificado HTTPS de la aplicación. La huella y la vigencia están en los detalles de cada certificado.
+En Dominios, elige la aplicación y comprueba el nombre y la IP antes de publicar. Copia el registro DNS mostrado por el panel. El certificado CA público se distribuye por separado del certificado HTTPS de la aplicación. Cada certificado muestra estado, emisor, vencimiento, renovación, huella SHA-256 y errores detectados (vigencia superior a 825 días, falta de EKU `serverAuth` o de SAN, nombre fuera de SAN, firma de otra autoridad o cadena incompleta). Solo se descargan los certificados CA públicos, nunca los certificados de servidor ni las claves privadas. El panel y las aplicaciones usan autoridades distintas: cuando las huellas difieren, instala las dos. La ayuda de la sección explica cómo hacerlo en Windows, macOS, iOS, Android, Firefox y Linux. Los certificados nuevos de aplicaciones duran 365 días, incluyen SAN y `serverAuth` y se renuevan solos 30 días antes de vencer. La CA existente nunca se regenera al reiniciar o actualizar. Consulta el [diagnóstico de certificados](diagnostico-certificados.md) para verificar un acceso rechazado.
 
 La prueba del servidor comprueba la respuesta HTTP por HTTPS con SNI, la CA y la huella publicada. El indicador DNS exige que todas las direcciones devueltas correspondan al servidor. Abre el enlace desde la red local y repite desde un cliente externo por WireGuard. Las confirmaciones de cliente son manuales y se guardan en ese navegador durante 24 horas, asociadas al dominio, la aplicación, la IP y el certificado.

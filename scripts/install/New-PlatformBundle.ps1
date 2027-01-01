@@ -19,6 +19,9 @@ try {
     Copy-Item -LiteralPath 'apps/admin-api/dist' -Destination (Join-Path $stage 'api') -Recurse
     Copy-Item -LiteralPath 'apps/admin-web/dist' -Destination (Join-Path $stage 'web') -Recurse
     Copy-Item -LiteralPath 'infrastructure' -Destination (Join-Path $stage 'infrastructure') -Recurse
+    [IO.Directory]::CreateDirectory((Join-Path $stage 'guide')) | Out-Null
+    Copy-Item -LiteralPath 'PRIVATE-SERVER.md' -Destination (Join-Path $stage 'guide')
+    Copy-Item -LiteralPath 'templates' -Destination (Join-Path $stage 'guide/templates') -Recurse
     # The updater and future updates read the installed identity from release.json.
     [IO.Directory]::CreateDirectory((Join-Path $stage 'scripts')) | Out-Null
     Copy-Item -LiteralPath 'scripts/install/install.sh' -Destination (Join-Path $stage 'scripts/install.sh')

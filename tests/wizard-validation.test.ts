@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   configurationErrors,
-  fieldStep,
+  groupErrors,
+  hostnameError,
   repositoryErrors,
   storageErrors,
 } from "../apps/admin-web/src/components/wizardValidation";
@@ -70,19 +71,24 @@ describe("validación del asistente de despliegues", () => {
       expectedUuid: expect.any(String),
     });
   });
-  it("vuelve al paso dueño del campo señalado por el servidor", () => {
+  it("acepta solo dominios privados y reserva el del panel", () => {
+    expect(hostnameError("photos.home.arpa")).toBeUndefined();
+    expect(hostnameError("photos.lan")).toBeUndefined();
+    expect(hostnameError("")).toContain("dominio privado");
+    expect(hostnameError("photos.example.com")).toContain(".home.arpa");
+    expect(hostnameError("private-server.home.arpa")).toContain("panel");
+  });
+  it("exige completar un grupo entero o dejarlo vacío", () => {
+    const fields = [
+      { name: "APP_ADMIN_EMAIL", secret: false, input: { group: "APP_ADMIN" } },
+      { name: "APP_ADMIN_PASSWORD", secret: true, input: { group: "APP_ADMIN" } },
+    ];
+    expect(groupErrors(fields, {})).toEqual({});
     expect(
-      [
-        "url",
-        "revision",
-        "name",
-        "file",
-        "values.JWT_SECRET",
-        "extra.1.name",
-        "folder",
-        "expectedUuid",
-        "confirmed",
-      ].map(fieldStep),
-    ).toEqual([0, 0, 1, 1, 1, 1, 2, 2, 3]);
+      groupErrors(fields, { APP_ADMIN_EMAIL: "a@b.lan", APP_ADMIN_PASSWORD: "x".repeat(12) }),
+    ).toEqual({});
+    expect(Object.keys(groupErrors(fields, { APP_ADMIN_EMAIL: "a@b.lan" }))).toEqual([
+      "values.APP_ADMIN_PASSWORD",
+    ]);
   });
 });

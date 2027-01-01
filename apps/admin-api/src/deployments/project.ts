@@ -7,7 +7,7 @@ import { promisify } from "node:util";
 import { z } from "zod";
 import { attachLocalImports } from "../local-imports.js";
 import { revisionRoot as internalSources } from "../revision-space.js";
-import { analyzeProject, selectedProject, selection } from "./compose-review.js";
+import { analyzeProject, keptMounts, selectedProject, selection } from "./compose-review.js";
 import {
   deploymentName,
   type lifecycle,
@@ -26,7 +26,7 @@ import { beginRevision, markRevision, restoreRevision, saveAtomic } from "./reco
 import { inspectPersistedSite } from "./recovery-inspection.js";
 import { restorePoint } from "./restore-database.js";
 import { checkExistingData } from "./reuse-validation.js";
-import { installInputs } from "./runtime-inputs.js";
+import { installInputs, upgradeInputs } from "./runtime-inputs.js";
 
 const execute = promisify(execFile);
 const approval = z.strictObject({
@@ -354,7 +354,7 @@ export async function projectOperation(
   if (project && (operation === "update" || operation === "preflight" || operation === "checkpoint")) {
     const current = JSON.parse(await readFile(override, "utf8"));
     const keys = Object.keys(current.volumes).sort();
-    const targets = Array.from(new Set(project.mounts.map((m) => m.source))).sort();
+    const targets = Array.from(new Set(keptMounts(project, keys).map((m) => m.source))).sort();
     if (JSON.stringify(keys) !== JSON.stringify(targets))
       throw Error("Volumen incompatible con la revisión instalada.");
   }
@@ -575,7 +575,10 @@ export async function projectOperation(
       const observed = await inspectPersistedSite(spec.expectedUuid, spec.folder);
       checkExistingData(
         observed,
-        project.mounts,
+        keptMounts(
+          project,
+          observed.volumes.map((v) => v.key),
+        ),
         db.service,
         project.model.services[db.service],
         policy.owners,
@@ -647,6 +650,12 @@ export async function projectOperation(
         const key = serviceName.parse(volume.source);
         if (Object.hasOwn(mounts, key)) continue;
         const path = join(base, key);
+        // Temporary volumes stay with Docker unless a recovered folder already stores them.
+        if (
+          project?.plan.temporary.includes(key) &&
+          (!reconnect || !(await lstat(path).catch(() => undefined)))
+        )
+          continue;
         if (!reconnect) await mkdir(path, { mode: 0o700, recursive: true });
         const check = await lstat(path);
         if (!check.isDirectory() || check.dev !== device || (!reconnect && (await readdir(path)).length))
@@ -1112,9 +1121,13 @@ export async function saveProject(dir: string, spec: Spec, reconnect = false) {
     const target = spec.compose?.postgres ?? project.plan.postgres;
     if (spec.expectedUuid === "internal" || !target || !project.plan.migrationCheck)
       throw Error(storageError);
+    const observed = await inspectPersistedSite(spec.expectedUuid, spec.folder);
     checkExistingData(
-      await inspectPersistedSite(spec.expectedUuid, spec.folder),
-      project.mounts,
+      observed,
+      keptMounts(
+        project,
+        observed.volumes.map((v) => v.key),
+      ),
       target.service,
       project.model.services[target.service],
       policy.owners,
@@ -1195,6 +1208,8 @@ export async function upgradeProject(
     )
   )
     throw Error("Conserva las variables administradas de la instalación.");
+  const generated = upgradeInputs(project.variables, candidate.values);
+  if (generated.length) await report("Variables automáticas nuevas · " + generated.join(", "));
   for (const v of project.variables)
     if (v.required && !candidate.values[v.name])
       throw Error("Falta autorización para la variable " + v.name);
@@ -1209,7 +1224,7 @@ export async function upgradeProject(
   if (project.web && !candidate.upstream) throw Error("La entrada HTTPS anterior no es verificable.");
   const existing = JSON.parse(await readFile(join(dir, "persistent.json"), "utf8"));
   const priorKeys = Object.keys(existing.volumes).sort();
-  const requested = [...new Set(project.mounts.map((m) => m.source))].sort();
+  const requested = [...new Set(keptMounts(project, priorKeys).map((m) => m.source))].sort();
   if (JSON.stringify(priorKeys) !== JSON.stringify(requested))
     throw Error("Volumen incompatible con la revisión instalada.");
   await report("Protegiendo revisión anterior · Comprobando imágenes y montaje");
@@ -1220,7 +1235,10 @@ export async function upgradeProject(
       next.source.commit.slice(0, 12),
   );
   checkUpgradeTasks(project.tasks, project.plan.migrationCheck?.task);
-  if (JSON.stringify(old.project?.mounts) !== JSON.stringify(project.mounts))
+  if (
+    JSON.stringify(old.project && keptMounts(old.project, priorKeys)) !==
+    JSON.stringify(keptMounts(project, priorKeys))
+  )
     throw Error("Volumen incompatible. Revisa las rutas y los destinos antes de actualizar.");
   let permissionsChanged = false;
   if (

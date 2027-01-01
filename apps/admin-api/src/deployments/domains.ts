@@ -4,6 +4,7 @@ import { open, readdir, readFile, rename, unlink, writeFile } from "node:fs/prom
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
+import { issueLeaf } from "../certificates/leaf.js";
 import { deploymentName, privateHostname } from "./contracts.js";
 
 const execute = promisify(execFile);
@@ -17,7 +18,6 @@ export const publishDomain = z.strictObject({
   previous: privateName.optional(),
 });
 const read = (file: string) => readFile(file, "utf8");
-const run = (options: string[]) => execute("/usr/bin/openssl", options, { timeout: 16000 });
 export async function publishedRoutes() {
   const config = await read("/etc/private-server/nginx.conf");
   const servers = new Map<number, { ip: string; upstream: number; lan: string }>();
@@ -136,53 +136,13 @@ export async function issueDomain(host: string, project: string, port: number, p
   const current = await read(file).catch(() => "");
   if (current && !current.startsWith("# " + project + "\n")) throw Error("Ocupado");
   const random = randomBytes(12).toString("hex");
-  const key = path + "-" + random + ".key";
-  const pub = path + "-" + random + ".crt";
-  const ca = join(base, "authority");
-  const label = "/CN=" + host;
-  await run([
-    "req",
-    "-newkey",
-    "rsa:2048",
-    "-nodes",
-    "-keyout",
-    key,
-    "-subj",
-    label,
-    "-out",
-    path + "-" + random + ".csr",
-  ]);
-  const ext = path + "-" + random + ".ext";
-  await writeFile(
-    ext,
-    [
-      "subjectAltName=DNS:" + host,
-      "basicConstraints=critical,CA:FALSE",
-      "keyUsage=critical,digitalSignature,keyEncipherment",
-      "extendedKeyUsage=serverAuth",
-    ].join("\n"),
-    { flag: "wx", mode: 0o600 },
-  );
-  await run([
-    "x509",
-    "-req",
-    "-sha256",
-    "-days",
-    "365",
-    "-in",
-    path + "-" + random + ".csr",
-    "-CA",
-    ca + ".crt",
-    "-CAkey",
-    ca + ".key",
-    "-set_serial",
-    "0x" + random,
-    "-extfile",
-    ext,
-    "-out",
-    pub,
-  ]);
-  await run(["verify", "-CAfile", ca + ".crt", "-verify_hostname", host, pub]);
+  const { key, pub, fingerprint } = await issueLeaf({
+    openssl: "/usr/bin/openssl",
+    prefix: path + "-" + random,
+    host,
+    authority: join(base, "authority"),
+    serial: random,
+  });
   const conf = `# ${project}
 server {
  ${listener}
@@ -207,7 +167,7 @@ server {
 }`;
   await applyRoutes(
     { ...(previous ? { [privateName.parse(previous)]: null } : {}), [host]: conf },
-    { ip, host, fingerprint: new X509Certificate(await read(pub)).fingerprint256 },
+    { ip, host, fingerprint },
   );
   return route;
 }

@@ -1,4 +1,4 @@
-﻿import { parseDocument } from "yaml";
+import { parseDocument } from "yaml";
 import { z } from "zod";
 import { analyzeServices, inventory } from "./analysis.js";
 import { analyzeProject } from "./compose-review.js";
@@ -397,9 +397,16 @@ export async function inspectRepository(input: z.infer<typeof repositoryInput>, 
     return raw;
   }
   let raw = await composeBlob(selected);
+  let reason: "requested" | "default" | "contract" | "production" | "first" = source.file
+    ? "requested"
+    : selected && /^(?:docker-)?compose\.ya?ml$/i.test(selected.path)
+      ? "default"
+      : selected && rank(selected.path) === 1 && !selected.path.includes("/")
+        ? "production"
+        : "first";
+  const production = files.filter((f) => !f.path.includes("/") && rank(f.path) === 1);
   // Prefer an explicitly declared production contract over a development default.
   if (!source.file && !info.unsafeTree && !declaresContract(raw)) {
-    const production = files.filter((f) => !f.path.includes("/") && rank(f.path) === 1);
     const candidate = production[0];
     if (
       production.length === 1 &&
@@ -413,9 +420,20 @@ export async function inspectRepository(input: z.infer<typeof repositoryInput>, 
         selected = candidate;
         info.file = selected.path;
         raw = alternate;
+        reason = "contract";
       }
     }
   }
+  if (reason === "default" && declaresContract(raw)) reason = "contract";
+  const selectionInfo = {
+    reason,
+    // Several root candidates without a declared contract: the person should confirm the file.
+    ambiguous:
+      !source.file &&
+      reason !== "contract" &&
+      files.filter((f) => !f.path.includes("/") && rank(f.path) <= 1).length > 1,
+    candidates: files.map((f) => f.path).slice(0, 20),
+  };
   function blocked(message: string) {
     return {
       ...info,
@@ -501,6 +519,7 @@ export async function inspectRepository(input: z.infer<typeof repositoryInput>, 
   };
   return {
     ...info,
+    selection: selectionInfo,
     review,
     compose: {
       digest: project.digest,
@@ -509,6 +528,8 @@ export async function inspectRepository(input: z.infer<typeof repositoryInput>, 
       tasks: project.tasks,
       plan: project.plan,
       automatic: declaresContract(raw),
+      temporary: project.allMounts.filter((m) => project.plan.temporary.includes(m.source)),
+      version: project.plan.version ?? (declaresContract(raw) ? 1 : undefined),
     },
   };
 }

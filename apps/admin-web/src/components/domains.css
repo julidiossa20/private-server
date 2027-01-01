@@ -120,6 +120,18 @@
   width: 100%;
   accent-color: var(--accent);
 }
+.cert-issues {
+  border-left: 3px solid var(--error);
+  padding-left: 10px;
+}
+.cert-issues ul,
+.ca-instructions ul {
+  margin: 6px 0;
+  padding-left: 18px;
+}
+.cert-note {
+  color: var(--muted);
+}
 .project-dns {
   display: flex;
   flex-wrap: wrap;

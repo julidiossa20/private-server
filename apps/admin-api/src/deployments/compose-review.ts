@@ -92,10 +92,15 @@ const setup = z.strictObject({
       service: serviceName,
       connection: runtimeKey,
       permissions: local.refine((p) => p.endsWith(".sql")),
+      migrations: runtimeKey.optional(),
     })
     .optional(),
 });
+/** Highest `x-private-server` version this engine understands. Absent means version 1. */
+export const contractVersion = 2;
 export const contract = setup.extend({
+  version: z.number().int().min(1).max(contractVersion).optional(),
+  temporary: z.array(serviceName).max(32).default([]),
   profiles: z.array(serviceName).default([]),
   migrationCheck: z
     .strictObject({
@@ -129,6 +134,17 @@ export function analyzeProject(text: string) {
   const doc = parseDocument(text, { strict: true, merge: true, uniqueKeys: true });
   guard(!doc.errors.length && !doc.warnings.length, "Revisa el formato y las claves de Compose.");
   const model = object(doc.toJS({ maxAliasCount: 24 }));
+  const version = object(model["x-private-server"]).version;
+  guard(
+    version === undefined ||
+      (typeof version === "number" &&
+        Number.isInteger(version) &&
+        version >= 1 &&
+        version <= contractVersion),
+    "El proyecto requiere otra versión del contrato x-private-server. Esta instalación admite hasta la " +
+      contractVersion +
+      ".",
+  );
   const plan = contract.parse(model["x-private-server"] ?? {});
   const imports = localImports.optional().parse(model["x-private-server-imports"]);
   guard(
@@ -145,6 +161,8 @@ export function analyzeProject(text: string) {
       "Los volúmenes externos o con controlador propio requieren revisión.",
     );
   }
+  for (const name of plan.temporary)
+    guard(Object.hasOwn(volumes, name), "Volumen temporal desconocido: " + name);
   const networks = object(model.networks);
   for (const [key, n] of Object.entries(networks)) {
     serviceName.parse(key);
@@ -171,6 +189,7 @@ export function analyzeProject(text: string) {
       secret: boolean;
       required: boolean;
       uses: string[];
+      fallback?: string;
       input?: Parameters<typeof identifyInputs>[0][number]["input"];
     }
   >();
@@ -300,9 +319,9 @@ export function analyzeProject(text: string) {
     }
     bindings[name] = {};
     for (const match of JSON.stringify(service).matchAll(
-      /(?<!\$)\$\{([A-Z_][A-Z_0-9]*)(:?[-+?])?[^}]*\}|(?<!\$)\$([A-Z_][A-Z_0-9]*)/g,
+      /(?<!\$)\$\{([A-Z_][A-Z_0-9]*)(:?[-+?])?([^}]*)\}|(?<!\$)\$([A-Z_][A-Z_0-9]*)/g,
     )) {
-      const k = runtimeKey.parse(match[1] ?? match[3]);
+      const k = runtimeKey.parse(match[1] ?? match[4]);
       const variable = variables.get(k) ?? {
         name: k,
         secret: /PASSWORD|TOKEN|SECRET|KEY|URL|DSN|CREDENTIAL/i.test(k),
@@ -310,6 +329,15 @@ export function analyzeProject(text: string) {
         uses: [] as string[],
       };
       variable.required ||= !match[2] || match[2].endsWith("?");
+      // Only plain, non-sensitive defaults are reported; they are never copied as secrets.
+      const fallback = match[2]?.endsWith("-") ? match[3] : undefined;
+      if (
+        !variable.secret &&
+        variable.fallback === undefined &&
+        fallback &&
+        /^[\w./:@,-]{1,120}$/.test(fallback)
+      )
+        variable.fallback = fallback;
       if (!variable.uses.includes(name)) variable.uses.push(name);
       variables.set(k, variable);
     }
@@ -323,6 +351,17 @@ export function analyzeProject(text: string) {
   if (plan.web && !entries.some((e) => e.service === plan.web?.service && e.target === plan.web.target))
     entries.unshift(plan.web);
   const digest = createHash("sha256").update(text).digest("hex");
+  const temporary = new Set(plan.temporary);
+  guard(
+    !mounts.some((m) => m.service === plan.postgres?.service && temporary.has(m.source)),
+    "PostgreSQL necesita un volumen persistente.",
+  );
+  guard(
+    !plan.postgres?.migrations ||
+      (variables.get(plan.postgres.migrations)?.secret &&
+        plan.postgres.migrations !== plan.postgres.connection),
+    "Declara una URL de migraciones distinta de la conexión de la aplicación.",
+  );
   return {
     model: { services, volumes, networks },
     digest,
@@ -331,10 +370,21 @@ export function analyzeProject(text: string) {
     tasks: [...jobs],
     plan,
     imports,
-    mounts,
+    /** Volumes stored on the external disk. Temporary volumes stay with Docker on the system disk. */
+    mounts: mounts.filter((m) => !temporary.has(m.source)),
+    allMounts: mounts,
     variables: identifyInputs([...variables.values()], plan, { services }, [...jobs]),
     bindings,
   };
+}
+/** Mounts kept on the external disk. A volume already stored there never moves on update. */
+export function keptMounts(
+  project: Pick<ReturnType<typeof analyzeProject>, "allMounts" | "plan">,
+  installed: Iterable<string>,
+) {
+  const kept = new Set(installed);
+  const temporary = new Set(project.plan.temporary);
+  return project.allMounts.filter((m) => !temporary.has(m.source) || kept.has(m.source));
 }
 export const selection = setup.extend({
   profiles: z.array(serviceName).max(64).optional(),

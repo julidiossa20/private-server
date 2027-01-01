@@ -12,6 +12,8 @@ Preparación y operación de un servidor físico Debian 13 administrado por SSH 
 - [Actualizaciones del sistema desde el panel](docs/actualizaciones.md)
 - [Sistema de diseño del panel](docs/sistema-diseno.md)
 - [Progreso, decisiones y pruebas](docs/progreso.md)
+- [Guía para desarrolladores de aplicaciones](PRIVATE-SERVER.md) y [plantillas Docker Compose](templates/README.md)
+- [Diagnóstico de certificados HTTPS](docs/diagnostico-certificados.md)
 
 En Codex, la skill local `$private-server-ops` usa esta documentación para el diagnóstico y la recuperación.
 

@@ -1,6 +1,7 @@
 import { request } from "node:http";
 import type { DatabaseSync } from "node:sqlite";
 import type { Request, Response } from "express";
+import { annotateCertificates } from "../certificates/diagnostics.js";
 import { record } from "../database.js";
 import { inspectInventory } from "./domain-health.js";
 
@@ -200,7 +201,7 @@ export function runnerProxy(
         reply.on("error", () => response.sendStatus(502));
         reply.once("end", () => {
           void inspectInventory(body)
-            .then((result) => response.json(result))
+            .then((result) => response.json(annotateCertificates(result)))
             .catch(() => response.sendStatus(502));
         });
         return;

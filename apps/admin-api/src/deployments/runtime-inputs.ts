@@ -15,7 +15,7 @@ type Input = {
 type DeploymentPlan = {
   origins?: string;
   inputs?: Record<string, Input>;
-  postgres?: { service: string; connection: string };
+  postgres?: { service: string; connection: string; migrations?: string };
   proxy?: { key: string; gateway?: string };
 };
 type Service = Record<string, unknown>;
@@ -39,14 +39,17 @@ function postgresDefaults(model: Model, service: string) {
 export function identifyInputs(fields: Field[], plan: DeploymentPlan, model: Model, tasks: string[]) {
   const sql = plan.postgres;
   const db = sql && postgresDefaults(model, sql.service);
-  const migration = fields.filter(
-    (f) =>
-      f.required &&
-      f.secret &&
-      f.name !== sql?.connection &&
-      f.uses.some((s) => tasks.includes(s)) &&
-      /DATABASE_URL$/.test(f.name),
-  );
+  // v2 declares the migration URL. v1 contracts keep the inference they were installed with.
+  const migration = sql?.migrations
+    ? fields.filter((f) => f.name === sql.migrations)
+    : fields.filter(
+        (f) =>
+          f.required &&
+          f.secret &&
+          f.name !== sql?.connection &&
+          f.uses.some((s) => tasks.includes(s)) &&
+          /DATABASE_URL$/.test(f.name),
+      );
   for (const field of fields) {
     const n = field.name;
     const hint = plan.inputs?.[n];
@@ -82,20 +85,7 @@ export function identifyInputs(fields: Field[], plan: DeploymentPlan, model: Mod
               ? "database-app"
               : "database-migrations",
       };
-    else if (plan.origins && /^JWT_(?:SECRET|SIGNING_SECRET)$/.test(n) && field.required)
-      field.input = {
-        kind: "secret",
-        label: "Firma de sesiones",
-        help: "Secreto aleatorio de esta instalación.",
-        automatic: "token",
-      };
-    else if (plan.proxy && plan.postgres && /_VOLUME_ID$/.test(n) && !field.required)
-      field.input = {
-        kind: "uuid",
-        label: "Identidad de volumen",
-        help: "Identifica el almacenamiento persistente.",
-        automatic: "uuid",
-      };
+    // Names only adjust the presentation. Values are generated only by explicit contract semantics.
     else if (/_ADMIN_EMAIL$/.test(n))
       field.input = {
         kind: "email",
@@ -112,13 +102,6 @@ export function identifyInputs(fields: Field[], plan: DeploymentPlan, model: Mod
         min: 12,
         group: n.slice(0, -9),
       };
-    else if (/_ADMIN_PASSWORD_FILE$/.test(n) && !field.required)
-      field.input = {
-        kind: "file",
-        label: "Fichero protegido",
-        help: "La ruta interna se reserva a la aplicación.",
-        automatic: "external-file",
-      };
     else if (db && [db.owner.key, db.database.key].includes(n))
       field.input = {
         kind: "identifier",
@@ -128,6 +111,17 @@ export function identifyInputs(fields: Field[], plan: DeploymentPlan, model: Mod
       };
   }
   return fields;
+}
+/** Generates only automatic values introduced by an update. Installed values never change. */
+export function upgradeInputs(vars: Field[], values: Record<string, string>) {
+  const added: string[] = [];
+  for (const f of vars) {
+    const how = f.input?.automatic;
+    if (values[f.name] || (how !== "token" && how !== "uuid")) continue;
+    values[f.name] = how === "token" ? randomBytes(48).toString("hex") : randomUUID();
+    added.push(f.name);
+  }
+  return added;
 }
 export function installInputs(
   vars: Field[],

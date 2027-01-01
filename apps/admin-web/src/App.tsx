@@ -1,4 +1,4 @@
-﻿import {
+import {
   Activity,
   Archive,
   Database,
@@ -19,6 +19,7 @@ import { useEffect, useState } from "react";
 import { ActiveOperations } from "./components/ActiveOperations";
 import { Backups } from "./components/Backups";
 import { Dashboard, Empty, ServiceStatus } from "./components/Dashboard";
+import { DeploymentGuide } from "./components/DeploymentGuide";
 import { Deployments } from "./components/Deployments";
 import { Domains } from "./components/Domains";
 import { Login } from "./components/Login";
@@ -319,6 +320,9 @@ export function App() {
             <div className="settings-group">
               <h2>Actualizaciones del sistema</h2>
               <SystemUpdates csrf={session.csrf} />
+            </div>
+            <div className="settings-group">
+              <DeploymentGuide />
             </div>
             <div className="settings-group">
               <h2>Apariencia</h2>

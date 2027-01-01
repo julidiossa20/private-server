@@ -1,0 +1,6 @@
+-- Idempotente: el panel ejecuta las migraciones en cada instalación y actualización.
+CREATE TABLE IF NOT EXISTS notes (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  body text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);

@@ -5,6 +5,7 @@ import { applicationResponse } from "./domain-status";
 import { Status } from "./Inventory";
 import "./domains.css";
 
+type CertificateIssue = { level: "error" | "warning"; message: string };
 type PublicCert = {
   certificate: string;
   fingerprint: string;
@@ -16,7 +17,9 @@ type PublicCert = {
   days: number;
   san: string;
   serial: string;
+  issues?: CertificateIssue[];
 };
+const hasErrors = (cert: PublicCert) => cert.issues?.some((i) => i.level === "error") ?? false;
 type NetworkReport = {
   ip: string;
   http?: number | null;
@@ -81,6 +84,50 @@ function Certificate({ cert, name, label }: { cert: PublicCert; name: string; la
       )}
 
       {error}
+    </div>
+  );
+}
+
+function CaInstructions() {
+  return (
+    <div className="ca-instructions">
+      <p>
+        Descarga solo los certificados <b>CA públicos</b> (nunca el de un dominio) y comprueba su huella
+        SHA-256 con la que muestra este panel antes de instalarlos. El panel y los dominios pueden usar
+        autoridades distintas: instala las dos.
+      </p>
+      <ul>
+        <li>
+          <b>Windows</b> · Abre el archivo .crt › Instalar certificado › Usuario actual › Colocar en
+          «Entidades de certificación raíz de confianza».
+        </li>
+        <li>
+          <b>macOS</b> · Ábrelo con Acceso a Llaveros, añádelo al llavero «Inicio de sesión» y marca
+          «Confiar siempre» en Confianza.
+        </li>
+        <li>
+          <b>iPhone y iPad</b> · Instala el perfil descargado en Ajustes › General › VPN y gestión de
+          dispositivos. Después activa la confianza total en Ajustes › General › Información › Ajustes de
+          confianza de certificados.
+        </li>
+        <li>
+          <b>Android</b> · Ajustes › Seguridad › Cifrado y credenciales › Instalar un certificado ›
+          «Certificado de CA». No lo instales como certificado de VPN o de Wi‑Fi.
+        </li>
+        <li>
+          <b>Firefox</b> · Usa su propio almacén: Ajustes › Privacidad y seguridad › Certificados › Ver
+          certificados › Autoridades › Importar, y marca «Confiar en esta CA para identificar sitios
+          web».
+        </li>
+        <li>
+          <b>Linux</b> · Copia el .crt a /usr/local/share/ca-certificates/ y ejecuta
+          update-ca-certificates. Chrome y Firefox pueden necesitar la importación en su propio almacén.
+        </li>
+      </ul>
+      <p>
+        Accede siempre por el nombre de dominio. Una IP solo es válida si el certificado la incluye en
+        sus nombres alternativos (SAN).
+      </p>
     </div>
   );
 }
@@ -370,8 +417,8 @@ export function Domains({ csrf }: { csrf: string }) {
                 <Globe2 size={16} /> {d.host}
               </span>
 
-              <Status state={d.valid && d.days > 30 ? "running" : "waiting"}>
-                {!d.valid
+              <Status state={d.valid && d.days > 30 && !hasErrors(d) ? "running" : "waiting"}>
+                {!d.valid || hasErrors(d)
                   ? "Revisar"
                   : d.days <= 0
                     ? "Vence hoy"
@@ -501,10 +548,7 @@ export function Domains({ csrf }: { csrf: string }) {
         )}
         <p>Si usas registros DNS, elige tipo A e indica el nombre completo y la IP del Samsung.</p>
         <h3>Confianza en otros dispositivos</h3>
-        <p>
-          Verifica la huella de la CA privada antes de instalarla en las autoridades raíz de confianza
-          del usuario. Comparte únicamente el certificado público.
-        </p>
+        <CaInstructions />
       </details>
       <section>
         {!assigning && notice && <p role="status">{notice}</p>}
@@ -520,8 +564,9 @@ export function Domains({ csrf }: { csrf: string }) {
             <div className="ps-facts">
               <div>
                 <b>Certificado HTTPS</b>
-                {record.valid ? "Vigente" : "Revisar"} · Vence{" "}
-                {new Date(record.expiry).toLocaleDateString("es")} · {record.days} días
+                {record.valid && !hasErrors(record) ? "Vigente" : "Revisar"} · Emitido por{" "}
+                {record.issuer} · Vence {new Date(record.expiry).toLocaleDateString("es")} ·{" "}
+                {record.days} días
               </div>
               <div>
                 <b>Renovación</b>
@@ -544,7 +589,6 @@ export function Domains({ csrf }: { csrf: string }) {
             <h4>Acceso por red</h4>
             <Connections record={record} copy={copy} copied={copied} />
             <div className="route-top">
-              <Certificate name={record.host} label="certificado del dominio" cert={record} />
               <a href={"https://" + record.host + "/"} rel="noreferrer" target="_blank">
                 Abrir aplicación ↗
               </a>
@@ -615,11 +659,6 @@ export function Domains({ csrf }: { csrf: string }) {
                 <summary>Detalles técnicos y huella</summary>
                 <CertInfo cert={inventory.panel} />
               </details>
-              <Certificate
-                cert={inventory.panel}
-                name={inventory.panel.host}
-                label="certificado del panel"
-              />
               <h4>Acceso por red</h4>
               <Connections record={inventory.panel} copy={copy} copied={copied} />
             </article>
@@ -661,6 +700,14 @@ export function Domains({ csrf }: { csrf: string }) {
             </details>
           </div>
         )}
+        {inventory?.authority &&
+          inventory.panelAuthority &&
+          inventory.authority.fingerprint !== inventory.panelAuthority.fingerprint && (
+            <p className="cert-note">
+              El panel y los dominios usan autoridades distintas. Instala ambos certificados CA en cada
+              dispositivo que deba confiar en ellos.
+            </p>
+          )}
         <details>
           <summary>Historial de operaciones</summary>
           {inventory?.history.map((h) => (
@@ -695,7 +742,7 @@ function CertInfo({ cert }: { cert: PublicCert }) {
           SAN: cert.san || "Sin nombres adicionales",
           Serie: cert.serial,
           "Huella SHA-256": cert.fingerprint,
-          Estado: cert.valid ? "Vigente" : "Fuera de vigencia",
+          Estado: !cert.valid ? "Fuera de vigencia" : hasErrors(cert) ? "Revisar" : "Vigente",
         }).map(([field, value]) => (
           <div key={field}>
             <dt>{field}</dt>
@@ -703,6 +750,21 @@ function CertInfo({ cert }: { cert: PublicCert }) {
           </div>
         ))}
       </dl>
+      {cert.issues &&
+        (cert.issues.length ? (
+          <div className="cert-issues">
+            <b>Errores detectados</b>
+            <ul>
+              {cert.issues.map((issue) => (
+                <li key={issue.message}>
+                  {issue.level === "error" ? "Error" : "Aviso"} · {issue.message}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : (
+          <p>Sin errores detectados.</p>
+        ))}
       <progress
         value={Math.max(cert.days, 0)}
         max={Math.max(1, (Date.parse(cert.expiry) - Date.parse(cert.issued)) / 86400000)}

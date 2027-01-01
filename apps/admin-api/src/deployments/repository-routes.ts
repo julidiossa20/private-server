@@ -4,11 +4,18 @@ import type { Express } from "express";
 import { parseDocument } from "yaml";
 import { z } from "zod";
 import type { createVault } from "../secrets.js";
+import { registeredStorage } from "../storage.js";
 import { contract, selection } from "./compose-review.js";
 import { deploymentName, privateHostname, runtimeKey, runtimeValues, serviceName } from "./contracts.js";
 import { inputIssues } from "./input-validation.js";
 import { runnerProxy, transferSource } from "./proxy.js";
 import { inspectRepository, repositoryInput } from "./repository.js";
+import { deploymentSummary, parseEnvText } from "./summary.js";
+
+const inspectInput = repositoryInput.extend({
+  /** Keys already configured in the installation being updated. Values are never sent. */
+  configured: z.array(runtimeKey).max(96).optional(),
+});
 
 const acceptPlan = z.strictObject({
   plan: z.string().regex(/^[a-f\d]{48}$/),
@@ -59,8 +66,54 @@ export function registerRepositoryRoutes(
       });
     }
   });
+  app.post("/api/repositories/env", (request, response) => {
+    const input = z
+      .strictObject({
+        text: z.string().max(12000),
+        plan: z
+          .string()
+          .regex(/^[a-f\d]{48}$/)
+          .optional(),
+      })
+      .safeParse(request.body);
+    if (!input.success)
+      return response
+        .status(400)
+        .json({ error: "Pega un texto CLAVE=VALOR de hasta 12 000 caracteres." });
+    try {
+      const { values, skipped } = parseEnvText(input.data.text);
+      collect();
+      const item = input.data.plan ? plans.get(input.data.plan) : undefined;
+      if (input.data.plan && (!item || item.owner !== response.locals.session.username))
+        return response
+          .status(409)
+          .json({ field: "revision", error: "El análisis caducó. Vuelve a analizar esta rama." });
+      const known = item?.inspection.review?.variables;
+      const unknown: string[] = [];
+      if (known)
+        for (const key of Object.keys(values)) {
+          const variable = known.find((v) => v.name === key);
+          if (!variable) {
+            unknown.push(key);
+            delete values[key];
+          } else if (variable.input?.automatic) {
+            skipped.push({ line: 0, key, reason: "El panel gestiona esta variable." });
+            delete values[key];
+          }
+        }
+      return response.json({ values, skipped, unknown });
+    } catch (error) {
+      return response.status(422).json({
+        error: error instanceof Error ? error.message : "No se pudo leer el texto.",
+      });
+    }
+  });
   app.post("/api/repositories/inspect", async (request, response) => {
-    const input = repositoryInput.safeParse(request.body);
+    const parsed = inspectInput.safeParse(request.body);
+    const { configured, ...fields } = parsed.success ? parsed.data : { configured: undefined };
+    const input = parsed.success
+      ? repositoryInput.safeParse(fields)
+      : repositoryInput.safeParse(request.body);
     if (!input.success) {
       const key = input.error.issues[0]?.path[0];
       response.status(400).json({
@@ -90,9 +143,14 @@ export function registerRepositoryRoutes(
           inspection,
         });
       }
+      const storage =
+        inspection.review?.volumes.length && !inspection.review.blockers.length
+          ? await registeredStorage()
+          : undefined;
       response.json({
         ...inspection,
         native: "compose" in inspection ? inspection.compose : undefined,
+        summary: deploymentSummary(inspection, { configured, storage }),
         review: inspection.review
           ? {
               variables: inspection.review.variables,

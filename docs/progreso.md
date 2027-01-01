@@ -430,3 +430,37 @@ Estado: implementada y validada en local; pendiente de validación en el servido
 - **Archivos:** `apps/admin-api/src/{document-imports,storage-policy,local-imports,retired-cleanup,revision-space,operations}.ts`, `deployments/{runner,proxy}.ts`, `app.ts`; `apps/admin-web/src/components/{DocumentImport,LocalImports,StorageOverview,RetentionPolicy,SystemDisk,DiskExplorer,RecoveryPanel,Login,Domains,Variables,GithubReview,ActiveOperations}.tsx`, `form-errors.tsx`, `hooks/useLiveOperation.ts`, estilos; pruebas `tests/{document-imports,storage-policy}.test.ts`.
 - **Limitaciones:** el estado del trabajo de Documents vive en memoria en Photos (el lote persistido evita duplicados al relanzar); Photos sigue importando con la sesión propia del usuario en Photos. Corregido después: el análisis previo cuenta los ZIP de primer nivel como compatibles con Documents (los anidados se rechazan, como hace Documents), rechaza TXT y CSV de más de 8 MiB y solo avisa por encima de 256 MiB, el valor por omisión configurable de `DOCUMENT_MAX_BYTES`; el título duplicado de Almacenamiento del sistema se quitó.
 - **Validar en el Samsung:** variables `TAKEOUT_INBOX`, `TAKEOUT_INBOX_OWNER` y `TRUSTED_PROXIES` de la app; importar una carpeta de un USB a Documents, cancelar, reanudar y reiniciar la app durante la importación; desmontaje bloqueado con importación activa; política de retención activada en un disco con residuos antiguos.
+
+## Motor de despliegues genérico y contrato x-private-server v2
+
+Estado: implementado y validado en local; pendiente de validación en el servidor.
+
+- **Desacoplado de Photos:** se retiró el plan heredado `/api/photos-plans` (`deployments/photos-plan.ts`, sin consumidores activos; la tabla `photos_plan` de instalaciones previas queda sin uso y no se borra). El motor ya no genera valores por el nombre de la variable (`JWT_SECRET`, `*_VOLUME_ID`, `*_ADMIN_PASSWORD_FILE`): solo lo que declara `automatic`. Las pistas de presentación de correo y contraseña de administración se mantienen porque no generan valores.
+- **Contrato v2:** `version`, `temporary` (volúmenes regenerables fuera de TerraMaster) y `postgres.migrations`. Sin `version` se trata como v1; una versión posterior se rechaza. Especificación en [contrato-x-private-server.md](contrato-x-private-server.md).
+- **Compatibilidad:** las instalaciones existentes no se reinstalan; al actualizar se conservan variables, secretos y carpetas, se generan solo las automáticas nuevas (`upgradeInputs`) y un volumen ya persistente nunca se mueve (`keptMounts`).
+- **Análisis para una pantalla:** `inspect` añade `selection`, `native.temporary`, `native.version` y `summary` (proyecto, dominio sugerido, web o worker, almacenamiento, variables que requieren intervención y automáticas, actualización y sección avanzada). Nuevo `POST /api/repositories/env` para interpretar un `.env` en el servidor.
+- **Adaptadores opcionales:** las importaciones USB (`x-private-server-imports`) y el puente de Documents siguen separados del núcleo; el panel despliega otras apps sin Photos.
+- **Archivos:** `apps/admin-api/src/deployments/{compose-review,runtime-inputs,project,repository,repository-routes,summary}.ts`, `app.ts`; pruebas `tests/generic-engine.test.ts` con el Compose real de Photos en `tests/fixtures/`.
+- **Validar en el Samsung:** actualizar Photos instalado con la nueva versión del panel sin cambios de variables ni carpetas; desplegar una app sencilla y un worker sin web; comprobar que un volumen `temporary` queda fuera de `/mnt/private-storage`.
+
+## Guía de despliegue, plantillas y certificados
+
+Estado: implementado; pendiente de validación en el servidor.
+
+- **Guía:** [PRIVATE-SERVER.md](../PRIVATE-SERVER.md) describe lo obligatorio, opcional, automático y rechazado según el código del motor. El paquete de instalación la copia en `guide/` junto con `templates/`.
+- **Plantillas:** `templates/{web-sencilla,frontend-backend,postgres,worker}` sin dependencias de Photos. `tests/templates.test.ts` las pasa por el analizador del motor.
+- **Configuración → Guía de despliegue:** módulo `apps/admin-api/src/guide/` con rutas autenticadas `GET /api/guide`, `/api/guide/{document,templates,contract,capabilities}`. Las capacidades se calculan en el momento (sistema, arquitectura, CPU, memoria, disco, Docker, Compose, almacenamiento, publicación y contrato) sin nombre de equipo, direcciones ni secretos. Pruebas en `tests/guide.test.ts`.
+- **Certificados:** emisión de hojas en `certificates/leaf.ts` (SAN, EKU `serverAuth`, 365 días, SKI/AKI y validación). El inventario de dominios marca los errores con `certificates/diagnostics.ts`. Dominios ya no descarga certificados hoja: solo las CA públicas, con instrucciones por plataforma y aviso cuando el panel y las aplicaciones usan CA distintas. Pruebas en `tests/certificates.test.ts`. Diagnóstico y acciones pendientes en [diagnostico-certificados.md](diagnostico-certificados.md).
+- **Validar en el Samsung:** ejecutar las comprobaciones del diagnóstico, descargar la guía y las capacidades, e instalar las dos CA en un cliente Android, iOS y Firefox.
+
+## Pantalla única de despliegue
+
+Estado: implementado y validado en local con datos simulados; pendiente de validación en el servidor.
+
+- **Recorrido:** el asistente de cuatro pasos se sustituye por una pantalla: pegar URL → **Analizar** → completar variables → **Desplegar aplicación** → confirmación → **Confirmar y desplegar**. Bloque del repositorio con «Analizado», nombre y dominio sugeridos, almacenamiento TerraMaster asignado (`deployments/<nombre>/`) con insignia, variables, «Variables gestionadas automáticamente», «Configuración avanzada» y aviso de configuración detectada.
+- **Variables:** solo se piden las que necesitan valor (contador «N requieren configuración»). Añadir, quitar opcionales, pegar varias líneas e importar `.env` (interpretado en `POST /api/repositories/env`, con interpretación local si el servidor no responde), mostrar u ocultar secretos y generar claves. Los informes nombran claves, nunca valores. Al actualizar se envía `configured` (solo claves) a `inspect` y se piden solo las obligatorias nuevas.
+- **Errores:** por campo con `ErrorSummary`, foco en el primero y errores del servidor con `field` en su campo; dominio privado (`.home.arpa`, `.lan`, `.internal`) y grupos completos validados también en el cliente. Progreso con `OperationProgress`.
+- **Retirado del formulario:** el selector de borradores por entorno y las variables adicionales libres (el motor solo despliega Compose y rechaza claves no declaradas). Los borradores siguen disponibles en **Variables** de cada proyecto. Se eliminó `PhotosSetup.tsx`, sin referencias tras retirarse `/api/photos-plans`.
+- **Archivos:** `apps/admin-web/src/components/{GithubReview,DeployVariables}.tsx`, `deploy-variables.ts`, `wizardValidation.ts`, `styles/{wizard-fields,main}.css`; pruebas `tests/{deploy-variables,wizard-validation}.test.ts`.
+- **Comprobado:** Biome sin errores en los archivos del cambio, TypeScript, compilación y pruebas focalizadas. Capturas de 320 a 1920 px en tema oscuro y claro sin desbordamiento horizontal.
+- **Validar en el Samsung:** desplegar Photos desde la URL de `develop` y actualizar una instalación existente comprobando que solo se piden variables nuevas.

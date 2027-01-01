@@ -2,12 +2,6 @@ export type FieldErrors = Record<string, string>;
 const namePattern = /^[a-z][a-z0-9-]{1,30}[a-z0-9]$/;
 const invalidName =
   "Usa de 3 a 32 caracteres. Empieza con una letra minúscula, usa letras minúsculas, números o guiones y termina con una letra o un número.";
-export function fieldStep(field: string) {
-  if (["url", "revision"].includes(field)) return 0;
-  if (["folder", "expectedUuid"].includes(field)) return 2;
-  if (field === "confirmed") return 3;
-  return 1;
-}
 export function repositoryErrors(url: string, revision: string): FieldErrors {
   const errors: FieldErrors = {};
   try {
@@ -61,7 +55,7 @@ export function configurationErrors({
   function check(key: string, required: boolean) {
     const value = values[key];
     if (required && !scope && !value?.trim())
-      errors["values." + key] = "Completa esta variable o selecciona un borrador que la contenga.";
+      errors["values." + key] = "Completa esta variable para poder desplegar.";
     else if (value && (value.length > 2048 || /[\0\n\r]/.test(value)))
       errors["values." + key] = "Introduce un valor en una sola línea de hasta 2048 caracteres.";
   }
@@ -87,5 +81,29 @@ export function storageErrors(folder: string, uuid: string, state?: string): Fie
       "Selecciona un disco registrado y operativo. Comprueba el montaje y el espacio disponible.";
   if (!namePattern.test(folder))
     errors.folder = folder ? invalidName : "Indica una carpeta para los datos de este proyecto.";
+  return errors;
+}
+
+const privateDomain = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:lan|home\.arpa|internal)$/;
+/** Private HTTPS name for a new installation; the panel's own names stay reserved. */
+export function hostnameError(host: string): string | undefined {
+  if (!host) return "Escribe el dominio privado, por ejemplo galeria.home.arpa.";
+  if (!privateDomain.test(host) || host.length > 180)
+    return "Usa un dominio privado terminado en .home.arpa, .lan o .internal, por ejemplo galeria.home.arpa.";
+  if (/^private-server\./.test(host)) return "Ese dominio pertenece al panel. Elige otro nombre.";
+  return undefined;
+}
+
+type Field = { name: string; secret: boolean; input?: { group?: string } };
+/** Groups (for example the initial account) are filled completely or left empty. */
+export function groupErrors(fields: Field[], values: Record<string, string>): FieldErrors {
+  const errors: FieldErrors = {};
+  const grouped = fields.filter((field) => field.input?.group);
+  for (const field of grouped)
+    if (
+      !values[field.name]?.trim() &&
+      grouped.some((other) => other.input?.group === field.input?.group && values[other.name]?.trim())
+    )
+      errors["values." + field.name] = "Completa todos los datos de este grupo o deja todos en blanco.";
   return errors;
 }

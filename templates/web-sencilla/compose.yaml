@@ -1,0 +1,29 @@
+# Web estática servida por un contenedor sin privilegios.
+# Private Server publica el puerto 8080 en https://<nombre>.home.arpa.
+name: web-sencilla
+
+x-private-server:
+  version: 2
+  web:
+    service: web
+    target: 8080
+
+services:
+  web:
+    image: nginxinc/nginx-unprivileged:1.27-alpine
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    volumes:
+      - ./public:/usr/share/nginx/html:ro
+    expose:
+      - "8080"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    mem_limit: 128m
+    security_opt:
+      - no-new-privileges:true

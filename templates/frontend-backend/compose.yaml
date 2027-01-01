@@ -1,0 +1,62 @@
+# Frontend estático con proxy a una API propia.
+# El navegador solo conoce https://<nombre>.home.arpa; la API queda en la red interna del proyecto.
+name: frontend-backend
+
+x-private-server:
+  version: 2
+  web:
+    service: web
+    target: 8080
+  origins: PUBLIC_ORIGIN
+  inputs:
+    SESSION_SECRET:
+      label: Clave de sesión
+      help: La genera el panel al instalar y no vuelve a cambiar en las actualizaciones.
+      kind: secret
+      automatic: token
+    PUBLIC_ORIGIN:
+      label: Origen HTTPS
+      help: El panel asigna el dominio privado publicado.
+      kind: origins
+    LOG_LEVEL:
+      label: Nivel de registro
+      help: Detalle de los registros de la API.
+      kind: enum
+      options: [info, debug]
+      default: info
+
+services:
+  web:
+    image: nginxinc/nginx-unprivileged:1.27-alpine
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    volumes:
+      - ./web/public:/usr/share/nginx/html:ro
+      - ./web/default.conf:/etc/nginx/conf.d/default.conf:ro
+    expose:
+      - "8080"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    mem_limit: 128m
+
+  api:
+    build: ./api
+    restart: unless-stopped
+    user: "1000:1000"
+    environment:
+      SESSION_SECRET: ${SESSION_SECRET:?}
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3000/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    mem_limit: 256m
+    security_opt:
+      - no-new-privileges:true

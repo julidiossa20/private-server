@@ -90,78 +90,9 @@
 }
 
 .project-wizard {
-  max-width: 90rem;
+  max-width: 56rem;
   margin-inline: auto;
-  gap: 1rem;
-}
-.project-wizard ol,
-.project-wizard .deploy-cards {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  display: grid;
-  gap: 0.65rem;
-}
-.project-wizard ol li,
-.project-wizard .deploy-cards article,
-.project-wizard .disk-choice,
-.contract-summary {
-  border-radius: 0.85rem;
-  padding: 1.05rem;
-  min-width: 0;
-  background: var(--panel2);
-  border: 1px solid var(--border);
-  color: var(--ink);
-  opacity: 1;
-}
-.project-wizard ol li {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 0.45rem 0.7rem;
-  align-items: center;
-}
-.project-wizard ol li small {
-  grid-column: 2;
-  color: var(--muted);
-  font-weight: 400;
-}
-.project-wizard li[aria-current="step"],
-.project-wizard .contract-summary,
-.project-wizard .disk-choice {
-  background: color-mix(in srgb, var(--accent) 10%, var(--panel));
-  border-color: color-mix(in srgb, var(--accent) 50%, var(--border));
-}
-.project-wizard li svg,
-.project-wizard .contract-summary strong {
-  color: var(--accent);
-}
-.project-wizard .deploy-cards article h3 {
-  margin: 0 0 0.65rem;
-  font-size: 1rem;
-}
-.project-wizard .deploy-cards article p,
-.project-wizard .contract-summary p {
-  margin: 0.5rem 0;
-  color: var(--muted);
-}
-.project-wizard .disk-choice span {
-  float: right;
-  color: var(--accent);
-}
-.project-wizard .contract-summary dl {
-  display: grid;
-  grid-template-columns: 1fr 2fr;
-  gap: 0.45rem;
-}
-.project-wizard .contract-summary dd {
-  margin: 0;
-}
-.project-wizard .deploy-cards article:last-child {
-  grid-column: 1 / -1;
-}
-.project-wizard .contract-summary details,
-.project-wizard .disk-choice details {
-  border: 0;
-  padding: 0;
-  margin-top: 0.7rem;
+  gap: var(--space-4);
 }
 .project-wizard :is(input:not([type="checkbox"]), select) {
   min-height: 44px;
@@ -172,42 +103,333 @@
 .project-wizard details summary {
   padding-block: 0.5rem;
 }
-@media (min-width: 1000px) {
-  .project-wizard:has(.contract-summary) {
-    display: grid;
-    grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
-    align-content: start;
-    align-items: start;
+
+/* Single deployment screen */
+.deploy-title {
+  display: grid;
+  gap: var(--space-1);
+}
+.deploy-title h2 {
+  margin: 0;
+}
+.deploy-screen label small,
+.deploy-title small,
+.deploy-hint {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.deploy-hint {
+  margin: 0;
+}
+.deploy-source {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+}
+.deploy-url,
+.env-input,
+.env-actions,
+.deploy-actions {
+  display: flex;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.deploy-url > input,
+.env-input > input,
+.env-input > .password-field {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+.env-input .password-field input {
+  width: 100%;
+}
+.deploy-url > button,
+.env-input > button,
+.env-actions > button {
+  min-height: 44px;
+}
+.deploy-repo,
+.deploy-storage {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: var(--space-1) var(--space-3);
+  align-items: center;
+  padding: 14px 16px;
+  background: var(--panel2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+.deploy-repo > svg,
+.deploy-storage > svg {
+  box-sizing: content-box;
+  padding: 8px;
+  border-radius: 10px;
+  background: var(--icon);
+  color: var(--accent);
+}
+.deploy-repo > div,
+.deploy-storage > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.deploy-repo small,
+.deploy-storage small {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.deploy-storage code {
+  font-size: var(--text-sm);
+  color: var(--ink);
+}
+.deploy-storage.unavailable {
+  border-color: color-mix(in srgb, var(--error) 55%, var(--border));
+}
+.deploy-storage > button {
+  grid-column: 2 / -1;
+  justify-self: start;
+  min-height: 44px;
+}
+.deploy-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+  align-items: start;
+}
+.deploy-readonly {
+  display: grid;
+  gap: 5px;
+  font-size: 13px;
+}
+.deploy-readonly output {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 8px 10px;
+  border: 1px dashed var(--border);
+  border-radius: 0.55rem;
+  color: var(--muted);
+}
+.deploy-screen hr {
+  width: 100%;
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin: 0;
+}
+.env-block,
+.env-field,
+.env-paste,
+.advanced-grid {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.env-field {
+  gap: 6px;
+}
+.env-field label {
+  display: grid;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+.deploy-block-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-2);
+}
+.deploy-block-head h3 {
+  margin: 0;
+  font-size: var(--text-md);
+}
+.env-add {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto;
+  gap: var(--space-3);
+  align-items: end;
+}
+.env-add,
+.env-paste {
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+.env-add > button,
+.env-paste > button,
+.advanced-group > button {
+  justify-self: start;
+  min-height: 44px;
+}
+.env-paste textarea {
+  width: 100%;
+  min-height: 7rem;
+  padding: 8px 10px;
+  resize: vertical;
+  background: var(--bg);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  border-radius: 0.55rem;
+  font:
+    13px / 1.5 ui-monospace,
+    "Cascadia Mono",
+    Consolas,
+    monospace;
+}
+.env-list {
+  list-style: none;
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+  font-size: var(--text-sm);
+}
+.env-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 15rem) minmax(0, 1fr);
+  gap: var(--space-2);
+  overflow-wrap: anywhere;
+}
+.env-list span {
+  color: var(--muted);
+}
+.deploy-details {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 0 14px;
+  min-width: 0;
+}
+.deploy-details[open] {
+  padding-bottom: 14px;
+}
+.deploy-details > summary {
+  min-height: 44px;
+  box-sizing: border-box;
+  padding-block: 12px;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.deploy-details > summary .status {
+  margin-inline-start: var(--space-2);
+  vertical-align: middle;
+}
+.advanced-group {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+.advanced-group legend {
+  padding-inline: 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.advanced-facts {
+  display: grid;
+  grid-template-columns: minmax(0, 9rem) minmax(0, 1fr);
+  gap: 6px var(--space-3);
+  margin: 0;
+  font-size: var(--text-sm);
+}
+.advanced-facts dt {
+  color: var(--muted);
+}
+.advanced-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.advanced-links {
+  display: grid;
+  gap: 4px;
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.deploy-notice {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  font-size: 13.5px;
+}
+.deploy-notice > svg {
+  flex: none;
+  margin-top: 1px;
+}
+.deploy-notice.ok {
+  background: var(--success-soft);
+  border: 1px solid color-mix(in srgb, var(--success) 35%, transparent);
+  color: var(--success);
+}
+.deploy-notice.warn {
+  background: var(--warning-soft);
+  border: 1px solid color-mix(in srgb, var(--warning) 40%, transparent);
+}
+.deploy-notice.warn > svg {
+  color: var(--warning);
+}
+.deploy-notice :is(ul, p) {
+  margin: 6px 0 0;
+}
+.deploy-notice ul {
+  padding-inline-start: 18px;
+}
+.deploy-confirm {
+  padding: 14px 16px;
+  border: 1px solid color-mix(in srgb, var(--accent) 50%, var(--border));
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--accent) 8%, var(--panel));
+}
+.deploy-confirm h3 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-md);
+}
+.deploy-confirm ul {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding-inline-start: 18px;
+  font-size: 13.5px;
+  overflow-wrap: anywhere;
+}
+.deploy-actions .deploy-submit {
+  flex: 1 1 16rem;
+  min-height: 46px;
+  font-size: var(--text-md);
+}
+@media (max-width: 620px) {
+  .deploy-row,
+  .env-add,
+  .env-list li,
+  .advanced-facts {
+    grid-template-columns: minmax(0, 1fr);
   }
-  .project-wizard:has(.contract-summary) > * {
-    grid-column: 1;
+  .deploy-repo,
+  .deploy-storage {
+    grid-template-columns: auto minmax(0, 1fr);
   }
-  .project-wizard:has(.contract-summary) > :is(ol, h2, .toolbar, [role="alert"]) {
+  .deploy-repo > .status,
+  .deploy-storage > .status {
+    grid-column: 2;
+    justify-self: start;
+  }
+  .deploy-storage > button {
     grid-column: 1 / -1;
   }
-  .project-wizard:has(.contract-summary) > .contract-summary {
-    grid-column: 2;
-    grid-row: 3 / span 2;
+  .deploy-url > button,
+  .env-input > button,
+  .env-actions > button,
+  .deploy-actions > button {
+    flex: 1 1 auto;
   }
-  .project-wizard:has(.contract-summary) > .project-fields {
-    grid-column: 2;
-    grid-row: 5 / span 2;
+  .advanced-facts dd {
+    margin-bottom: 6px;
   }
-}
-@media (max-width: 590px) {
-  .project-wizard ol {
-    gap: 0.4rem;
-  }
-  .project-wizard ol li {
-    padding: 0.75rem;
-    align-content: start;
-    font-size: 0.81rem;
-    grid-template-columns: 1fr;
-  }
-  .project-wizard ol li small {
-    display: none;
-  }
-  .project-wizard .deploy-cards {
-    grid-template-columns: minmax(0, 1fr);
+  .project-wizard textarea {
+    font-size: 16px;
   }
 }
