@@ -70,6 +70,8 @@ En Despliegues, elige Papelera de despliegues. Selecciona el proyecto y pulsa Re
 
 En Almacenamiento del sistema, pulsa Actualizar. Consulta el dispositivo de Docker antes de sumar sus cifras. En Descargas internas de revisiones selecciona los paquetes comprimidos, revisa el tamaño y confirma. Si otra operación cambió el inventario, actualízalo y selecciona de nuevo. El cambio de espacio disponible se mide en el sistema de archivos y puede incluir escrituras simultáneas. Las nuevas revisiones descartan el paquete tras extraer y validar el código. Los avisos de ocupación se guardan por navegador.
 
+El resumen superior reparte el espacio usado en cinco grupos: **Sistema y servicios** (Protegido), **Imágenes Docker** (Revisar), **Caché de compilación** (Limpiable), **Puntos de recuperación** (Revisar) y **Registros y temporales** (Revisar). «Sistema y servicios» es el resto del espacio usado que no pertenece a los demás grupos. En **Limpieza selectiva** marca la caché de compilación sin uso o las imágenes sin etiqueta ni contenedor, revisa el tamaño estimado y confirma. La limpieza no borra volúmenes, imágenes en uso ni puntos de recuperación, y se bloquea mientras hay un despliegue en curso. El panel registra cada limpieza en la auditoría.
+
 ### Dominios y acceso
 
 En Dominios, elige la aplicación y comprueba el nombre y la IP antes de publicar. Copia el registro DNS mostrado por el panel. El certificado CA público se distribuye por separado del certificado HTTPS de la aplicación. La huella y la vigencia están en los detalles de cada certificado.

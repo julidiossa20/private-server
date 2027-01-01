@@ -275,3 +275,30 @@ Se activó d0f186b77e2fe56d28c406c5 por SSH con el instalador del repositorio y 
 - Revisión activa `df9e5f2db646e9e55ee61749`. Servicios API, ejecutor y Nginx activos. Salud HTTP 200. HTTPS en `/` y `/api/health` devolvió 200 con SNI `private-server.lan`.
 - Huella CSS `e53113bc…` idéntica entre la compilación local y el servidor. JS `59696cbc…` sin cambios. WD montado por UUID `83c883b4…`.
 - Cambios visuales incluidos: layout full-width en TerraMaster y almacenamiento interno, tipografía más ligera, tablas con encabezados en mayúsculas pequeñas, botones secundarios transparentes, barras de progreso adelgazadas, colores con mayor contraste.
+
+
+## Papelera de TerraMaster · motivos de bloqueo
+
+Estado: implementada, pendiente de validación.
+
+- Cada elemento protegido muestra su motivo y cómo resolverlo: datos reservados, en uso por una aplicación, permisos de aplicación, enlaces o archivos especiales, disco no verificable, contenido modificado o no verificable.
+- La papelera resume el espacio ocupado, el espacio recuperable y los elementos protegidos. «Vaciar elementos eliminables» solo incluye los elementos sin bloqueo.
+- Nueva acción «Asegurar permisos» (`claim`, confirmación `ASEGURAR`) para elementos ya en la papelera que no usa ninguna aplicación. Primero recorre el árbol sin cambios y rechaza enlaces, archivos especiales y nombres reservados. Después asigna las carpetas a root y retira la escritura de grupo y otros. Los archivos conservan propietario y modo.
+- Los restos de una eliminación interrumpida, con el contenido ya borrado y solo el registro, aparecen en la lista y se pueden cerrar con la eliminación definitiva.
+- La eliminación sigue validando toda la selección antes de borrar. Si se detiene, el estado guarda el motivo y el elemento que la bloqueó. Las respuestas 409 incluyen el motivo.
+- Validación posterior: listar una papelera con carpetas de PostgreSQL, datos de una aplicación activa y enlaces simbólicos; asegurar permisos de una carpeta retirada con propietario 999; interrumpir una purga y cerrar el resto; repetir `tests/trash-isolated.test.ts` en Linux con `PS_SYNTHETIC_TRASH=yes`.
+## Almacenamiento interno · gestor y limpieza selectiva
+
+Estado: implementada pendiente de validación.
+
+- **Resumen:** «X de Y utilizados», espacio libre y barra por grupos: Sistema y servicios (Protegido), Imágenes Docker (Revisar), Caché de compilación (Limpiable), Puntos de recuperación (Revisar) y Registros y temporales (Revisar). «Sistema y servicios» es el resto del espacio usado.
+- **Limpieza selectiva:** `POST /deployments/storage/docker` con `target` `cache` (`docker builder prune --force`, solo caché sin uso) o `images` (`docker image prune --force`, solo imágenes sin etiqueta). Exige la confirmación `LIBERAR`, se bloquea durante despliegues, mide el espacio recuperado y queda en la auditoría. Nunca borra volúmenes, imágenes en uso ni puntos de recuperación.
+- **Inventario:** `dockerInventory` añade `dangling` y `danglingBytes` (tamaño exclusivo de las imágenes sin etiqueta ni contenedor).
+- **Archivos:** `system-inventory.ts`, `deployments/runner.ts`, `deployments/proxy.ts`, `StorageOverview.tsx`, `SystemDisk.tsx`, `system-disk.css`, `docs/despliegues.md`, `tests/system-inventory.test.ts`.
+
+## Paleta y papelera con el diseño propuesto
+
+Estado: implementada pendiente de validación.
+
+- Tokens del panel (`main.css`) con la paleta oscura y clara común con Photos.
+- Papelera de TerraMaster con tarjetas «Espacio recuperable» y «Elementos protegidos», etiquetas Eliminable, Requiere revisión y En uso, y subtítulo con el origen del elemento.

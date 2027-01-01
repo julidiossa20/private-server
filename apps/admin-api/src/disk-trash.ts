@@ -15,7 +15,14 @@ import { join } from "node:path";
 import { z } from "zod";
 import { diskQuery, protectedPath } from "./disk-center.js";
 import { inspectExternalStorage } from "./storage.js";
-import { mountId, walkTrashEntry } from "./trash-tree.js";
+import {
+  blockReason,
+  claimTrashEntry,
+  mountId,
+  TrashBlock,
+  type TrashBlockReason,
+  walkTrashEntry,
+} from "./trash-tree.js";
 
 const location = diskQuery.shape.segments.removeDefault().min(1);
 export const trashRequest = z.discriminatedUnion("action", [
@@ -38,25 +45,49 @@ export const trashRequest = z.discriminatedUnion("action", [
     confirm: z.string().min(1),
   }),
   z.strictObject({ action: z.literal("restore"), uuid: z.string().uuid(), id: z.string().uuid() }),
+  z.strictObject({
+    action: z.literal("claim"),
+    uuid: z.string().uuid(),
+    id: z.string().uuid(),
+    confirm: z.literal("ASEGURAR"),
+  }),
 ]);
 const receipt = z.object({ uuid: z.string().uuid(), segments: location, at: z.string() });
+export type TrashListEntry = z.infer<typeof receipt> & {
+  id: string;
+  bytes?: number;
+  locked: boolean;
+  reason?: TrashBlockReason;
+  /** Receipt left by an interrupted purge; its content is already gone. */
+  residue?: boolean;
+};
+export const blockMessages: Record<TrashBlockReason, string> = {
+  reserved: "Contiene una base de datos, configuración o secreto reservado.",
+  "in-use": "Lo usa un despliegue o un contenedor.",
+  permissions: "Pertenece a una aplicación o permite escritura a otros usuarios.",
+  special: "Contiene enlaces o archivos especiales.",
+  mount: "El disco cambió o no se pudo confirmar el montaje.",
+  changed: "El contenido cambió durante la operación.",
+  unverifiable: "No se pudo verificar el contenido.",
+};
 export async function trashOp(
   input: z.infer<typeof trashRequest>,
   inUse: (path: string) => Promise<boolean>,
   progress?: (done: number, files: number) => Promise<void>,
 ) {
   const disk = await inspectExternalStorage();
-  if (!disk.uuid || disk.uuid !== input.uuid || !disk.path || disk.state !== "operativo") throw Error();
+  if (!disk.uuid || disk.uuid !== input.uuid || !disk.path || disk.state !== "operativo")
+    throw new TrashBlock("mount");
   const flags = constants.O_DIRECTORY | constants.O_NOFOLLOW;
   const root = await open(disk.path, flags);
   const handles = [root];
   const base = (n: number) => "/proc/self/fd/" + n + "/.";
   try {
     const metadata = await root.stat();
-    if (metadata.uid !== 0 || metadata.mode & 0o022) throw Error();
+    if (metadata.uid !== 0 || metadata.mode & 0o022) throw new TrashBlock("permissions");
     const mount = await mountId(root);
     const device = metadata.dev;
-    if (device === (await lstat("/")).dev) throw Error();
+    if (device === (await lstat("/")).dev) throw new TrashBlock("mount");
     async function child(parent: number, key: string) {
       const h = await open(join(base(parent), key), flags);
       handles.push(h);
@@ -129,7 +160,7 @@ export async function trashOp(
           point.ino !== metadata.ino ||
           !point.isDirectory()
         )
-          throw Error();
+          throw new TrashBlock("mount");
       };
       let done = 0;
       let files = 0;
@@ -147,24 +178,34 @@ export async function trashOp(
         for (const key of input.ids) {
           const fd = await child(bin, key);
           const slot = handles.at(-1);
-          if (!slot || slot.fd !== fd) throw Error();
+          if (!slot || slot.fd !== fd) throw new TrashBlock("unverifiable", key);
           try {
             const r = await lookup(key);
+            if (r.uuid !== input.uuid) throw new TrashBlock("unverifiable");
+            if (r.segments.some(protectedPath)) throw new TrashBlock("reserved");
             if (
-              r.uuid !== input.uuid ||
-              r.segments.some(protectedPath) ||
               (await inUse(join(currentPath, ...r.segments))) ||
               (await inUse(join(currentPath, ".panel-trash", key, "entry")))
             )
-              throw Error();
+              throw new TrashBlock("in-use");
             await validate();
-            await walkTrashEntry(slot, "entry", mount, 0, remove ? beforeRemoval : undefined);
+            const content = await lstat(join(base(fd), "entry")).catch((e) => {
+              if (e.code !== "ENOENT") throw e;
+            });
+            if (content)
+              await walkTrashEntry(slot, "entry", mount, 0, remove ? beforeRemoval : undefined);
+            else if ((await readdir(base(fd))).join() !== "record")
+              throw new TrashBlock("unverifiable");
             if (remove) {
               await slot.sync();
               await removeReceipt(fd, key);
               done++;
               await progress(done, files);
             }
+          } catch (error) {
+            throw error instanceof TrashBlock && error.id
+              ? error
+              : new TrashBlock(blockReason(error), key);
           } finally {
             await slot.close();
             handles.pop();
@@ -173,38 +214,60 @@ export async function trashOp(
       }
       return { done, files };
     }
+    if (input.action === "claim") {
+      const fd = await child(bin, input.id);
+      const slot = handles.at(-1);
+      if (!slot || slot.fd !== fd) throw new TrashBlock("unverifiable");
+      const r = await lookup(input.id);
+      if (r.uuid !== input.uuid) throw new TrashBlock("unverifiable");
+      if (r.segments.some(protectedPath)) throw new TrashBlock("reserved");
+      if (
+        (await inUse(join(disk.path, ...r.segments))) ||
+        (await inUse(join(disk.path, ".panel-trash", input.id, "entry")))
+      )
+        throw new TrashBlock("in-use");
+      // Dry pass first: nothing changes unless the whole tree can be claimed.
+      await claimTrashEntry(slot, "entry", mount, false);
+      if ((await inspectExternalStorage()).uuid !== input.uuid) throw new TrashBlock("mount");
+      const changed = await claimTrashEntry(slot, "entry", mount, true);
+      await slot.sync();
+      return { id: input.id, changed };
+    }
     if (input.action === "list") {
-      const list = [];
+      const list: TrashListEntry[] = [];
       for (const key of (await readdir(base(bin))).filter(
         (k) => z.string().uuid().safeParse(k).success,
       )) {
-        if (
-          (await lstat(join(base(bin), key))).isDirectory() &&
-          (await lstat(join(base(bin), key, "entry")).catch(() => false))
-        ) {
-          const fd = await child(bin, key);
-          const slot = handles.at(-1);
-          if (!slot || slot.fd !== fd) throw Error();
-          try {
-            const r = await lookup(key);
-            if (r.uuid !== disk.uuid) continue;
-            let bytes: number | undefined;
-            let locked = r.segments.some(protectedPath);
-            try {
-              bytes = await walkTrashEntry(slot, "entry", mount);
-              if (
-                (await inUse(join(disk.path, ...r.segments))) ||
-                (await inUse(join(disk.path, ".panel-trash", key, "entry")))
-              )
-                locked = true;
-            } catch {
-              locked = true;
-            }
-            list.push({ id: key, ...r, bytes, locked });
-          } finally {
-            await slot.close();
-            handles.pop();
+        if (!(await lstat(join(base(bin), key))).isDirectory()) continue;
+        const content = await lstat(join(base(bin), key, "entry")).catch(() => undefined);
+        if (!content && (await readdir(join(base(bin), key))).join() !== "record") continue;
+        const fd = await child(bin, key);
+        const slot = handles.at(-1);
+        if (!slot || slot.fd !== fd) throw Error();
+        try {
+          const r = await lookup(key);
+          if (r.uuid !== disk.uuid) continue;
+          if (!content) {
+            list.push({ id: key, ...r, bytes: 0, locked: false, residue: true });
+            continue;
           }
+          let bytes: number | undefined;
+          let reason: TrashBlockReason | undefined;
+          try {
+            bytes = await walkTrashEntry(slot, "entry", mount);
+          } catch (error) {
+            reason = blockReason(error);
+          }
+          if (r.segments.some(protectedPath)) reason = "reserved";
+          else if (
+            (await inUse(join(disk.path, ...r.segments))) ||
+            (await inUse(join(disk.path, ".panel-trash", key, "entry")))
+          )
+            reason = "in-use";
+          list.push({ id: key, ...r, bytes, locked: Boolean(reason), reason });
+        } finally {
+          await slot.close();
+          handles.pop();
         }
       }
       return list;

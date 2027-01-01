@@ -81,7 +81,9 @@ export function runnerProxy(
           ? 20000
           : req.path === "/domains/publish"
             ? 415000
-            : [
+            : req.path === "/storage/docker"
+              ? 130000
+              : [
                   "/storage/inventory",
                   "/storage/system",
                   "/storage/trash",
@@ -110,6 +112,15 @@ export function runnerProxy(
             status,
           response.locals.session.username,
         );
+      if (req.path === "/storage/docker")
+        record(
+          database,
+          "Limpieza de Docker · " +
+            (req.body?.target === "cache" ? "caché de compilación" : "imágenes sin etiqueta") +
+            " · " +
+            status,
+          response.locals.session.username,
+        );
       if (req.path === "/storage/trash")
         record(
           database,
@@ -118,9 +129,11 @@ export function runnerProxy(
               ? "eliminación definitiva"
               : req.body?.action === "restore"
                 ? "restaurar"
-                : req.body?.action === "trash"
-                  ? "mover"
-                  : "consultar") +
+                : req.body?.action === "claim"
+                  ? "asegurar permisos"
+                  : req.body?.action === "trash"
+                    ? "mover"
+                    : "consultar") +
             " · " +
             status,
           response.locals.session.username,

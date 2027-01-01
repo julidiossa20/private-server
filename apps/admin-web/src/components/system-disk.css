@@ -184,3 +184,100 @@
   accent-color: #246b53;
   flex: none;
 }
+.system-disk .archive-item small {
+  display: block;
+  color: var(--muted);
+}
+.storage-overview header p {
+  margin: 0;
+  color: var(--muted);
+}
+.storage-overview header strong {
+  font-size: clamp(1.4rem, 2.4vw, 2rem);
+  color: var(--ink);
+  letter-spacing: -0.025em;
+}
+.storage-free {
+  padding: 0.25rem 0.75rem;
+  border-radius: 999px;
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.storage-bar {
+  display: flex;
+  height: 14px;
+  margin-block: 1rem;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--panel2);
+}
+.storage-bar span {
+  min-width: 2px;
+}
+.storage-overview .segment-0 {
+  background: var(--muted);
+}
+.storage-overview .segment-1 {
+  background: #7ea6e0;
+}
+.storage-overview .segment-2 {
+  background: var(--accent);
+}
+.storage-overview .segment-3 {
+  background: #b59be3;
+}
+.storage-overview .segment-4 {
+  background: var(--warning);
+}
+.storage-categories {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.storage-categories li {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding-block: 0.65rem;
+  border-bottom: 1px solid var(--border);
+}
+.storage-categories li:last-child {
+  border-bottom: 0;
+}
+.storage-categories i {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+.storage-categories span {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.storage-categories small {
+  color: var(--muted);
+}
+.storage-state {
+  padding: 0.2rem 0.65rem;
+  border-radius: 999px;
+  font-style: normal;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.storage-state.protected {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.storage-state.review {
+  color: var(--warning);
+  background: color-mix(in srgb, var(--warning) 16%, transparent);
+}
+.storage-state.clean {
+  color: #7ea6e0;
+  background: color-mix(in srgb, #7ea6e0 16%, transparent);
+}

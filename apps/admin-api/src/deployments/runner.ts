@@ -1,12 +1,13 @@
 import { execFile } from "node:child_process";
 import { createHash, randomUUID, X509Certificate } from "node:crypto";
-import { chmod, lstat, mkdir, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readdir, readFile, rename, statfs, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import express, { type ErrorRequestHandler } from "express";
 import { z } from "zod";
 import { diskQuery, inspectDisk } from "../disk-center.js";
-import { trashOp, trashRequest } from "../disk-trash.js";
+import { blockMessages, trashOp, trashRequest } from "../disk-trash.js";
+import { blockReason, TrashBlock } from "../trash-tree.js";
 import { cleanArchives, inspectRevisions, platformSpace, revisionRoot } from "../revision-space.js";
 import { inspectExternalStorage } from "../storage.js";
 import { systemInventory } from "../system-inventory.js";
@@ -914,6 +915,35 @@ export function createRunner() {
       accepting = false;
     }
   });
+  const dockerCleanup = z.strictObject({
+    target: z.enum(["cache", "images"]),
+    confirmation: z.literal("LIBERAR"),
+  });
+  // Only unused build cache and untagged images without containers; volumes and tagged images stay.
+  app.post("/deployments/storage/docker", async (req, res) => {
+    const payload = dockerCleanup.safeParse(req.body);
+    if (!payload.success) return res.status(400).json({ error: "Selección o confirmación incorrecta." });
+    if (accepting || working.size)
+      return res.status(409).json({ error: "Espera a que termine el despliegue." });
+    accepting = true;
+    try {
+      const free = async () => {
+        const info = await statfs("/");
+        return info.bavail * info.bsize;
+      };
+      const before = await free();
+      await docker(
+        payload.data.target === "cache" ? ["builder", "prune", "--force"] : ["image", "prune", "--force"],
+      );
+      return res.json({ target: payload.data.target, delta: (await free()) - before });
+    } catch {
+      return res
+        .status(409)
+        .json({ error: "Docker no completó la limpieza. Actualiza el inventario y revisa los servicios." });
+    } finally {
+      accepting = false;
+    }
+  });
   let activeTrash: string | undefined;
   app.post("/deployments/storage/trash", async (req, res) => {
     const payload = trashRequest.safeParse(req.body);
@@ -964,7 +994,15 @@ export function createRunner() {
         return false;
       };
       if (input.action === "purge") {
-        const progress = {
+        const progress: {
+          phase: string;
+          done: number;
+          files: number;
+          total: number;
+          started: string;
+          reason?: string;
+          id?: string;
+        } = {
           phase: "running",
           done: 0,
           files: 0,
@@ -988,8 +1026,10 @@ export function createRunner() {
             () => {
               progress.phase = "complete";
             },
-            () => {
+            (error) => {
               progress.phase = "blocked";
+              progress.reason = blockReason(error);
+              if (error instanceof TrashBlock && error.id) progress.id = error.id;
             },
           )
           .finally(async () => {
@@ -1004,9 +1044,13 @@ export function createRunner() {
         return res.status(202).json(progress);
       }
       res.json(await trashOp(input, inUse));
-    } catch {
+    } catch (error) {
+      const reason = error instanceof TrashBlock ? error.reason : undefined;
       res.status(409).json({
-        error: "Acción bloqueada. Revisa el disco, las aplicaciones asociadas y la ruta protegida.",
+        error: reason
+          ? blockMessages[reason]
+          : "Acción bloqueada. Revisa el disco, las aplicaciones asociadas y la ruta protegida.",
+        reason,
       });
     } finally {
       if (!detached) accepting = false;

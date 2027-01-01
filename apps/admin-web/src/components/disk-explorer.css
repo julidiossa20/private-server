@@ -377,6 +377,58 @@
 .trash-panel button {
   min-height: 44px;
 }
+.trash-panel .trash-reason {
+  display: grid;
+  gap: 0.3rem;
+  justify-items: start;
+  max-width: 18rem;
+}
+.trash-panel .trash-reason small {
+  font-size: 0.8rem;
+  opacity: 0.8;
+}
+.trash-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: 0.75rem;
+  margin: 0.75rem 0;
+}
+.trash-summary > div {
+  display: grid;
+  gap: 0.3rem;
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel2);
+}
+.trash-summary span {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+.trash-summary strong {
+  font-size: 1.5rem;
+}
+.trash-badge {
+  display: inline-block;
+  margin-left: 0.5rem;
+  padding: 0.1rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.trash-badge.ok {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.trash-badge.review {
+  color: var(--warning);
+  background: color-mix(in srgb, var(--warning) 16%, transparent);
+}
+.trash-badge.danger {
+  color: var(--error);
+  background: color-mix(in srgb, var(--error) 16%, transparent);
+}
 @media (max-width: 760px) {
   .trash-panel .bin-entry {
     grid-template-columns: minmax(0, 1fr) auto;

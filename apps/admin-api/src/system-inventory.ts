@@ -103,6 +103,9 @@ export function dockerInventory(raw: unknown, names: Map<string, string>) {
     };
   });
   const volumes = data.Volumes ?? [];
+  const dangling = [...images.values()].filter(
+    (i) => i.Containers === 0 && !(i.RepoTags ?? []).some((tag) => tag !== "<none>:<none>"),
+  );
   return {
     layers,
     shared: shared !== null && shared >= 0 ? shared : null,
@@ -111,6 +114,8 @@ export function dockerInventory(raw: unknown, names: Map<string, string>) {
     cacheSize,
     estimate,
     unlinkedImages: [...images.values()].filter((i) => i.Containers === 0).length,
+    dangling: dangling.length,
+    danglingBytes: dangling.reduce((n, i) => n + Math.max(0, i.Size - Math.max(0, i.SharedSize)), 0),
     volumes: volumes.length,
     unusedVolumes: volumes.filter((v) => v.UsageData?.RefCount === 0).length,
     services,

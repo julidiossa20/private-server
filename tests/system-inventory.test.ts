@@ -46,6 +46,23 @@ test("evita sumar dos veces las capas y excluye la caché en uso o sin atribuci�
   expect(JSON.stringify(result)).not.toContain("do-not-expose");
 });
 
+test("solo estima como limpiables las imágenes sin etiqueta ni contenedor", () => {
+  const image = { Id: "sha256:a", Size: 50, SharedSize: 10, Containers: 0, RepoTags: ["<none>:<none>"] };
+  const result = dockerInventory(
+    {
+      LayersSize: 200,
+      Images: [
+        image,
+        { ...image, Id: "sha256:b", RepoTags: ["web:latest"] },
+        { ...image, Id: "sha256:c", Containers: 1 },
+        { ...image, Id: "sha256:d", RepoTags: null, SharedSize: -1 },
+      ],
+    },
+    new Map(),
+  );
+  expect(result).toMatchObject({ dangling: 2, danglingBytes: 90 });
+});
+
 test("distingue tamaños desconocidos y protege el margen de la copia local", () => {
   const result = dockerInventory(
     { LayersSize: 1, Containers: [{ Id: "abc", ImageID: "ghi", State: "paused" }] },

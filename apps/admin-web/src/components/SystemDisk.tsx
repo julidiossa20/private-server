@@ -2,9 +2,10 @@ import { RefreshCw, ShieldCheck } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "../services/api";
 import { formatSize } from "./Dashboard";
+import { StorageOverview } from "./StorageOverview";
 import "./system-disk.css";
 
-type DiskReport = {
+export type DiskReport = {
   limits?: number[] | null;
   usage?: { title: string; outside: boolean; bytes: number | null }[];
   archives: { id: string; key: string; bytes: number }[] | null;
@@ -23,6 +24,8 @@ type DiskReport = {
     cacheSize: number;
     estimate: number;
     unlinkedImages: number;
+    dangling?: number;
+    danglingBytes?: number;
     volumes: number;
     unusedVolumes: number;
     services: {
@@ -155,6 +158,12 @@ export function SystemDisk({ csrf }: { csrf: string }) {
       {warning && <p role="alert">{warning}</p>}
       {report && (
         <>
+          <StorageOverview
+            report={report}
+            csrf={csrf}
+            busy={loading}
+            onDone={() => setRevision((n) => n + 1)}
+          />
           <div className="disk-totals">
             {Object.entries({
               "Capacidad total": report.total,
