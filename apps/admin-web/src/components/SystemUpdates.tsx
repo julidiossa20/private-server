@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../services/api";
+import { OperationProgress } from "./OperationProgress";
 import "./updates.css";
 
 type StepState = "pending" | "running" | "done" | "failed" | "skipped";
@@ -48,6 +49,7 @@ type Operation = {
   result?: "succeeded" | "failed" | "recovered" | "recovery-failed" | "interrupted";
   error?: string;
   recovery?: Recovery;
+  cleanupWarning?: string;
   log: string[];
 };
 type Overview = {
@@ -441,6 +443,39 @@ export function SystemUpdates({ csrf }: { csrf: string }) {
           </ol>
           {operation?.action === "update" && (
             <>
+              <OperationProgress
+                icon={RefreshCw}
+                title={"Actualización a " + short(operation.to)}
+                state={
+                  !operation.result
+                    ? status?.interrupted
+                      ? "interrupted"
+                      : "running"
+                    : operation.result === "succeeded"
+                      ? operation.cleanupWarning
+                        ? "warning"
+                        : "done"
+                      : operation.result === "failed" || operation.result === "recovery-failed"
+                        ? "failed"
+                        : operation.result === "recovered"
+                          ? "warning"
+                          : "interrupted"
+                }
+                done={
+                  operation.steps.filter((step) => step.state === "done" || step.state === "skipped")
+                    .length
+                }
+                total={operation.steps.length}
+                unit="etapas"
+                detail={(() => {
+                  const step = operation.steps.find((item) => item.state === "running");
+                  return step ? step.label + (step.detail ? " · " + step.detail : "") : undefined;
+                })()}
+                result={operation.cleanupWarning}
+                startedAt={operation.startedAt}
+                updatedAt={operation.finishedAt ?? status?.updatedAt}
+                staleAfterMs={30 * 60_000}
+              />
               <h3 className="update-subtitle">Pasos detallados</h3>
               <ol className="update-steps">
                 {operation.steps.map((step) => (

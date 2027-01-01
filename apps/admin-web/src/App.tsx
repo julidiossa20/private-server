@@ -16,8 +16,9 @@
   Sun,
 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { ActiveOperations } from "./components/ActiveOperations";
 import { Backups } from "./components/Backups";
-import { Dashboard, Empty, Status } from "./components/Dashboard";
+import { Dashboard, Empty, ServiceStatus } from "./components/Dashboard";
 import { Deployments } from "./components/Deployments";
 import { Domains } from "./components/Domains";
 import { Login } from "./components/Login";
@@ -262,6 +263,7 @@ export function App() {
             </div>
           </div>
           <div className="toolbar">
+            <ActiveOperations />
             <button
               type="button"
               className="icon-button"
@@ -301,7 +303,7 @@ export function App() {
                   <tr key={name}>
                     <td>{name}</td>
                     <td>
-                      <Status>{value}</Status>
+                      <ServiceStatus state={value} />
                     </td>
                   </tr>
                 ))}

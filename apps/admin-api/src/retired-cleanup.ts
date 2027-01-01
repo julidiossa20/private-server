@@ -41,7 +41,9 @@ export function classifyImages(input: {
     (!!input.project && (repository === input.project || repository.startsWith(input.project + "-")));
   const result: ImageVerdict[] = [];
   for (const image of input.images) {
-    const owned = image.tags.filter((tag) => mine(tag.slice(0, tag.lastIndexOf(":"))));
+    const owned = image.tags.filter(
+      (tag) => mine(tag.slice(0, tag.lastIndexOf(":"))) || input.ownReferences.includes(tag),
+    );
     const referenced = input.ownReferences.some(
       (reference) => image.digests.includes(reference) || image.tags.includes(reference),
     );
@@ -61,6 +63,18 @@ export function classifyImages(input: {
 
 export function revisionKeys(text: string) {
   return new Set(text.match(/[a-f0-9]{40}-[a-f0-9]{64}/g) ?? []);
+}
+
+/**
+ * References a project's own state keeps to images: pinned digests and the rollback tags
+ * ("ps-recovery-<name>-<service>:<job>") created by recovery points. Ownership comes from
+ * these references, never from the name alone.
+ */
+export function imageReferences(text: string) {
+  return [
+    ...text.matchAll(/[a-z0-9._/:-]+@sha256:[a-f0-9]{64}/g),
+    ...text.matchAll(/ps-recovery-[a-z0-9][a-z0-9_.-]*:[a-f0-9]{24}/g),
+  ].map((match) => match[0]);
 }
 
 /** Bounded size measurement that never follows symbolic links nor leaves the device. */
@@ -148,6 +162,8 @@ export type RetiredPlan = {
   token: string;
   images: ImageVerdict[];
   revisions: { key: string; bytes: number; exclusive: boolean; reason?: string }[];
+  /** Compose networks left behind by the project; Docker refuses to remove one still in use. */
+  networks?: { id: string; name: string }[];
   state: { bytes: number };
   protected: string[];
   freeable: number;
@@ -171,7 +187,7 @@ export async function retiredPlan(options: {
     others: options.others,
     images: await listImages(options.docker),
     inUse: await imagesInUse(options.docker),
-    ownReferences: [...own.matchAll(/[a-z0-9._/:-]+@sha256:[a-f0-9]{64}/g)].map((match) => match[0]),
+    ownReferences: imageReferences(own),
     otherState,
     project: options.project,
   });
@@ -188,6 +204,21 @@ export async function retiredPlan(options: {
     revisions.push({ key, bytes, exclusive, reason: exclusive ? undefined : "Otro despliegue la usa." });
   }
   const stateBytes = await measure(join(state, name));
+  const composeProject = options.project ?? "ps-" + name;
+  const networks = (
+    await options.docker([
+      "network",
+      "ls",
+      "--filter",
+      "label=com.docker.compose.project=" + composeProject,
+      "--format",
+      "{{.ID}} {{.Name}}",
+    ])
+  )
+    .split("\n")
+    .map((row) => row.trim().split(" "))
+    .filter(([id, network]) => /^[a-f0-9]{12,64}$/.test(id ?? "") && network)
+    .map(([id, network]) => ({ id: id as string, name: network as string }));
   const protectedItems = [
     options.dataFolder
       ? `Datos de la aplicación en TerraMaster (deployments/${options.dataFolder})`
@@ -211,6 +242,7 @@ export async function retiredPlan(options: {
         name,
         images.map((image) => [image.id, image.exclusive]),
         revisions.map((revision) => [revision.key, revision.exclusive]),
+        networks.map((network) => network.id),
       ]),
     )
     .digest("hex");
@@ -219,6 +251,7 @@ export async function retiredPlan(options: {
     token,
     images,
     revisions,
+    networks,
     state: { bytes: stateBytes },
     protected: protectedItems,
     freeable,
@@ -234,10 +267,23 @@ async function freeSpace(path: string) {
   return info.bavail * info.bsize;
 }
 
-export async function purgeRetired(plan: RetiredPlan, state: string, root: string, docker: Docker) {
+export async function purgeRetired(
+  plan: RetiredPlan,
+  state: string,
+  root: string,
+  docker: Docker,
+  onProgress?: (done: number, total: number) => void,
+) {
   const before = await freeSpace("/");
   const failures: string[] = [];
   const removed: string[] = [];
+  const total =
+    plan.images.filter((item) => item.exclusive).length +
+    plan.revisions.filter((item) => item.exclusive).length +
+    (plan.networks?.length ?? 0) +
+    1;
+  const report = () => onProgress?.(Math.min(total, removed.length + failures.length), total);
+  report();
   for (const image of plan.images.filter((item) => item.exclusive)) {
     try {
       // Never forced: Docker refuses if anything started using the image meanwhile.
@@ -247,6 +293,7 @@ export async function purgeRetired(plan: RetiredPlan, state: string, root: strin
     } catch {
       failures.push("No se pudo retirar la imagen " + label(image) + ".");
     }
+    report();
   }
   const device = (await lstat("/")).dev;
   for (const revision of plan.revisions.filter((item) => item.exclusive)) {
@@ -259,8 +306,26 @@ export async function purgeRetired(plan: RetiredPlan, state: string, root: strin
     } catch {
       failures.push("No se pudo borrar la revisión " + revision.key.slice(0, 12) + ".");
     }
+    report();
+  }
+  for (const network of plan.networks ?? []) {
+    try {
+      await docker(["network", "rm", network.id]);
+      removed.push("Red " + network.name);
+    } catch {
+      failures.push("No se pudo retirar la red " + network.name + " (puede seguir en uso).");
+    }
+    report();
   }
   const directory = join(state, plan.name);
+  // A partial purge keeps the project registered so the remaining items can be retried.
+  if (failures.length)
+    return {
+      removed,
+      failures,
+      pending: true,
+      freed: Math.max(0, (await freeSpace("/")) - before),
+    };
   try {
     await secureDirectory(directory, device);
     await rm(directory, { recursive: true });
@@ -268,21 +333,47 @@ export async function purgeRetired(plan: RetiredPlan, state: string, root: strin
   } catch {
     failures.push("No se pudo borrar la configuración del proyecto.");
   }
-  return { removed, failures, freed: Math.max(0, (await freeSpace("/")) - before) };
+  return {
+    removed,
+    failures,
+    pending: failures.length > 0,
+    freed: Math.max(0, (await freeSpace("/")) - before),
+  };
 }
 
-export type Residual = { kind: "archived" | "extraction"; name: string; bytes: number; age: number };
+export type Residual = {
+  kind: "archived" | "extraction" | "revision";
+  name: string;
+  bytes: number;
+  age: number;
+};
 
-/** Archived configurations (".removed-*") and interrupted extractions ("stage-*") older than 1 h. */
+/** Every revision key mentioned by any project's state, including archived configurations. */
+async function referencedRevisions(state: string) {
+  let text = "";
+  for (const item of await readdir(state, { withFileTypes: true }).catch(() => [])) {
+    if (item.isDirectory()) text += await readState(join(state, item.name));
+  }
+  text += await readState(state);
+  return revisionKeys(text);
+}
+
+/**
+ * Archived configurations (".removed-*"), interrupted extractions ("stage-*") and downloaded
+ * revisions that no project state references any more, all older than 1 h. The active revision
+ * and the ones recovery points need are referenced by their state, so they never appear.
+ */
 export async function residuals(state: string, root: string, now = Date.now()) {
   const device = (await lstat("/")).dev;
+  const used = await referencedRevisions(state);
   const rows: Residual[] = [];
   for (const [base, kind, pattern] of [
     [state, "archived", /^\.removed-[a-f0-9-]{36}$/],
     [root, "extraction", /^stage-[a-f0-9]{24}$/],
+    [root, "revision", revisionKey],
   ] as const) {
     for (const name of await readdir(base).catch(() => [] as string[])) {
-      if (!pattern.test(name)) continue;
+      if (!pattern.test(name) || (kind === "revision" && used.has(name))) continue;
       const path = join(base, name);
       const info = await secureDirectory(path, device).catch(() => undefined);
       if (!info || now - info.mtimeMs < residualAge) continue;
@@ -292,13 +383,21 @@ export async function residuals(state: string, root: string, now = Date.now()) {
   return rows;
 }
 
-export async function cleanResiduals(state: string, root: string, names: string[]) {
+export async function cleanResiduals(
+  state: string,
+  root: string,
+  names: string[],
+  onProgress?: (done: number, total: number, name: string) => void,
+) {
   const before = await freeSpace("/");
-  const found = await residuals(state, root);
+  // Listed again right before deleting: anything referenced meanwhile is no longer a residual.
+  const selected = (await residuals(state, root)).filter((item) => names.includes(item.name));
   const removed: string[] = [];
-  for (const row of found.filter((item) => names.includes(item.name))) {
+  for (const row of selected) {
+    onProgress?.(removed.length, selected.length, row.name);
     await rm(join(row.kind === "archived" ? state : root, row.name), { recursive: true });
     removed.push(row.name);
   }
+  onProgress?.(removed.length, selected.length, "");
   return { removed, freed: Math.max(0, (await freeSpace("/")) - before) };
 }

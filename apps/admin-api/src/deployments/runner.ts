@@ -17,10 +17,22 @@ import express, { type ErrorRequestHandler } from "express";
 import { z } from "zod";
 import { diskQuery, inspectDisk } from "../disk-center.js";
 import { blockMessages, trashOp, trashRequest } from "../disk-trash.js";
-import { discoverImportVolumes, importsRoot, inspectVolume, volumeUuid } from "../local-imports.js";
+import {
+  browseVolume,
+  discoverImportVolumes,
+  diskPath,
+  importProfiles,
+  importsRoot,
+  importTarget,
+  inspectVolume,
+  openFilesOn,
+  volumeUuid,
+} from "../local-imports.js";
+import { type ActiveOperation, blockingLabels, createTracker, tracked } from "../operations.js";
 import { cleanResiduals, purgeRetired, residuals, retiredPlan } from "../retired-cleanup.js";
 import { cleanArchives, inspectRevisions, platformSpace, revisionRoot } from "../revision-space.js";
 import { inspectExternalStorage } from "../storage.js";
+import { policySelection, policyStore, retentionPolicy } from "../storage-policy.js";
 import { systemInventory } from "../system-inventory.js";
 import { blockReason, TrashBlock } from "../trash-tree.js";
 import { updateInProgress } from "../updates/contract.js";
@@ -66,7 +78,7 @@ import {
   stageSource,
   upgradeProject,
 } from "./project.js";
-import { registerRecovery } from "./recovery-routes.js";
+import { recoveryActive, registerRecovery } from "./recovery-routes.js";
 
 const exec = promisify(execFile);
 const state = "/srv/private-server/testing/executor";
@@ -105,6 +117,7 @@ const storedSchema = z.strictObject({
 type Deployment = z.infer<typeof storedSchema>;
 class RestoredSettings extends Error {}
 const working = new Set<string>();
+const tracker = createTracker();
 async function reportEvent(name: string, message: string, progress?: { done: number; total: number }) {
   const rows = await readFile(join(directory(name), "events.json"), "utf8")
     .then((s) =>
@@ -583,6 +596,57 @@ export function createRunner() {
     void renew().catch(() => console.error("No se pudo comprobar el vencimiento HTTPS"));
   setTimeout(scheduled, 90000).unref();
   setInterval(scheduled, 86400000).unref();
+  const retention = policyStore(state);
+  // Runs only when the administrator enabled automatic retention and nothing else is running.
+  async function applyRetention() {
+    const { policy } = await retention.read();
+    if (!policy.auto || working.size || accepting || updateInProgress()) return;
+    accepting = true;
+    try {
+      await tracked(tracker, "policy", "Limpieza por política de retención", async (handle) => {
+        const device = (await lstat("/")).dev;
+        const selection = policySelection(
+          policy,
+          await residuals(state, revisionRoot),
+          (await inspectRevisions(revisionRoot, 0, device).catch(() => null)) ?? [],
+        );
+        const total = selection.residuals.length + selection.archives.length;
+        handle.update({ done: 0, total, unit: "items" });
+        let removed = 0;
+        let freed = 0;
+        let error: string | undefined;
+        try {
+          if (selection.residuals.length) {
+            const result = await cleanResiduals(state, revisionRoot, selection.residuals, (done) =>
+              handle.update({ done }),
+            );
+            removed += result.removed.length;
+            freed += result.freed;
+          }
+          if (selection.archives.length) {
+            const result = await cleanArchives(
+              revisionRoot,
+              0,
+              device,
+              { confirmation: "LIBERAR", ids: selection.archives },
+              (done) => handle.update({ done: selection.residuals.length + done }),
+            );
+            removed += result.removed.length;
+            freed += Math.max(0, result.delta);
+          }
+        } catch {
+          error = "La limpieza automática se detuvo. Revisa el almacenamiento interno.";
+        }
+        await retention.recordRun({ at: new Date().toISOString(), removed, freed, error });
+      });
+    } finally {
+      accepting = false;
+    }
+  }
+  const retentionTick = () =>
+    void applyRetention().catch(() => console.error("No se pudo aplicar la política de retención"));
+  setTimeout(retentionTick, 15 * 60_000).unref();
+  setInterval(retentionTick, 6 * 3_600_000).unref();
   registerRecovery(
     app,
     async (name) => {
@@ -902,6 +966,38 @@ export function createRunner() {
     await rename(temp, limitsFile);
     return res.json(limits.data);
   });
+  app.get("/deployments/storage/policy", async (_req, res) => {
+    res.set("Cache-Control", "private, no-store");
+    try {
+      const { policy, lastRun } = await retention.read();
+      const device = (await lstat("/")).dev;
+      const due = policySelection(
+        policy,
+        await residuals(state, revisionRoot),
+        (await inspectRevisions(revisionRoot, 0, device).catch(() => null)) ?? [],
+      );
+      return res.json({
+        policy,
+        lastRun,
+        due: { items: due.residuals.length + due.archives.length, bytes: due.bytes },
+      });
+    } catch {
+      return res.status(409).json({ error: "No se pudo leer la política de retención." });
+    }
+  });
+  app.post("/deployments/storage/policy", async (req, res) => {
+    const payload = retentionPolicy.safeParse(req.body);
+    if (!payload.success)
+      return res
+        .status(400)
+        .json({ error: "Indica días enteros entre 1 y 365 para cada tipo de recurso." });
+    try {
+      await retention.save(payload.data);
+      return res.json({ policy: payload.data });
+    } catch {
+      return res.status(409).json({ error: "No se pudo guardar la política. Revisa el disco interno." });
+    }
+  });
   app.get("/deployments/storage/system", async (_req, res) => {
     const names = new Map<string, string>();
     for (const name of await readdir(state)) {
@@ -928,7 +1024,13 @@ export function createRunner() {
       return res.status(409).json({ error: "Espera a que termine el despliegue." });
     accepting = true;
     try {
-      return res.json(await cleanArchives(revisionRoot, 0, (await lstat("/")).dev, req.body));
+      return res.json(
+        await tracked(tracker, "archives", "Limpieza de descargas comprimidas", async (handle) =>
+          cleanArchives(revisionRoot, 0, (await lstat("/")).dev, req.body, (done, total) =>
+            handle.update({ done, total, unit: "items" }),
+          ),
+        ),
+      );
     } catch {
       return res.status(409).json({ error: "Revisa la selección y actualiza el inventario." });
     } finally {
@@ -952,10 +1054,18 @@ export function createRunner() {
         return info.bavail * info.bsize;
       };
       const before = await free();
-      await docker(
+      await tracked(
+        tracker,
+        "docker",
         payload.data.target === "cache"
-          ? ["builder", "prune", "--force"]
-          : ["image", "prune", "--force"],
+          ? "Limpieza de la caché de compilación"
+          : "Limpieza de imágenes sin etiqueta",
+        () =>
+          docker(
+            payload.data.target === "cache"
+              ? ["builder", "prune", "--force"]
+              : ["image", "prune", "--force"],
+          ),
       );
       return res.json({ target: payload.data.target, delta: (await free()) - before });
     } catch {
@@ -1022,6 +1132,7 @@ export function createRunner() {
           files: number;
           total: number;
           started: string;
+          updated: string;
           reason?: string;
           id?: string;
         } = {
@@ -1030,8 +1141,10 @@ export function createRunner() {
           files: 0,
           total: input.ids.length,
           started: new Date().toISOString(),
+          updated: new Date().toISOString(),
         };
         const persist = async () => {
+          progress.updated = new Date().toISOString();
           const temp = join(state, ".trash-" + randomUUID() + ".partial");
           await writeFile(temp, JSON.stringify(progress), { mode: 0o600, flag: "wx" });
           await rename(temp, file);
@@ -1039,9 +1152,15 @@ export function createRunner() {
         await persist();
         activeTrash = input.uuid;
         detached = true;
+        const handle = tracker.start("trash", "Vaciado de la papelera de TerraMaster", {
+          done: 0,
+          total: input.ids.length,
+          unit: "items",
+        });
         void trashOp(input, inUse, async (done, files) => {
           progress.done = done;
           progress.files = files;
+          handle.update({ done, files });
           await persist();
         })
           .then(
@@ -1058,6 +1177,7 @@ export function createRunner() {
             try {
               await persist();
             } finally {
+              handle.end();
               activeTrash = undefined;
               accepting = false;
             }
@@ -1129,7 +1249,13 @@ export function createRunner() {
           .status(409)
           .json({ error: "El inventario ha cambiado. Revisa de nuevo qué se elimina." });
       if (entry.native) await suspendDomains(entry.name);
-      return res.json(await purgeRetired(plan, state, revisionRoot, docker));
+      return res.json(
+        await tracked(tracker, "retired", "Eliminación definitiva de " + entry.name, (handle) =>
+          purgeRetired(plan, state, revisionRoot, docker, (done, total) =>
+            handle.update({ done, total, unit: "items" }),
+          ),
+        ),
+      );
     } catch {
       return res.status(409).json({
         error: "No se pudo preparar la eliminación. Actualiza el inventario y revisa el disco.",
@@ -1150,11 +1276,18 @@ export function createRunner() {
     const payload = residualRequest.safeParse(req.body);
     if (!payload.success) return res.status(400).json({ error: "Selección o confirmación incorrecta." });
     if (payload.data.action === "preview") return res.json(await residuals(state, revisionRoot));
+    const names = payload.data.names;
     if (working.size || accepting)
       return res.status(409).json({ error: "Espera a que termine la operación en curso." });
     accepting = true;
     try {
-      return res.json(await cleanResiduals(state, revisionRoot, payload.data.names));
+      return res.json(
+        await tracked(tracker, "residuals", "Limpieza de residuos del sistema", (handle) =>
+          cleanResiduals(state, revisionRoot, names, (done, total, name) =>
+            handle.update({ done, total, unit: "items", detail: name || undefined }),
+          ),
+        ),
+      );
     } catch {
       return res
         .status(409)
@@ -1170,7 +1303,13 @@ export function createRunner() {
       return res.status(409).json({ error: "El ejecutor está ocupado." });
     accepting = true;
     try {
-      return res.json(await inspectDisk(state, payload.data));
+      return res.json(
+        payload.data.measure
+          ? await tracked(tracker, "measure", "Cálculo del tamaño de carpetas", () =>
+              inspectDisk(state, payload.data),
+            )
+          : await inspectDisk(state, payload.data),
+      );
     } catch {
       return res
         .status(409)
@@ -1196,22 +1335,88 @@ export function createRunner() {
       .then(() => lstat(importsRoot))
       .then((info) => info.isDirectory())
       .catch(() => false);
-    res.json({ ready, busy: importing, volumes: await discoverImportVolumes() });
+    const volumes = await discoverImportVolumes();
+    // Open files tell whether an application (Photos importing) is still reading the disk.
+    const withUse = await Promise.all(
+      volumes.map(async (volume) =>
+        volume.state === "montado" && volume.folder
+          ? {
+              ...volume,
+              openFiles: await lstat(join(importsRoot, volume.folder))
+                .then((info) => openFilesOn(info.dev))
+                .catch(() => null),
+            }
+          : volume,
+      ),
+    );
+    res.json({ ready, busy: importing, volumes: withUse });
   });
-  // Read-only summary of a mounted disk: space, first-level folders and what Photos can import.
-  app.post("/deployments/imports/inspect", async (req, res) => {
-    const payload = z.strictObject({ uuid: volumeUuid }).safeParse(req.body);
-    if (!payload.success) return res.status(400).json({ error: "Disco no válido." });
-    if (inspecting) return res.status(409).json({ error: "Ya se está analizando un disco." });
-    inspecting = true;
+  const mountedVolume = async (uuid: string) => {
+    const volume = (await discoverImportVolumes()).find((v) => v.uuid === uuid);
+    return volume?.state === "montado" && volume.folder
+      ? { ...volume, folder: volume.folder }
+      : undefined;
+  };
+  // One folder level of a mounted disk so the administrator can pick what to import.
+  app.post("/deployments/imports/browse", async (req, res) => {
+    const payload = z
+      .strictObject({
+        uuid: volumeUuid,
+        path: diskPath.default(""),
+        target: importTarget.default("photos"),
+      })
+      .safeParse(req.body);
+    if (!payload.success)
+      return res.status(400).json({ error: "Carpeta no válida. Vuelve a la raíz del disco." });
+    const volume = await mountedVolume(payload.data.uuid).catch(() => undefined);
+    if (!volume) return res.status(409).json({ error: "Monta el disco antes de explorarlo." });
     try {
-      const volume = (await discoverImportVolumes()).find((v) => v.uuid === payload.data.uuid);
-      if (volume?.state !== "montado" || !volume.folder)
-        return res.status(409).json({ error: "Monta el disco antes de analizarlo." });
-      return res.json(await inspectVolume(join(importsRoot, volume.folder)));
+      return res.json(
+        await browseVolume(
+          join(importsRoot, volume.folder),
+          payload.data.path,
+          importProfiles[payload.data.target],
+        ),
+      );
+    } catch {
+      return res.status(409).json({
+        error:
+          "No se pudo abrir esa carpeta. Comprueba que el disco sigue conectado y vuelve a la raíz.",
+      });
+    }
+  });
+  // Read-only summary of a mounted disk or of a selection: space, folders and what the target accepts.
+  app.post("/deployments/imports/inspect", async (req, res) => {
+    const payload = z
+      .strictObject({
+        uuid: volumeUuid,
+        paths: z
+          .array(diskPath.refine((value) => value !== ""))
+          .max(200)
+          .optional(),
+        target: importTarget.default("photos"),
+      })
+      .safeParse(req.body);
+    if (!payload.success) return res.status(400).json({ error: "Disco o selección no válidos." });
+    const profile = importProfiles[payload.data.target];
+    if (inspecting)
+      return res.status(409).json({ error: "Ya se está analizando un disco. Espera a que termine." });
+    inspecting = true;
+    const handle = tracker.start("import-inspect", "Análisis de un disco de importación");
+    try {
+      const volume = await mountedVolume(payload.data.uuid);
+      if (!volume) return res.status(409).json({ error: "Monta el disco antes de analizarlo." });
+      handle.update({ detail: volume.label ?? volume.folder });
+      return res.json(
+        await inspectVolume(join(importsRoot, volume.folder), undefined, {
+          paths: payload.data.paths,
+          profile,
+        }),
+      );
     } catch {
       return res.status(409).json({ error: "No se pudo leer el disco. Comprueba que sigue conectado." });
     } finally {
+      handle.end();
       inspecting = false;
     }
   });
@@ -1221,6 +1426,10 @@ export function createRunner() {
     if (!action.success || !payload.success) return res.status(400).json({ error: "Disco no válido." });
     if (importing) return res.status(409).json({ error: "Espera a que termine la operación anterior." });
     importing = true;
+    const handle = tracker.start(
+      "import-mount",
+      action.data === "mount" ? "Montaje de un disco en solo lectura" : "Retirada de un disco",
+    );
     const find = async () => (await discoverImportVolumes()).find((v) => v.uuid === payload.data.uuid);
     try {
       const volume = await find();
@@ -1231,6 +1440,20 @@ export function createRunner() {
         volume.state !== (action.data === "mount" ? "montado" : "disponible")
       )
         return res.status(409).json({ error: "Este disco no se puede usar para importar.", volume });
+      if (action.data === "unmount" && volume.state === "montado" && volume.folder) {
+        const open = await lstat(join(importsRoot, volume.folder))
+          .then((info) => openFilesOn(info.dev))
+          .catch(() => null);
+        if (open)
+          return res.status(409).json({
+            error:
+              "Hay " +
+              open +
+              (open === 1 ? " archivo abierto" : " archivos abiertos") +
+              " en el disco. Espera a que Photos termine o pausa la importación y vuelve a intentarlo.",
+            volume: { ...volume, openFiles: open },
+          });
+      }
       if (volume.state === target)
         await exec(
           "/usr/bin/systemctl",
@@ -1243,18 +1466,100 @@ export function createRunner() {
         .status(409)
         .json({ error: importFailures[action.data], volume: await find().catch(() => undefined) });
     } finally {
+      handle.end();
       importing = false;
     }
   });
-  // Read by the independent updater before it replaces the platform.
-  app.get("/operations/active", (_req, res) => {
-    const operations = [
-      ...[...working].map((name) => "despliegue " + name),
-      ...(accepting ? ["operación del ejecutor"] : []),
-      ...(importing ? ["montaje de disco de importación"] : []),
-      ...(activeTrash ? ["vaciado de la papelera de TerraMaster"] : []),
-    ];
-    res.set("Cache-Control", "no-store").json({ operations });
+  async function activeOperations(): Promise<ActiveOperation[]> {
+    const deployments: ActiveOperation[] = [];
+    for (const name of working) {
+      const events = await readFile(join(directory(name), "events.json"), "utf8")
+        .then(
+          (raw) =>
+            JSON.parse(raw) as {
+              time: string;
+              message: string;
+              progress?: { done: number; total: number };
+            }[],
+        )
+        .catch(() => []);
+      const start = events.findLastIndex((event) => event.message.startsWith("Inicio · "));
+      const rows = events.slice(Math.max(0, start));
+      const phase = rows.findLast((event) => event.progress)?.progress;
+      deployments.push({
+        id: "deployment-" + name,
+        kind: "deployment",
+        label: "Despliegue " + name,
+        startedAt: rows[0]?.time ?? new Date().toISOString(),
+        updatedAt: rows.at(-1)?.time ?? new Date().toISOString(),
+        detail: rows.at(-1)?.message,
+        ...(phase ? { done: phase.done, total: phase.total, unit: "steps" as const } : {}),
+      });
+    }
+    // A disk left mounted may be feeding an import in Photos; it is reported, never unmounted.
+    const mounted = await Promise.all(
+      (await discoverImportVolumes())
+        .filter((volume) => volume.state === "montado")
+        .map(async (volume): Promise<ActiveOperation> => {
+          const open = volume.folder
+            ? await lstat(join(importsRoot, volume.folder))
+                .then((info) => openFilesOn(info.dev))
+                .catch(() => null)
+            : null;
+          return {
+            id: "import-disk-" + volume.uuid,
+            kind: "import-disk",
+            label: "Disco de importación montado · " + (volume.label ?? volume.uuid),
+            startedAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+            detail: open
+              ? "En uso: " +
+                open +
+                (open === 1 ? " archivo abierto" : " archivos abiertos") +
+                ". No lo desconectes."
+              : open === 0
+                ? "Sin archivos abiertos. Retíralo desde Almacenamiento cuando Photos termine de importar."
+                : "Retíralo desde Almacenamiento cuando Photos termine de importar.",
+          };
+        }),
+    );
+    const generic: ActiveOperation[] = [];
+    if (accepting && !tracker.list().length && !working.size)
+      generic.push({
+        id: "executor",
+        kind: "executor",
+        label: "Operación del ejecutor",
+        startedAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      });
+    if (recoveryActive())
+      generic.push({
+        id: "recovery",
+        kind: "recovery",
+        label: "Recuperación o exportación de un despliegue",
+        startedAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      });
+    return [...deployments, ...tracker.list(), ...generic, ...mounted];
+  }
+  // Compact list of long operations for the panel; the state survives closing the browser.
+  app.get("/deployments/operations", async (_req, res) => {
+    res.set("Cache-Control", "private, no-store");
+    try {
+      res.json({ operations: await activeOperations() });
+    } catch {
+      res.status(503).json({ error: "No se pudo consultar el estado de las operaciones." });
+    }
+  });
+  // Read by the independent updater before it replaces the platform. Any failure here must be
+  // treated by the updater as "unknown", never as "no operations".
+  app.get("/operations/active", async (_req, res) => {
+    res.set("Cache-Control", "no-store");
+    try {
+      res.json({ operations: blockingLabels(await activeOperations()) });
+    } catch {
+      res.status(503).json({ error: "Estado de operaciones no disponible." });
+    }
   });
   app.post("/storage/check", async (request, response) => {
     if (!z.strictObject({ confirmed: z.literal(true) }).safeParse(request.body).success) {

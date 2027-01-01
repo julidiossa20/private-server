@@ -40,9 +40,31 @@ export function Status({ children, tone }: { children: string; tone?: Tone }) {
       }
     >
       <span />
-      {children}
+      {children.charAt(0).toUpperCase() + children.slice(1)}
     </span>
   );
+}
+
+const serviceStates: Record<string, [string, Tone]> = {
+  active: ["activo", "healthy"],
+  activating: ["iniciando", "info"],
+  reloading: ["recargando", "info"],
+  deactivating: ["deteniéndose", "warn"],
+  inactive: ["inactivo", "warn"],
+  failed: ["fallido", "danger"],
+};
+
+/** Translates a systemd unit state into a labelled badge. */
+export function ServiceStatus({ state }: { state: string }) {
+  const [label, tone] = serviceStates[state] ?? [state || "sin lectura", "muted-state" as Tone];
+  return <Status tone={tone}>{label}</Status>;
+}
+
+export function formatUptime(seconds: number) {
+  const days = Math.floor(seconds / 86400);
+  const hours = Math.floor((seconds % 86400) / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  return days ? `${days} d ${hours} h` : `${hours} h ${minutes} min`;
 }
 
 export function Card({
@@ -198,15 +220,19 @@ export function Dashboard({
         <Card
           icon={<Timer />}
           label="Tiempo activo"
-          value={`${Math.floor(host.uptime / 3600)} h ${Math.floor((host.uptime % 3600) / 60)} min`}
+          value={formatUptime(host.uptime)}
           detail={host.kernel}
         />
       </div>
       <h2 className="section-title">Servicios de infraestructura</h2>
       <div className="card-grid">
-        <Card icon={<Layers3 />} label="Docker Engine" value={<Status>{host.services.docker}</Status>} />
-        <Card icon={<Network />} label="Nginx" value={<Status>{host.services.nginx}</Status>} />
-        <Card icon={<Terminal />} label="SSH" value={<Status>{host.services.ssh}</Status>} />
+        <Card
+          icon={<Layers3 />}
+          label="Docker Engine"
+          value={<ServiceStatus state={host.services.docker} />}
+        />
+        <Card icon={<Network />} label="Nginx" value={<ServiceStatus state={host.services.nginx} />} />
+        <Card icon={<Terminal />} label="SSH" value={<ServiceStatus state={host.services.ssh} />} />
         <Card
           icon={<CircleAlert />}
           label="Brume 3"
@@ -215,7 +241,7 @@ export function Dashboard({
         />
       </div>
       <h2 className="section-title">Recursos</h2>
-      <div className="card-grid">
+      <div className="card-grid resources">
         <Card
           icon={<Cpu />}
           label="CPU"
@@ -245,7 +271,7 @@ export function Dashboard({
           icon={<Thermometer />}
           label="Temperatura máxima"
           value={hottest === null ? "Sin lectura" : `${hottest} °C`}
-          detail={`${host.temperatures.length} zonas térmicas`}
+          detail={`${host.temperatures.length} ${host.temperatures.length === 1 ? "zona térmica" : "zonas térmicas"}`}
         />
         <Card
           icon={<Activity />}

@@ -77,50 +77,52 @@ export function Storage({ csrf }: { csrf: string }) {
           ? "La escritura se verifica en el ejecutor antes de iniciar."
           : "Los proyectos persistentes permanecen bloqueados."}
       </p>
-      {disk?.state === "operativo" && (
+      <div className="storage-checks">
+        {disk?.state === "operativo" && (
+          <button
+            type="button"
+            disabled={writing}
+            className="primary"
+            onClick={async () => {
+              if (
+                !window.confirm(
+                  "Se comprobará la escritura en deployments/.write-check del almacenamiento registrado. ¿Continuar?",
+                )
+              )
+                return;
+              setWriting(true);
+              setWrite("");
+              try {
+                await api("/storage/check", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+                  body: JSON.stringify({ confirmed: true }),
+                });
+                setWrite("Escritura verificada · " + new Date().toLocaleString("es"));
+              } catch {
+                setWrite("No se pudo confirmar la escritura. Revisa el disco y los permisos.");
+              } finally {
+                setWriting(false);
+              }
+            }}
+          >
+            Comprobar escritura
+          </button>
+        )}
         <button
           type="button"
+          className="secondary"
           disabled={writing}
-          className="primary"
-          onClick={async () => {
-            if (
-              !window.confirm(
-                "Se comprobará la escritura en deployments/.write-check del almacenamiento registrado. ¿Continuar?",
-              )
-            )
-              return;
-            setWriting(true);
+          onClick={() => {
+            setDisk(undefined);
             setWrite("");
-            try {
-              await api("/storage/check", {
-                method: "POST",
-                headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
-                body: JSON.stringify({ confirmed: true }),
-              });
-              setWrite("Escritura verificada · " + new Date().toLocaleString("es"));
-            } catch {
-              setWrite("No se pudo confirmar la escritura. Revisa el disco y los permisos.");
-            } finally {
-              setWriting(false);
-            }
+            setAttempt(attempt + 1);
           }}
         >
-          Comprobar escritura
+          Comprobar de nuevo
         </button>
-      )}
+      </div>
       {write && <p role="status">{write}</p>}
-      <button
-        type="button"
-        className="secondary"
-        disabled={writing}
-        onClick={() => {
-          setDisk(undefined);
-          setWrite("");
-          setAttempt(attempt + 1);
-        }}
-      >
-        Comprobar de nuevo
-      </button>
     </section>
   );
 }

@@ -1,5 +1,5 @@
 import { execFile, spawn } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomUUID, X509Certificate } from "node:crypto";
 import { createWriteStream, existsSync } from "node:fs";
 import {
   chmod,
@@ -17,6 +17,8 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { get, request } from "node:http";
+import { request as secureRequest } from "node:https";
+import { networkInterfaces } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Readable, Transform } from "node:stream";
@@ -28,6 +30,7 @@ import {
   activeMarker,
   checkManifest,
   createSteps,
+  executorBlockers,
   type HistoryEntry,
   installSettingsFile,
   type Operation,
@@ -61,6 +64,8 @@ const releasesDir = join(platformRoot, "releases");
 const currentLink = join(platformRoot, "current");
 const databaseFile = join(platformRoot, "testing/state/admin.sqlite");
 const nginxConfig = "/etc/private-server/nginx.conf";
+const configDir = "/etc/private-server";
+const tlsCertificate = join(configDir, "tls/server.crt");
 const unitsDir = "/etc/systemd/system";
 const runtimeNode = join(platformRoot, "runtime/node");
 const installLock = "/run/lock/private-server-install.lock";
@@ -85,7 +90,34 @@ type Backup = {
   commit: string;
   from?: string;
   databaseVersion?: number;
+  /** Configuration files rewritten by install.sh, relative to /etc/private-server. */
+  configs?: { path: string; mode: number; uid: number; gid: number }[];
 };
+
+/** Files install.sh may rewrite; certificates and keys are never touched by it. */
+async function configFiles() {
+  const names = ["nginx.conf", "install.env", "platform.env"];
+  for (const name of await readdir(join(configDir, "domains")).catch(() => []))
+    if (/^[a-z0-9][a-z0-9.-]*\.conf$/.test(name)) names.push("domains/" + name);
+  const files: NonNullable<Backup["configs"]> = [];
+  for (const name of names) {
+    const info = await lstat(join(configDir, name)).catch(() => undefined);
+    if (info?.isFile())
+      files.push({ path: name, mode: info.mode & 0o777, uid: info.uid, gid: info.gid });
+  }
+  return files;
+}
+
+async function restoreConfigs(backup: string, meta: Backup) {
+  for (const item of meta.configs ?? []) {
+    const target = join(configDir, item.path);
+    const temp = join(dirname(target), "." + randomUUID());
+    await copyFile(join(backup, "config", item.path), temp);
+    await chown(temp, item.uid, item.gid);
+    await chmod(temp, item.mode);
+    await rename(temp, target);
+  }
+}
 
 let owner = { uid: -1, gid: -1 };
 let bootId = "";
@@ -377,16 +409,52 @@ function http(path: string, socketPath?: string) {
 }
 
 async function executorOperations() {
+  // The update may only continue when the executor positively confirms its state. Any other
+  // answer (missing socket, refused connection, old executor, invalid body) blocks the update.
+  let reply: { status: number; body: string };
   try {
-    const reply = await http("/operations/active", executorSocket);
-    if (reply.status === 404) return [];
-    const parsed = z.object({ operations: z.array(z.string()) }).parse(JSON.parse(reply.body));
-    return parsed.operations;
+    reply = await http("/operations/active", executorSocket);
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    if (code === "ENOENT" || code === "ECONNREFUSED") return [];
-    throw Error("No se pudo consultar el ejecutor para comprobar operaciones en curso.");
+    throw Error(
+      code === "ENOENT" || code === "ECONNREFUSED"
+        ? "El ejecutor no está en marcha y no se puede confirmar que no haya operaciones en curso. Arranca private-server-executor y vuelve a intentarlo."
+        : "No se pudo consultar el ejecutor para comprobar operaciones en curso. Vuelve a intentarlo en unos minutos.",
+    );
   }
+  const operations = executorBlockers(reply.status, reply.body);
+  return operations;
+}
+
+/**
+ * Holds the installation lock from the preflight until the health check finishes, so a manual
+ * `install.sh` cannot overlap the update. The holder runs in its own process group.
+ */
+async function holdInstallLock() {
+  const child = spawn(
+    "/usr/bin/flock",
+    ["--nonblock", "--close", installLock, "/bin/sh", "-c", "echo held; exec /bin/sleep 2147483647"],
+    { env: systemEnv, detached: true, stdio: ["ignore", "pipe", "ignore"] },
+  );
+  const held = await new Promise<boolean>((resolve) => {
+    child.stdout?.once("data", () => resolve(true));
+    child.once("exit", () => resolve(false));
+    child.once("error", () => resolve(false));
+  });
+  const release = () => {
+    try {
+      if (child.pid) process.kill(-child.pid, "SIGTERM");
+    } catch {
+      // Already finished.
+    }
+  };
+  if (!held) {
+    release();
+    throw Error(
+      "Hay una instalación manual de Private Server en curso. Espera a que termine y vuelve a intentarlo.",
+    );
+  }
+  return release;
 }
 
 async function freeBytes(path: string) {
@@ -429,7 +497,64 @@ async function systemctl(...args: string[]) {
   await exec("/usr/bin/systemctl", args, { timeout: 180_000, env: systemEnv });
 }
 
-async function checkHealth(target: string, commit?: string) {
+/** GET through nginx on the panel address, accepting only the installed (pinned) certificate. */
+function panelRequest(address: string, host: string, path: string, fingerprint: string) {
+  return new Promise<number>((resolve, reject) => {
+    const call = secureRequest(
+      {
+        host: address,
+        port: 443,
+        path,
+        servername: host,
+        headers: { Host: host },
+        // Identity is checked below against the certificate installed on this machine.
+        rejectUnauthorized: false,
+        timeout: 5000,
+      },
+      (response) => {
+        const peer = (response.socket as import("node:tls").TLSSocket).getPeerCertificate();
+        response.resume();
+        if (peer?.fingerprint256 !== fingerprint) {
+          reject(Error("certificate"));
+          return;
+        }
+        resolve(response.statusCode ?? 0);
+      },
+    );
+    call.on("timeout", () => call.destroy(Error("Tiempo agotado.")));
+    call.on("error", reject);
+    call.end();
+  });
+}
+
+/**
+ * End-to-end check of the panel: HTTPS on the LAN address, proxied API and web entry point.
+ * When the LAN address is not present (cable or VPN-only profile) nobody can reach it either,
+ * so the check is reported as skipped instead of rolling back a healthy update.
+ */
+async function checkPanel(): Promise<"ok" | "skipped"> {
+  const settings = parseInstallSettings(await readFile(installSettingsFile, "utf8"));
+  const local = Object.values(networkInterfaces())
+    .flat()
+    .some((item) => item?.address === settings.PRIVATE_SERVER_IP);
+  if (!local) return "skipped";
+  const fingerprint = new X509Certificate(await readFile(tlsCertificate)).fingerprint256;
+  for (const path of ["/api/health", "/"]) {
+    const code = await panelRequest(
+      settings.PRIVATE_SERVER_IP,
+      settings.PRIVATE_SERVER_HOST,
+      path,
+      fingerprint,
+    );
+    if (code !== 200) throw Error(path);
+  }
+  return "ok";
+}
+
+async function checkHealth(
+  target: string,
+  commit?: string,
+): Promise<{ ok: true; reason: ""; panel: string } | { ok: false; reason: string }> {
   let reason = "La API no respondió al control de salud.";
   for (let attempt = 0; attempt < 40; attempt++) {
     try {
@@ -453,7 +578,16 @@ async function checkHealth(target: string, commit?: string) {
         const release = await installedRelease();
         if (release?.commit !== commit) throw Error();
       }
-      return { ok: true, reason: "" };
+      reason = "El panel no respondió por HTTPS a través del proxy con su certificado instalado.";
+      const panel = await checkPanel();
+      return {
+        ok: true,
+        reason: "",
+        panel:
+          panel === "ok"
+            ? "Panel comprobado por HTTPS."
+            : "Panel por HTTPS no comprobado: la dirección de la red local no está activa en este equipo.",
+      };
     } catch {
       await sleep(2000);
     }
@@ -490,7 +624,8 @@ async function recover(op: Operation, backup: string, meta: Backup, cause: strin
       await chmod(temp, 0o644);
       await rename(temp, join(unitsDir, name));
     }
-    if (existsSync(join(backup, "nginx.conf"))) {
+    if (meta.configs) await restoreConfigs(backup, meta);
+    else if (existsSync(join(backup, "nginx.conf"))) {
       const temp = nginxConfig + "." + randomUUID();
       await copyFile(join(backup, "nginx.conf"), temp);
       await chmod(temp, 0o644);
@@ -539,7 +674,10 @@ async function recover(op: Operation, backup: string, meta: Backup, cause: strin
 
 function runInstaller(installer: string, args: string[], cwd: string) {
   return new Promise<void>((resolve, reject) => {
-    const child = spawn("/bin/bash", [installer, ...args], { cwd, env: systemEnv });
+    const child = spawn("/bin/bash", [installer, ...args], {
+      cwd,
+      env: { ...systemEnv, PRIVATE_SERVER_INSTALL_LOCK_HELD: "1" },
+    });
     const timer = setTimeout(() => child.kill("SIGTERM"), 25 * 60_000);
     const lines = (chunk: Buffer) => {
       for (const line of chunk.toString("utf8").split("\n"))
@@ -602,6 +740,7 @@ async function runUpdate(input: UpdateRequest) {
   const backup = join(backupsDir, input.id);
   let meta: Backup | undefined;
   let current: StepId = "resolve";
+  let releaseLock: (() => void) | undefined;
   try {
     const config = await loadConfig();
     const api = github(await readToken(config));
@@ -707,9 +846,11 @@ async function runUpdate(input: UpdateRequest) {
     await step("preflight", "running");
     await ensureSpace(manifest.artifact.size);
     try {
-      await exec("/usr/bin/flock", ["--nonblock", installLock, "/bin/true"], { env: systemEnv });
-    } catch {
-      throw Error("Hay una instalación manual de Private Server en curso.");
+      releaseLock = await holdInstallLock();
+    } catch (error) {
+      throw error instanceof Error && error.message.startsWith("Hay una")
+        ? error
+        : Error("No se pudo reservar el bloqueo de instalación: " + message(error));
     }
     await writeFile(markerFile, JSON.stringify({ pid: process.pid, bootId }), { mode: 0o644 });
     const busy = await executorOperations();
@@ -731,6 +872,11 @@ async function runUpdate(input: UpdateRequest) {
       }
     }
     if (existsSync(nginxConfig)) await copyFile(nginxConfig, join(backup, "nginx.conf"));
+    const configs = await configFiles();
+    for (const item of configs) {
+      await mkdir(dirname(join(backup, "config", item.path)), { recursive: true, mode: 0o700 });
+      await copyFile(join(configDir, item.path), join(backup, "config", item.path));
+    }
     for (const name of await readdir(unitsDir)) {
       if (!/^private-server-[a-z0-9@.-]+\.(service|path|timer)$/.test(name)) continue;
       const info = await lstat(join(unitsDir, name));
@@ -742,9 +888,14 @@ async function runUpdate(input: UpdateRequest) {
       commit: revision,
       from: installed?.commit,
       databaseVersion: version,
+      configs,
     };
     await writeFile(join(backup, "meta.json"), JSON.stringify(meta), { mode: 0o600 });
-    await step("backup", "done", "Revisión anterior " + previous + " y base administrativa protegidas.");
+    await step(
+      "backup",
+      "done",
+      "Revisión anterior " + previous + ", base administrativa y configuración protegidas.",
+    );
 
     current = "install";
     await step("install", "running");
@@ -769,7 +920,11 @@ async function runUpdate(input: UpdateRequest) {
     await step("health", "running");
     const health = await checkHealth(meta.target, revision);
     if (!health.ok) throw Error(health.reason);
-    await step("health", "done", "API, ejecutor y proxy operativos con la revisión " + short(revision));
+    await step(
+      "health",
+      "done",
+      "API, ejecutor y proxy operativos con la revisión " + short(revision) + ". " + health.panel,
+    );
     status.available = {
       ...(status.available ?? {
         branch: config.branch,
@@ -784,8 +939,17 @@ async function runUpdate(input: UpdateRequest) {
       message: head === revision ? "Private Server ya ejecuta la última revisión." : undefined,
     };
     await finish("succeeded");
-    await pruneDirectories(releasesDir, /^[a-f0-9]{24}$/, new Set([meta.target, meta.previous]), 1);
-    await pruneDirectories(backupsDir, /^[0-9a-f-]{36}$/, new Set([backup]), 2);
+    try {
+      await pruneDirectories(releasesDir, /^[a-f0-9]{24}$/, new Set([meta.target, meta.previous]), 1);
+      await pruneDirectories(backupsDir, /^[0-9a-f-]{36}$/, new Set([backup]), 2);
+    } catch (error) {
+      // The update itself succeeded; a failed housekeeping step must never trigger a rollback.
+      op.cleanupWarning =
+        "La actualización terminó bien, pero no se pudieron retirar copias antiguas: " +
+        message(error) +
+        " Se reintentará en la próxima actualización.";
+      log(op.cleanupWarning);
+    }
     await save();
   } catch (error) {
     const reason = message(error);
@@ -796,6 +960,7 @@ async function runUpdate(input: UpdateRequest) {
       if (!meta) await rm(backup, { recursive: true, force: true });
     }
   } finally {
+    releaseLock?.();
     await rm(markerFile, { force: true });
     await rm(work, { recursive: true, force: true });
   }

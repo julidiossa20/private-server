@@ -1,6 +1,7 @@
 import { Eye, EyeOff, LockKeyhole, Server } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { api, type Session } from "../services/api";
+import { ErrorSummary, FieldMessage, useFieldErrors } from "./form-errors";
 
 /** Own lightweight illustration: a server rack protected by a shield inside a private network. */
 function InfrastructureArt() {
@@ -36,10 +37,17 @@ export function Login({ onLogin }: { onLogin: (session: Session) => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [visible, setVisible] = useState(false);
+  const fields = useFieldErrors();
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
     const values = new FormData(form);
+    const problems: Record<string, string> = {};
+    if (!String(values.get("username") ?? "").trim())
+      problems.username = "Escribe el usuario de administración que creaste al instalar.";
+    if (!String(values.get("password") ?? ""))
+      problems.password = "Escribe la contraseña de ese usuario.";
+    if (!fields.report(problems)) return;
     setBusy(true);
     setError("");
     try {
@@ -76,12 +84,18 @@ export function Login({ onLogin }: { onLogin: (session: Session) => void }) {
           </div>
           <h1 id="login-title">Iniciar sesión</h1>
           <p className="login-lead">Accede con la cuenta de administración del servidor.</p>
-          <form onSubmit={submit}>
+          <form ref={fields.form} onSubmit={submit} noValidate>
+            <ErrorSummary
+              errors={fields.errors}
+              labels={{ username: "Usuario", password: "Contraseña" }}
+              onSelect={fields.focus}
+            />
             <label>
               Usuario
               <input
                 autoComplete="username"
-                name="username"
+                {...fields.field("username")}
+                onInput={() => fields.clear("username")}
                 type="text"
                 autoCapitalize="none"
                 autoCorrect="off"
@@ -90,13 +104,15 @@ export function Login({ onLogin }: { onLogin: (session: Session) => void }) {
                 required
                 maxLength={32}
               />
+              <FieldMessage name="username" errors={fields.errors} />
             </label>
             <label htmlFor="login-password">Contraseña</label>
             <div className="password-field">
               <input
                 id="login-password"
                 autoComplete="current-password"
-                name="password"
+                {...fields.field("password")}
+                onInput={() => fields.clear("password")}
                 type={visible ? "text" : "password"}
                 enterKeyHint="go"
                 required
@@ -113,6 +129,7 @@ export function Login({ onLogin }: { onLogin: (session: Session) => void }) {
                 {visible ? <EyeOff size={18} /> : <Eye size={18} />}
               </button>
             </div>
+            <FieldMessage name="password" errors={fields.errors} />
             {error && (
               <p className="error" role="alert">
                 {error}
