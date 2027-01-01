@@ -1,16 +1,26 @@
 import { execFile } from "node:child_process";
 import { createHash, randomUUID, X509Certificate } from "node:crypto";
-import { chmod, lstat, mkdir, readdir, readFile, rename, statfs, unlink, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  lstat,
+  mkdir,
+  readdir,
+  readFile,
+  rename,
+  statfs,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import express, { type ErrorRequestHandler } from "express";
 import { z } from "zod";
 import { diskQuery, inspectDisk } from "../disk-center.js";
 import { blockMessages, trashOp, trashRequest } from "../disk-trash.js";
-import { blockReason, TrashBlock } from "../trash-tree.js";
 import { cleanArchives, inspectRevisions, platformSpace, revisionRoot } from "../revision-space.js";
 import { inspectExternalStorage } from "../storage.js";
 import { systemInventory } from "../system-inventory.js";
+import { blockReason, TrashBlock } from "../trash-tree.js";
 import {
   type DataPlan,
   dataPlan,
@@ -933,13 +943,15 @@ export function createRunner() {
       };
       const before = await free();
       await docker(
-        payload.data.target === "cache" ? ["builder", "prune", "--force"] : ["image", "prune", "--force"],
+        payload.data.target === "cache"
+          ? ["builder", "prune", "--force"]
+          : ["image", "prune", "--force"],
       );
       return res.json({ target: payload.data.target, delta: (await free()) - before });
     } catch {
-      return res
-        .status(409)
-        .json({ error: "Docker no completó la limpieza. Actualiza el inventario y revisa los servicios." });
+      return res.status(409).json({
+        error: "Docker no completó la limpieza. Actualiza el inventario y revisa los servicios.",
+      });
     } finally {
       accepting = false;
     }

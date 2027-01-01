@@ -16,6 +16,7 @@
   Sun,
 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { Backups } from "./components/Backups";
 import { Dashboard, Empty } from "./components/Dashboard";
 import { Deployments } from "./components/Deployments";
 import { Domains } from "./components/Domains";
@@ -277,11 +278,7 @@ export function App() {
             Consulta los dispositivos conectados desde el panel del router.
           </Empty>
         )}
-        {sectionId === "respaldos" && (
-          <Empty title="Sin destino de respaldo">
-            La administración de copias requiere un destino configurado y una restauración verificada.
-          </Empty>
-        )}
+        {sectionId === "respaldos" && <Backups />}
       </main>
     </div>
   );

@@ -720,3 +720,56 @@ td {
 .settings dd {
   overflow-wrap: anywhere;
 }
+.backups {
+  display: grid;
+  align-content: start;
+  max-width: 1180px;
+}
+.backups > p {
+  margin: 0 0 10px;
+  color: var(--muted);
+  font-size: 13.5px;
+  line-height: 1.5;
+  max-width: 78ch;
+}
+.backups > .section-title {
+  margin-top: 26px;
+}
+.backups > button {
+  justify-self: start;
+  margin-top: 8px;
+}
+.backups-alert {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+  padding: 18px 20px;
+  background: var(--panel);
+  border: 1px solid var(--warning);
+  border-radius: var(--radius);
+}
+.backups-alert > svg {
+  color: var(--warning);
+  flex: none;
+}
+.backups-alert h2 {
+  font-size: 17px;
+  margin: 0 0 6px;
+}
+.backups-alert p {
+  margin: 0 0 8px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  max-width: 85ch;
+}
+.backups-alert p:last-child {
+  margin-bottom: 0;
+}
+.backups p.backups-figure {
+  color: var(--ink);
+  font-weight: 600;
+}
+.backups code {
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}

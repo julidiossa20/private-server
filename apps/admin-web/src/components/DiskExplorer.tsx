@@ -53,14 +53,9 @@ function FileIcon({ entry, open = false }: { entry: DiskEntry; open?: boolean })
 }
 
 import { api } from "../services/api";
+
 type TrashReason =
-  | "reserved"
-  | "in-use"
-  | "permissions"
-  | "special"
-  | "mount"
-  | "changed"
-  | "unverifiable";
+  "reserved" | "in-use" | "permissions" | "special" | "mount" | "changed" | "unverifiable";
 export type TrashEntry = {
   id: string;
   segments: string[];

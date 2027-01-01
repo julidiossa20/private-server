@@ -33,7 +33,11 @@ export function StorageOverview({
     { title: "Caché de compilación", bytes: docker?.cacheSize ?? 0, state: "clean" as State },
     {
       title: "Puntos de recuperación",
-      bytes: internal(report, ["Puntos PostgreSQL", "Historial de actualizaciones", "Configuraciones archivadas"]),
+      bytes: internal(report, [
+        "Puntos PostgreSQL",
+        "Historial de actualizaciones",
+        "Configuraciones archivadas",
+      ]),
       state: "review" as State,
     },
     {
@@ -66,7 +70,9 @@ export function StorageOverview({
       !chosen.length ||
       !window.confirm(
         "Se liberará:\n" +
-          chosen.map((option) => "· " + option.title + " (" + formatSize(option.bytes) + " estimados)").join("\n") +
+          chosen
+            .map((option) => "· " + option.title + " (" + formatSize(option.bytes) + " estimados)")
+            .join("\n") +
           "\n\nLos volúmenes, las imágenes en uso y los puntos de recuperación se conservan. ¿Continuar?",
       )
     )
@@ -85,7 +91,9 @@ export function StorageOverview({
         delta += answer.delta;
         done.push(option.title);
       }
-      setResult("Limpieza completada. Espacio disponible recuperado: " + formatSize(Math.max(0, delta)) + ".");
+      setResult(
+        "Limpieza completada. Espacio disponible recuperado: " + formatSize(Math.max(0, delta)) + ".",
+      );
     } catch {
       setResult(
         (done.length ? "Completado: " + done.join(", ") + ". " : "") +
@@ -132,14 +140,17 @@ export function StorageOverview({
           ))}
         </ul>
         {report.zone !== "system" && (
-          <p>Docker guarda sus datos fuera del disco interno; sus recursos no cuentan en este reparto.</p>
+          <p>
+            Docker guarda sus datos fuera del disco interno; sus recursos no cuentan en este reparto.
+          </p>
         )}
       </article>
       <article className="storage-cleanup">
         <h3>Limpieza selectiva</h3>
         <p>
-          Consulta los recursos y selecciona cuáles eliminar. El sistema, los volúmenes, las imágenes en uso y los
-          puntos de recuperación están protegidos. Las descargas de revisiones se liberan más abajo.
+          Consulta los recursos y selecciona cuáles eliminar. El sistema, los volúmenes, las imágenes en
+          uso y los puntos de recuperación están protegidos. Las descargas de revisiones se liberan más
+          abajo.
         </p>
         {options.length === 0 ? (
           <p>No hay recursos de Docker limpiables en el disco interno.</p>

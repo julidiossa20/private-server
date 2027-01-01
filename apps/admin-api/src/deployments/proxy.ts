@@ -84,15 +84,15 @@ export function runnerProxy(
             : req.path === "/storage/docker"
               ? 130000
               : [
-                  "/storage/inventory",
-                  "/storage/system",
-                  "/storage/trash",
-                  "/storage/archives",
-                  "/recovery/attach",
-                  "/recovery/inspect",
-                ].includes(req.path)
-              ? 26000
-              : 5000,
+                    "/storage/inventory",
+                    "/storage/system",
+                    "/storage/trash",
+                    "/storage/archives",
+                    "/recovery/attach",
+                    "/recovery/inspect",
+                  ].includes(req.path)
+                ? 26000
+                : 5000,
     });
     call.on("response", (reply) => {
       const status = reply.statusCode ?? 502;

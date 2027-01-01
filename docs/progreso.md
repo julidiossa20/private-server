@@ -236,14 +236,12 @@ En Windows pasaron 73 pruebas y se omitieron dos casos de Linux, cubiertos en co
 
 Se activó d0f186b77e2fe56d28c406c5 por SSH con el instalador del repositorio y copia verificada de SQLite. La API, el ejecutor y Nginx están activos. Se validó HTTPS con la CA local y se comprobaron las huellas de la instalación. Consulta el [informe del Samsung](informe-samsung-x360.md) para identificar la versión anterior y los ensayos pendientes.
 
-
 ### 31 de diciembre de 2026 · Preparación de la instalación 60c72c4
 
 - Árbol local limpio en `60c72c4` (origen `main`). TypeScript de API y web, 77 pruebas de Vitest y Biome sin errores. Photos: tipado completo del monorepo correcto, Biome de los archivos en staging sin errores, `takeout-inventory` y la parte ejecutable de `media.integration` superadas; la suite de integración sigue exigiendo `TEST_DATABASE_URL` y `METADATA_TEST_TOOLS=1` del perfil `test`. Los cambios en staging de Photos (análisis de archivos comprimidos por colas, recepción por fragmentos reanudable, CLI y diálogo de transferencia) quedan listos para que el propietario los publique.
 - Samsung accesible por SSH con la clave dedicada y alias verificado. API, ejecutor y Nginx activos; salud HTTP 200 local; raíz con 77 GiB libres; WD montado por UUID `83c883b4-ca15-46cb-a0aa-92065650cb2e`; revisión activa `d0f186b77e2fe56d28c406c5`.
 - Paquete `private-server-e43d69fc977a46768925793c01519eca.tar.gz` generado con `New-PlatformBundle.ps1`. SHA-256 `bf78719b6e7d865daeaaee0aa360c678f78fcc5500d0816d22606ebabdf061bc`, cotejada en Windows y en el servidor. Instalador copiado con SHA-256 `c0de0c4b3175c651f2351f078c9caaca048a9ede4a691e70465e71c849c8eef4` idéntica al repositorio. Todo quedó en `/tmp/ps-e43d/` junto a `root-install.sh`, que agrupa la copia de SQLite con `integrity_check` y la ejecución del instalador con los argumentos aprobados (`private-server.lan`, `192.168.8.195`, `192.168.8.0/24`, `10.1.0.0/24`).
 - Pendiente: única intervención sudo interactiva prevista para ejecutar `/tmp/ps-e43d/root-install.sh`; después verificar nueva revisión activa, servicios, salud, montaje por UUID, interfaz servida y registro del resultado aquí.
-
 
 ### 31 de diciembre de 2026 · Instalación verificada de 60c72c4
 
@@ -252,7 +250,6 @@ Se activó d0f186b77e2fe56d28c406c5 por SSH con el instalador del repositorio y 
 - Huellas coincidentes entre la compilación local y la instalación: `web/assets/index-BYxRsiOB.js` `59696cbc…` y `api/main.js` `f7166cac…`. Directorios internos `/var/lib/private-server-projects` y `/var/lib/private-server-recovery` presentes con modo 0700 y propietario root:private-server. WD montado por el mismo UUID `83c883b4-ca15-46cb-a0aa-92065650cb2e`.
 - El directorio de estado rechaza la lectura con la cuenta de mantenimiento, como corresponde a su modo 0700; la copia de respaldo quedó registrada por el instalador durante la ejecución sudo.
 - Pendientes que requieren al propietario: publicar la revisión de Photos con los cambios en staging para actualizar las instancias desde el panel, validar el bloqueo de `similarity_queue` en la base real y la ronda del archivo de 5.185,9 MiB. Siguen abiertos el cliente WireGuard externo con el perfil nuevo y el arranque en frío observado.
-
 
 ### 31 de diciembre de 2026 · Revisión visual del panel
 
@@ -269,13 +266,11 @@ Se activó d0f186b77e2fe56d28c406c5 por SSH con el instalador del repositorio y 
 - **TerraMaster:** Columna principal del dashboard amplía proporción a 2.4fr (antes 2.1fr).
 - Photos — Lint de Biome corregido: 4 concatenaciones de cadenas sustituidas por template literals en `media.integration.test.ts`, `ArchiveTransfer.tsx` e `imports.ts`. El aviso CSS de especificidad descendente en `LibraryUpload.module.css` es informativo; no es un error bloqueante y la ubicación del selector es correcta por precedencia de diseño.
 
-
 ### 31 de diciembre de 2026 · Revisión de estilos instalada en el Samsung
 
 - Revisión activa `df9e5f2db646e9e55ee61749`. Servicios API, ejecutor y Nginx activos. Salud HTTP 200. HTTPS en `/` y `/api/health` devolvió 200 con SNI `private-server.lan`.
 - Huella CSS `e53113bc…` idéntica entre la compilación local y el servidor. JS `59696cbc…` sin cambios. WD montado por UUID `83c883b4…`.
 - Cambios visuales incluidos: layout full-width en TerraMaster y almacenamiento interno, tipografía más ligera, tablas con encabezados en mayúsculas pequeñas, botones secundarios transparentes, barras de progreso adelgazadas, colores con mayor contraste.
-
 
 ## Papelera de TerraMaster · motivos de bloqueo
 
@@ -302,3 +297,14 @@ Estado: implementada pendiente de validación.
 
 - Tokens del panel (`main.css`) con la paleta oscura y clara común con Photos.
 - Papelera de TerraMaster con tarjetas «Espacio recuperable» y «Elementos protegidos», etiquetas Eliminable, Requiere revisión y En uso, y subtítulo con el origen del elemento.
+
+## Respaldos · estado real y datos por proteger
+
+Estado: implementada pendiente de validación.
+
+- La sección Respaldos sustituye el mensaje vacío por una página de solo lectura: aviso de que no hay destino independiente, tarjetas Destino (Sin configurar), Última copia (Ninguna), Datos por proteger (ocupado en TerraMaster) y Conservación (Sin definir).
+- Lista las aplicaciones con datos persistentes en TerraMaster, su carpeta y sus volúmenes, a partir de `/deployments`.
+- Muestra el tamaño de los puntos de recuperación de despliegues del disco interno y aclara que no son una copia ante la pérdida de un disco.
+- No ejecuta copias ni añade rutas en la API. Las copias reales siguen bloqueadas hasta disponer de un segundo dispositivo y una restauración de prueba verificada.
+- **Archivos:** `apps/admin-web/src/components/Backups.tsx`, `App.tsx`, `styles/main.css`.
+- Validación posterior: abrir Respaldos con TerraMaster montado, desmontado y con la consulta fallida; aplicaciones con y sin datos; móvil y escritorio.

@@ -194,8 +194,7 @@ export async function trashOp(
             });
             if (content)
               await walkTrashEntry(slot, "entry", mount, 0, remove ? beforeRemoval : undefined);
-            else if ((await readdir(base(fd))).join() !== "record")
-              throw new TrashBlock("unverifiable");
+            else if ((await readdir(base(fd))).join() !== "record") throw new TrashBlock("unverifiable");
             if (remove) {
               await slot.sync();
               await removeReceipt(fd, key);

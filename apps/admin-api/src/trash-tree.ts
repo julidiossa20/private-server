@@ -16,13 +16,7 @@ const fdBase = (file: FileHandle) => "/proc/self/fd/" + file.fd + "/.";
  * - unverifiable: the entry could not be read safely.
  */
 export type TrashBlockReason =
-  | "reserved"
-  | "in-use"
-  | "permissions"
-  | "special"
-  | "mount"
-  | "changed"
-  | "unverifiable";
+  "reserved" | "in-use" | "permissions" | "special" | "mount" | "changed" | "unverifiable";
 
 export class TrashBlock extends Error {
   constructor(
