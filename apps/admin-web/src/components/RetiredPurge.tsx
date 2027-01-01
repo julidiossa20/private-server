@@ -1,17 +1,20 @@
 import { Check, HardDrive, ShieldCheck, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { useLiveOperation } from "../hooks/useLiveOperation";
 import { api } from "../services/api";
+import { OperationProgress } from "./OperationProgress";
 
 type Plan = {
   name: string;
   token: string;
   images: { id: string; tags: string[]; digests: string[]; size: number; exclusive: boolean }[];
   revisions: { key: string; bytes: number; exclusive: boolean }[];
+  networks?: { id: string; name: string }[];
   state: { bytes: number };
   protected: string[];
   freeable: number;
 };
-type Result = { removed: string[]; failures: string[]; freed: number };
+type Result = { removed: string[]; failures: string[]; pending?: boolean; freed: number };
 
 export function bytes(value: number) {
   if (value < 1024 ** 2)
@@ -39,6 +42,7 @@ export function RetiredPurge({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [typed, setTyped] = useState("");
+  const live = useLiveOperation(["retired"], busy);
 
   async function call<T>(body: unknown) {
     return api<T>("/deployments/storage/retired", {
@@ -56,6 +60,10 @@ export function RetiredPurge({
 
   async function purge() {
     if (!plan) return;
+    if (typed !== name) {
+      setError("Escribe exactamente " + name + " en la casilla de confirmación para continuar.");
+      return;
+    }
     setBusy(true);
     setError("");
     try {
@@ -82,7 +90,11 @@ export function RetiredPurge({
       {plan && !result && (
         <>
           <p className="purge-total">
-            <HardDrive size={18} /> Se liberarán aproximadamente <b>{bytes(plan.freeable)}</b>
+            <HardDrive size={18} /> Estimación: hasta <b>{bytes(plan.freeable)}</b>
+          </p>
+          <p className="purge-note">
+            Las imágenes pueden compartir capas con otras; esas capas no se liberan. El espacio realmente
+            recuperado se mide al terminar.
           </p>
           <div className="purge-columns">
             <section>
@@ -102,6 +114,9 @@ export function RetiredPurge({
                     Revisión descargada {revision.key.slice(0, 12)} · {bytes(revision.bytes)}
                   </li>
                 ))}
+                {plan.networks?.map((network) => (
+                  <li key={network.id}>Red interna {network.name}</li>
+                ))}
               </ul>
             </section>
             <section>
@@ -119,8 +134,23 @@ export function RetiredPurge({
             Los datos en TerraMaster solo se borran desde TerraMaster, con una operación independiente y
             confirmada.
           </p>
+          {busy && (
+            <OperationProgress
+              compact
+              icon={Trash2}
+              title={"Eliminación definitiva de " + name}
+              state="running"
+              done={live?.done}
+              total={live?.total}
+              detail="Se retiran imágenes, revisiones y redes exclusivas, una a una."
+              startedAt={live?.startedAt}
+              updatedAt={live?.updatedAt}
+            />
+          )}
           <label className="purge-confirm">
-            Escribe <b>{name}</b> para confirmar
+            <span>
+              Escribe <b>{name}</b> para confirmar
+            </span>
             <input
               value={typed}
               onChange={(event) => setTyped(event.target.value)}
@@ -146,6 +176,12 @@ export function RetiredPurge({
               {item}
             </p>
           ))}
+          {result.pending && (
+            <p className="purge-note">
+              El proyecto sigue en la papelera con lo que falta por eliminar. Vuelve a abrir «Eliminar
+              definitivamente» para reintentarlo; lo ya eliminado no se repite.
+            </p>
+          )}
         </div>
       )}
       <div className="dialog-actions">

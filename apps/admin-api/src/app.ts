@@ -16,6 +16,7 @@ import { publishDomain } from "./deployments/domains.js";
 import { registerPhotosPlans } from "./deployments/photos-plan.js";
 import { runnerProxy } from "./deployments/proxy.js";
 import { registerRepositoryRoutes } from "./deployments/repository-routes.js";
+import { registerDocumentImports } from "./document-imports.js";
 import { getMetrics } from "./metrics.js";
 import { createVault } from "./secrets.js";
 import { registeredStorage } from "./storage.js";
@@ -129,6 +130,7 @@ export function createApp(
   registerPhotosPlans(app, database, origin, vault, dnsAddress);
   registerRepositoryRoutes(app, database, vault);
   registerUpdateRoutes(app, database);
+  registerDocumentImports(app, database);
   app.get("/api/domains/dns/:host", async (req, res) => {
     const host = publishDomain.shape.host.safeParse(req.params.host);
     if (!host.success) return res.sendStatus(400);

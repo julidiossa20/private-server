@@ -1,6 +1,7 @@
 import { type FormEvent, useId, useRef, useState } from "react";
 import { ApiError, api } from "../services/api";
 import { guide, type InputGuide } from "./field-guide";
+import { ErrorSummary } from "./form-errors";
 
 import {
   configurationErrors,
@@ -538,6 +539,31 @@ export function GithubReview({
               </li>
             ))}
           </ol>
+          <ErrorSummary
+            errors={issues}
+            labels={Object.fromEntries(
+              Object.keys(issues).map((key) => [
+                key,
+                {
+                  url: "Repositorio",
+                  revision: "Rama o etiqueta",
+                  name: "Nombre del proyecto",
+                  folder: "Carpeta de datos",
+                  expectedUuid: "Disco de datos",
+                  confirmed: "Confirmación",
+                }[key] ??
+                  (key.startsWith("values.") ? "Variable " + key.slice(7) : "Variable adicional"),
+              ]),
+            )}
+            onSelect={(key) => {
+              setStep(fieldStep(key));
+              requestAnimationFrame(() =>
+                Array.from(form.current?.querySelectorAll<HTMLElement>("[data-field]") ?? [])
+                  .find((element) => element.dataset.field === key)
+                  ?.focus(),
+              );
+            }}
+          />
           <h2>{steps[step]}</h2>
           <small>
             Los campos con <strong className="mandatory">*</strong> son obligatorios.

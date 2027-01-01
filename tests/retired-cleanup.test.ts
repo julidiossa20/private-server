@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { classifyImages, ownsRepository, revisionKeys } from "../apps/admin-api/src/retired-cleanup";
+import {
+  classifyImages,
+  imageReferences,
+  ownsRepository,
+  revisionKeys,
+} from "../apps/admin-api/src/retired-cleanup";
 
 const image = (id: string, tags: string[], digests: string[] = []) => ({ id, tags, digests, size: 10 });
 
@@ -58,6 +63,37 @@ describe("classifyImages", () => {
     });
     expect(result.every((row) => row.exclusive)).toBe(true);
     expect(result).toHaveLength(2);
+  });
+});
+
+describe("recovery images", () => {
+  it("owns rollback tags referenced by its own state, unless another project references them", () => {
+    const tag = "ps-recovery-photos-web:" + "c".repeat(24);
+    const state = JSON.stringify({ services: { web: { image: tag, pull_policy: "never" } } });
+    const ownReferences = imageReferences(state);
+    expect(ownReferences).toEqual([tag]);
+    const images = [
+      image("sha256:t", [tag, "ps-photos-web:latest"]),
+      image("sha256:u", ["ps-recovery-docs-web:" + "d".repeat(24)]),
+    ];
+    const mine = classifyImages({
+      name: "photos",
+      others: ["docs"],
+      inUse: new Set(),
+      ownReferences,
+      otherState: "",
+      images,
+    });
+    expect(mine.map((row) => [row.id, row.exclusive])).toEqual([["sha256:t", true]]);
+    const shared = classifyImages({
+      name: "photos",
+      others: ["docs"],
+      inUse: new Set(),
+      ownReferences,
+      otherState: tag,
+      images,
+    });
+    expect(shared[0]?.exclusive).toBe(false);
   });
 });
 

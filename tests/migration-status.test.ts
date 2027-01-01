@@ -14,3 +14,8 @@ test("solo acepta un inventario explícito de migraciones", () => {
   ])
     expect(() => pendingCount(bad)).toThrow();
 });
+
+test("bloquea si la base tiene historial que la nueva línea base no reconoce", () => {
+  expect(pendingCount('{"pending":["Next1"],"unrecognized":[]}')).toBe(1);
+  expect(() => pendingCount('{"pending":[],"unrecognized":["Old_2024"]}')).toThrow(/no reconoce/);
+});

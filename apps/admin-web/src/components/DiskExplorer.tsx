@@ -21,6 +21,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatSize } from "./Dashboard";
 import "./disk-explorer.css";
+import { OperationProgress } from "./OperationProgress";
 export type DiskEntry = {
   name: string;
   folder: boolean;
@@ -53,6 +54,7 @@ function FileIcon({ entry, open = false }: { entry: DiskEntry; open?: boolean })
   return <Icon className="folder-icon" />;
 }
 
+import { useLiveOperation } from "../hooks/useLiveOperation";
 import { api } from "../services/api";
 
 type TrashReason =
@@ -109,6 +111,7 @@ type TrashJob = {
   files: number;
   total: number;
   started: string;
+  updated?: string;
   reason?: string;
   id?: string;
 };
@@ -224,35 +227,44 @@ function EmptyTrash({
         <p>Selecciona grupos de hasta 500 elementos. Los protegidos permanecen en la papelera.</p>
       )}
       {job && job.phase !== "idle" && (
-        <div role="status">
-          <strong>
-            {
+        <OperationProgress
+          icon={Trash2}
+          title="Vaciado de la papelera"
+          state={
+            (
               {
-                running: "Eliminación en curso",
-                blocked: "Operación detenida. Los elementos restantes siguen en la papelera.",
-                interrupted: "Interrumpida. Vuelve a revisar la selección.",
-                complete: "Eliminación finalizada",
-              }[job.phase]
-            }
-          </strong>
-          <p>
-            {job.done} de {job.total} elementos · {job.files} entradas procesadas ·{" "}
-            {new Date(job.started).toLocaleString("es")}
-          </p>
-          {job.phase === "blocked" && (
-            <p>
-              {job.id && (
-                <code>
-                  /
-                  {allowed.find((item) => item.id === job.id)?.segments.join("/") ??
-                    "elemento " + job.id.slice(0, 8)}
-                </code>
-              )}{" "}
-              {reasonOf(job.reason).label}: {reasonOf(job.reason).hint}
-            </p>
-          )}
-          <progress max={job.total} value={job.done} aria-label="Elementos eliminados" />
-        </div>
+                running: "running",
+                blocked: "interrupted",
+                interrupted: "interrupted",
+                complete: "done",
+              } as const
+            )[job.phase]
+          }
+          done={job.done}
+          total={job.total}
+          detail={
+            job.files +
+            " entradas procesadas" +
+            (job.phase === "interrupted" ? " · Interrumpida. Vuelve a revisar la selección." : "")
+          }
+          error={
+            job.phase === "blocked"
+              ? "Operación detenida; los elementos restantes siguen en la papelera. " +
+                (job.id
+                  ? "/" +
+                    (allowed.find((item) => item.id === job.id)?.segments.join("/") ??
+                      "elemento " + job.id.slice(0, 8)) +
+                    " · "
+                  : "") +
+                reasonOf(job.reason).label +
+                ": " +
+                reasonOf(job.reason).hint
+              : undefined
+          }
+          result={job.phase === "complete" ? "Eliminación finalizada." : undefined}
+          startedAt={job.started}
+          updatedAt={job.updated}
+        />
       )}
       {problem && <p role="alert">{problem}</p>}
       <dialog ref={dialog} className="bin-dialog" aria-label="Confirmar eliminación definitiva">
@@ -458,6 +470,8 @@ export function DiskExplorer({
   const [trash, setTrash] = useState<TrashEntry[]>();
   const [mutating, setMutating] = useState(false);
   const [issue, setIssue] = useState("");
+  const [measuring, setMeasuring] = useState(false);
+  const measured = useLiveOperation(["measure"], measuring);
   async function move(
     action: "trash" | "list" | "restore" | "claim",
     selected?: string,
@@ -783,7 +797,10 @@ export function DiskExplorer({
                     type="button"
                     disabled={busy}
                     title="Tamaño de la carpeta actual"
-                    onClick={() => void scan(path, true)}
+                    onClick={() => {
+                      setMeasuring(true);
+                      void scan(path, true).finally(() => setMeasuring(false));
+                    }}
                   >
                     {busy
                       ? "Leyendo…"
@@ -825,6 +842,22 @@ export function DiskExplorer({
               <LayoutGrid />
             </button>
           </div>
+          {measuring && (
+            <OperationProgress
+              compact
+              icon={HardDrive}
+              title="Cálculo del tamaño de la carpeta"
+              state="running"
+              detail={
+                "/" +
+                path.join("/") +
+                " · Se recorren todos sus archivos; en carpetas grandes puede tardar unos minutos."
+              }
+              startedAt={measured?.startedAt}
+              updatedAt={measured?.updatedAt}
+              staleAfterMs={Number.POSITIVE_INFINITY}
+            />
+          )}
           {issue && <p role="alert">{issue}</p>}
           <div className="file-scroll" ref={surface}>
             {!tiles && (

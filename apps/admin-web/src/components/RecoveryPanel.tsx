@@ -1,6 +1,9 @@
 import { Download, HardDrive, LockKeyhole } from "lucide-react";
 import { useState } from "react";
+import { useLiveOperation } from "../hooks/useLiveOperation";
 import { api } from "../services/api";
+import { ErrorSummary, FieldMessage, useFieldErrors } from "./form-errors";
+import { OperationProgress } from "./OperationProgress";
 
 type VolumeReport = {
   uuid: string;
@@ -40,7 +43,10 @@ export function RecoveryPanel({ csrf, sites }: { csrf: string; sites: string[] }
   const [password, setPassword] = useState("");
   const [approval, setApproval] = useState("");
   const [opened, setOpened] = useState(false);
+  const live = useLiveOperation(["recovery"], pending && opened);
+  const fields = useFieldErrors();
   function reset() {
+    fields.report({});
     setApproval("");
     setNote("");
     setPassword("");
@@ -120,6 +126,22 @@ export function RecoveryPanel({ csrf, sites }: { csrf: string; sites: string[] }
   }
   async function submit() {
     if (pending) return;
+    const problems: Record<string, string> = {};
+    if (mode === "folder" && !folder)
+      problems.folder = "Elige la carpeta persistente del despliegue que quieres identificar.";
+    if (mode === "export" && !project)
+      problems.project = "Elige la aplicación cuya configuración quieres guardar.";
+    if (mode === "inspect" && !file)
+      problems.bundle = "Elige el archivo .psconfig que exportaste desde el panel.";
+    else if (mode === "inspect" && file && file.size > 14000)
+      problems.bundle =
+        "Ese archivo es demasiado grande para ser una configuración exportada. Elige el .psconfig correcto.";
+    if (mode !== "folder" && password.length < 16)
+      problems.passphrase = password
+        ? "La frase debe tener al menos 16 caracteres. Usa la misma que al exportar."
+        : "Escribe la frase de protección" +
+          (mode === "export" ? " (16 caracteres o más)." : " usada al exportar.");
+    if (!fields.report(problems)) return;
     setPending(true);
     setNote("");
     setReport(undefined);
@@ -207,11 +229,23 @@ export function RecoveryPanel({ csrf, sites }: { csrf: string; sites: string[] }
             ))}
           </div>
           <form
+            ref={fields.form}
+            noValidate
             onSubmit={(event) => {
               event.preventDefault();
               void submit();
             }}
           >
+            <ErrorSummary
+              errors={fields.errors}
+              labels={{
+                folder: "Carpeta persistente",
+                project: "Despliegue",
+                bundle: "Configuración cifrada",
+                passphrase: "Frase de protección",
+              }}
+              onSelect={fields.focus}
+            />
             {mode === "folder" ? (
               <>
                 <p>
@@ -222,10 +256,12 @@ export function RecoveryPanel({ csrf, sites }: { csrf: string; sites: string[] }
                   <select
                     disabled={pending}
                     required
+                    {...fields.field("folder")}
                     value={folder}
                     onChange={(e) => {
                       setFolder(e.target.value);
                       setReport(undefined);
+                      fields.clear("folder");
                     }}
                   >
                     <option value="">Selecciona un despliegue</option>
@@ -233,6 +269,7 @@ export function RecoveryPanel({ csrf, sites }: { csrf: string; sites: string[] }
                       <option key={f}>{f}</option>
                     ))}
                   </select>
+                  <FieldMessage name="folder" errors={fields.errors} />
                 </label>
               </>
             ) : (
@@ -244,13 +281,18 @@ export function RecoveryPanel({ csrf, sites }: { csrf: string; sites: string[] }
                       disabled={pending}
                       value={project}
                       required
-                      onChange={(e) => setProject(e.target.value)}
+                      {...fields.field("project")}
+                      onChange={(e) => {
+                        setProject(e.target.value);
+                        fields.clear("project");
+                      }}
                     >
                       <option value="">Selecciona una aplicación</option>
                       {sites.map((site) => (
                         <option key={site}>{site}</option>
                       ))}
                     </select>
+                    <FieldMessage name="project" errors={fields.errors} />
                   </label>
                 ) : (
                   <label>
@@ -261,11 +303,14 @@ export function RecoveryPanel({ csrf, sites }: { csrf: string; sites: string[] }
                       accept=".psconfig"
                       disabled={pending}
                       required
+                      {...fields.field("bundle")}
                       onChange={(event) => {
                         setReport(undefined);
                         setFile(event.target.files?.[0]);
+                        fields.clear("bundle");
                       }}
                     />
+                    <FieldMessage name="bundle" errors={fields.errors} />
                   </label>
                 )}
                 <label>
@@ -278,8 +323,13 @@ export function RecoveryPanel({ csrf, sites }: { csrf: string; sites: string[] }
                     maxLength={256}
                     required
                     disabled={pending}
-                    onChange={(event) => setPassword(event.target.value)}
+                    {...fields.field("passphrase")}
+                    onChange={(event) => {
+                      setPassword(event.target.value);
+                      fields.clear("passphrase");
+                    }}
                   />
+                  <FieldMessage name="passphrase" errors={fields.errors} />
                 </label>
                 <p>
                   <LockKeyhole size={16} /> Incluye variables, identificadores, nombre del dominio y
@@ -297,6 +347,20 @@ export function RecoveryPanel({ csrf, sites }: { csrf: string; sites: string[] }
               )}
             </button>
           </form>
+          {pending && mode !== "folder" && (
+            <OperationProgress
+              compact
+              icon={mode === "export" ? Download : HardDrive}
+              title={
+                mode === "export" ? "Cifrado de la configuración" : "Verificación de datos existentes"
+              }
+              state="running"
+              detail={live?.detail ?? "Leyendo y comprobando sin modificar los datos."}
+              startedAt={live?.startedAt}
+              updatedAt={live?.updatedAt}
+              staleAfterMs={Number.POSITIVE_INFINITY}
+            />
+          )}
           {note && <p role="status">{note}</p>}
           {report && (
             <div className="restore-report">

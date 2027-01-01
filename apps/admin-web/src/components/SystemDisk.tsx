@@ -2,14 +2,15 @@ import { RefreshCw, ShieldCheck } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "../services/api";
 import { formatSize } from "./Dashboard";
-import { ResidualCleanup } from "./ResidualCleanup";
+import { FieldMessage, useFieldErrors } from "./form-errors";
+import { RetentionPolicy } from "./RetentionPolicy";
 import { StorageOverview } from "./StorageOverview";
 import "./system-disk.css";
 
 export type DiskReport = {
   limits?: number[] | null;
   usage?: { title: string; outside: boolean; bytes: number | null }[];
-  archives: { id: string; key: string; bytes: number }[] | null;
+  archives: { id: string; key: string; bytes: number; age?: number }[] | null;
   total: number;
   used: number;
   available: number;
@@ -53,6 +54,8 @@ function thresholds() {
   return [70, 85, 95];
 }
 
+const levels = ["Atención", "Alta", "Crítica"];
+
 function archiveSize(bytes: number) {
   if (bytes >= 1024 ** 3) return formatSize(bytes);
   const unit = bytes >= 1024 ** 2 ? "MiB" : bytes >= 1024 ? "KiB" : "B";
@@ -60,48 +63,6 @@ function archiveSize(bytes: number) {
   return (bytes / scale).toLocaleString("es", { maximumFractionDigits: 2 }) + " " + unit;
 }
 export function SystemDisk({ csrf }: { csrf: string }) {
-  const [chosen, setChosen] = useState<string[]>([]);
-  const [result, setResult] = useState("");
-  async function clean() {
-    const selected = report?.archives?.filter((row) => chosen.includes(row.id)) ?? [];
-    const bytes = selected.reduce((total, row) => total + row.bytes, 0);
-    if (
-      loading ||
-      !selected.length ||
-      selected.length !== chosen.length ||
-      !window.confirm(
-        "Se eliminarán " +
-          selected.length +
-          " descargas comprimidas (" +
-          archiveSize(bytes) +
-          "). Se conservarán el código extraído, las configuraciones y los datos. ¿Continuar?",
-      )
-    )
-      return;
-    setLoading(true);
-    try {
-      const answer = await api<{ removed: string[]; delta: number }>("/deployments/storage/archives", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
-        body: JSON.stringify({ ids: chosen, confirmation: "LIBERAR" }),
-      });
-      setResult(
-        "Descargas eliminadas: " +
-          answer.removed.length +
-          " de " +
-          chosen.length +
-          ". Cambio de espacio disponible: " +
-          (answer.delta < 0 ? "−" : "+") +
-          archiveSize(Math.abs(answer.delta)) +
-          ".",
-      );
-    } catch {
-      setResult("No se pudo completar la limpieza. Revisa el inventario actualizado.");
-    } finally {
-      setChosen([]);
-      setRevision((n) => n + 1);
-    }
-  }
   const [report, setReport] = useState<DiskReport>();
   const [warning, setWarning] = useState("");
   const [loading, setLoading] = useState(false);
@@ -110,6 +71,7 @@ export function SystemDisk({ csrf }: { csrf: string }) {
   const [values, setValues] = useState(limits);
   const [message, setMessage] = useState("");
   const [filter, setFilter] = useState("");
+  const limitForm = useFieldErrors();
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
@@ -122,7 +84,6 @@ export function SystemDisk({ csrf }: { csrf: string }) {
             setLimits(value.limits);
             setValues(value.limits);
           }
-          setChosen([]);
         }
       })
       .catch(() => {
@@ -163,6 +124,7 @@ export function SystemDisk({ csrf }: { csrf: string }) {
             report={report}
             csrf={csrf}
             busy={loading}
+            revision={revision}
             onDone={() => setRevision((n) => n + 1)}
           />
           <div className="disk-totals">
@@ -297,70 +259,28 @@ export function SystemDisk({ csrf }: { csrf: string }) {
               ))}
             </dl>
           </article>
-          <article>
-            <h3>Descargas internas de revisiones</h3>
-            <p>
-              Solo se incluyen paquetes comprimidos que ya se extrajeron y verificaron. El código
-              instalado y los puntos de recuperación quedan protegidos.
-            </p>
-            {!report.archives ? (
-              <p>Inventario de descargas sin verificar.</p>
-            ) : report.archives.length === 0 ? (
-              <p>Sin descargas pendientes de limpieza.</p>
-            ) : (
-              <>
-                {report.archives.map((row) => (
-                  <label className="archive-item" key={row.id}>
-                    <input
-                      type="checkbox"
-                      disabled={loading}
-                      checked={chosen.includes(row.id)}
-                      onChange={(event) =>
-                        setChosen(
-                          event.target.checked
-                            ? [...chosen, row.id]
-                            : chosen.filter((id) => id !== row.id),
-                        )
-                      }
-                    />
-                    Revisión {row.key.slice(0, 12)} · {row.key.slice(41, 49)} · {archiveSize(row.bytes)}
-                  </label>
-                ))}
-                <button
-                  type="button"
-                  className="secondary"
-                  disabled={loading || !chosen.length}
-                  onClick={() => void clean()}
-                >
-                  Revisar y liberar{" "}
-                  {archiveSize(
-                    report.archives
-                      .filter((row) => chosen.includes(row.id))
-                      .reduce((sum, row) => sum + row.bytes, 0),
-                  )}
-                </button>
-              </>
-            )}
-            <p role="status">{result}</p>
-          </article>
-          <ResidualCleanup csrf={csrf} revision={revision} onDone={() => setRevision((n) => n + 1)} />
+          <RetentionPolicy csrf={csrf} revision={revision} />
           <article>
             <h3>Avisos de ocupación</h3>
             <p>
               Los umbrales se guardan en el servidor. El estado se calcula al actualizar el inventario.
             </p>
             <form
+              ref={limitForm.form}
+              noValidate
               onSubmit={async (e) => {
                 e.preventDefault();
-                if (
-                  !values.every(
-                    (v, i) =>
-                      Number.isInteger(v) && v >= 1 && v <= 100 && (!i || v > (values[i - 1] ?? 0)),
-                  )
-                ) {
-                  setMessage("Indica tres porcentajes en orden creciente.");
-                  return;
-                }
+                const problems: Record<string, string> = {};
+                levels.forEach((label, i) => {
+                  const v = values[i] ?? Number.NaN;
+                  if (!Number.isInteger(v) || v < 1 || v > 100)
+                    problems["limit" + i] = label + ": indica un porcentaje entero entre 1 y 100.";
+                  else if (i && v <= (values[i - 1] ?? 0))
+                    problems["limit" + i] =
+                      label + ": debe ser mayor que el nivel " + levels[i - 1]?.toLowerCase() + ".";
+                });
+                setMessage("");
+                if (!limitForm.report(problems)) return;
                 try {
                   await api<number[]>("/deployments/storage/limits", {
                     method: "POST",
@@ -370,23 +290,28 @@ export function SystemDisk({ csrf }: { csrf: string }) {
                   setLimits(values);
                   setMessage("Umbrales guardados.");
                 } catch {
-                  setMessage("No se pudieron guardar los avisos en el servidor.");
+                  setMessage(
+                    "No se pudieron guardar los avisos. Revisa la conexión y vuelve a intentarlo.",
+                  );
                 }
               }}
             >
-              {["Atención", "Alta", "Crítica"].map((label, i) => (
+              {levels.map((label, i) => (
                 <label key={label}>
                   {label} (%)
                   <input
                     type="number"
+                    inputMode="numeric"
                     min={1}
                     max={100}
-                    required
+                    {...limitForm.field("limit" + i)}
                     value={values[i] || ""}
-                    onChange={(e) =>
-                      setValues(values.map((v, n) => (n === i ? Number(e.target.value) : v)))
-                    }
+                    onChange={(e) => {
+                      limitForm.clear("limit" + i);
+                      setValues(values.map((v, n) => (n === i ? Number(e.target.value) : v)));
+                    }}
                   />
+                  <FieldMessage name={"limit" + i} errors={limitForm.errors} />
                 </label>
               ))}
               <button className="primary" type="submit">

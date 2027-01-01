@@ -96,6 +96,8 @@ export function runnerProxy(
                       "/recovery/attach",
                       "/recovery/inspect",
                       "/imports/disks",
+                      "/imports/browse",
+                      "/storage/policy",
                     ].includes(req.path)
                   ? 26000
                   : 5000,
@@ -169,6 +171,15 @@ export function runnerProxy(
         );
       if (req.path === "/storage/inventory")
         record(database, "Consulta de almacenamiento · " + status, response.locals.session.username);
+      if (req.path === "/storage/policy" && req.method === "POST")
+        record(
+          database,
+          "Política de retención · " +
+            (req.body?.auto === true ? "automática" : "manual") +
+            " · " +
+            status,
+          response.locals.session.username,
+        );
       if (req.method === "POST" && status === 202) {
         record(database, "Operación de despliegue aceptada", response.locals.session.username);
       }

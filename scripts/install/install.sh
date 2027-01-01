@@ -55,8 +55,13 @@ fi
 for item in "$bundle" "$node" "$certificate" "$key"; do [[ -f "$item" ]] || fail "Archivo ausente ($item)"; done
 [[ $("$node" -p 'process.versions.node.split(".")[0]') == 24 ]] || fail 'Usa Node 24 compatible y verificado.'
 "$node" --input-type=module -e 'import {DatabaseSync} from "node:sqlite"; new DatabaseSync(":memory:").prepare("SELECT 1").get()'
-exec 9>/run/lock/private-server-install.lock
-flock 9
+if [[ ${PRIVATE_SERVER_INSTALL_LOCK_HELD:-} == 1 ]]; then
+    # The updater already holds the lock for the whole update; confirm it is really taken.
+    ! flock --nonblock /run/lock/private-server-install.lock true || fail 'El bloqueo de instalación no está retenido.'
+else
+    exec 9>/run/lock/private-server-install.lock
+    flock 9
+fi
 
 root=/srv/private-server
 if ! command -v docker >/dev/null || ! docker compose version >/dev/null 2>&1; then

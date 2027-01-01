@@ -123,6 +123,8 @@ export type Operation = {
   result?: "succeeded" | "failed" | "recovered" | "recovery-failed" | "interrupted";
   error?: string;
   recovery?: { state: "done" | "failed"; detail: string; databaseRestored: boolean };
+  /** Secondary housekeeping that failed after a successful update; the update stays valid. */
+  cleanupWarning?: string;
   log: string[];
 };
 export type UpdaterStatus = {
@@ -257,6 +259,30 @@ export function summarizeComparison(
         date: item.commit.author?.date ?? "",
       })),
   };
+}
+
+/**
+ * Reply of the executor's `/operations/active`. Only a well-formed 200 answer counts as
+ * confirmed state; anything else blocks the update instead of meaning "nothing running".
+ */
+export function executorBlockers(status: number, raw: string) {
+  let body: unknown = null;
+  try {
+    body = JSON.parse(raw);
+  } catch {
+    // Reported below as an unconfirmed state.
+  }
+  const parsed =
+    status === 200
+      ? z.object({ operations: z.array(z.string().max(200)).max(100) }).safeParse(body)
+      : undefined;
+  if (!parsed?.success)
+    throw Error(
+      "El ejecutor no confirmó sus operaciones en curso (respuesta " +
+        status +
+        "). La actualización se bloquea por seguridad; vuelve a intentarlo en unos minutos.",
+    );
+  return parsed.data.operations;
 }
 
 export function parseInstallSettings(raw: string) {

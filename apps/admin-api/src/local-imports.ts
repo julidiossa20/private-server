@@ -1,4 +1,4 @@
-import { lstat, opendir, readdir, readFile, realpath, statfs } from "node:fs/promises";
+import { lstat, opendir, readdir, readFile, realpath, stat, statfs } from "node:fs/promises";
 import { posix } from "node:path";
 import { z } from "zod";
 
@@ -254,6 +254,105 @@ export async function attachLocalImports(
 export const photosMedia = /\.(?:jpe?g|png|mp4)$/i;
 export const photosEntryLimit = 2 * 1024 ** 3;
 
+/** Formats and per-file limit of the Documents local import (TXT and CSV stop at 8 MiB there). */
+export const documentsMedia = /\.(?:pdf|jpe?g|png|docx|xlsx|pptx|odt|ods|odp|txt|csv)$/i;
+export const documentsEntryLimit = 50 * 1024 ** 2;
+
+export type ImportTarget = "photos" | "documents";
+export type ImportProfile = { pattern: RegExp; entryLimit: number; video: RegExp };
+/** What each application ingests through its own official local import. */
+export const importProfiles: Record<ImportTarget, ImportProfile> = {
+  photos: { pattern: photosMedia, entryLimit: photosEntryLimit, video: /\.mp4$/i },
+  documents: { pattern: documentsMedia, entryLimit: documentsEntryLimit, video: /^$/ },
+};
+export const importTarget = z.enum(["photos", "documents"]);
+
+/** Path inside a mounted disk: relative, without empty, "." or ".." parts. */
+export const diskPath = z
+  .string()
+  .max(1024)
+  .refine(
+    (value) =>
+      value === "" ||
+      (!value.startsWith("/") &&
+        !value.includes("\0") &&
+        value.split("/").every((part) => part && part !== "." && part !== "..")),
+  );
+
+const hidden = (name: string) => name.startsWith(".") || name === "System Volume Information";
+
+/** Resolves a relative path inside the disk, refusing links and other file systems. */
+export async function resolveInside(root: string, relative: string) {
+  const top = await lstat(root);
+  if (!top.isDirectory() || top.isSymbolicLink()) throw Error("El disco no está montado.");
+  let current = root;
+  let info = top;
+  for (const part of relative ? relative.split("/") : []) {
+    current = posix.join(current, part);
+    info = await lstat(current);
+    if (info.isSymbolicLink() || info.dev !== top.dev || hidden(part)) throw Error("Ruta no permitida.");
+  }
+  return { path: current, info, device: top.dev };
+}
+
+export type BrowseEntry = { name: string; kind: "folder" | "file"; bytes?: number; supported?: boolean };
+
+/** One folder level of a mounted disk, read-only and bounded. */
+export async function browseVolume(
+  root: string,
+  relative: string,
+  profile: ImportProfile | undefined,
+  limit = 500,
+) {
+  const { path, info, device } = await resolveInside(root, relative);
+  if (!info.isDirectory()) throw Error("No es una carpeta.");
+  const entries: BrowseEntry[] = [];
+  let truncated = false;
+  for await (const item of await opendir(path)) {
+    if (hidden(item.name)) continue;
+    if (entries.length >= limit) {
+      truncated = true;
+      break;
+    }
+    const child = await lstat(posix.join(path, item.name)).catch(() => undefined);
+    if (!child || child.isSymbolicLink() || child.dev !== device) continue;
+    if (child.isDirectory()) entries.push({ name: item.name, kind: "folder" });
+    else if (child.isFile())
+      entries.push({
+        name: item.name,
+        kind: "file",
+        bytes: child.size,
+        supported: profile ? profile.pattern.test(item.name) && child.size <= profile.entryLimit : false,
+      });
+  }
+  entries.sort((a, b) =>
+    a.kind === b.kind ? a.name.localeCompare(b.name, "es") : a.kind === "folder" ? -1 : 1,
+  );
+  return { path: relative, entries, truncated };
+}
+
+/**
+ * Files currently open on a device by any process, whatever its mount namespace (Photos reads
+ * the disk from its container). Returns null when the process table cannot be read.
+ */
+export async function openFilesOn(device: number, proc = "/proc", budget = 50_000) {
+  let readable = 0;
+  let count = 0;
+  for (const pid of await readdir(proc).catch(() => [] as string[])) {
+    if (!/^\d+$/.test(pid)) continue;
+    const folder = posix.join(proc, pid, "fd");
+    const handles = await readdir(folder).catch(() => undefined);
+    if (!handles) continue;
+    readable++;
+    for (const handle of handles) {
+      if (--budget < 0) return null;
+      const info = await stat(posix.join(folder, handle)).catch(() => undefined);
+      if (info?.dev === device) count++;
+    }
+  }
+  return readable > 1 ? count : null;
+}
+
 export type FolderSummary = { name: string; files: number; media: number; bytes: number };
 export type VolumeInspection = {
   total: number;
@@ -264,18 +363,24 @@ export type VolumeInspection = {
   unsupported: number;
   skipped: number;
   complete: boolean;
+  /** Files that the destination will reject, counted by extension. */
+  rejected?: Record<string, number>;
+  selection?: string[];
 };
 
 /**
  * Read-only, bounded walk of a mounted import disk. It never follows symbolic links
  * nor crosses into other file systems, and stops after a file count or time budget.
+ * With a selection only those folders or files are counted.
  */
 export async function inspectVolume(
   root: string,
   limits = { entries: 200_000, milliseconds: 60_000, folders: 64 },
+  options: { paths?: string[]; profile?: ImportProfile } = {},
 ): Promise<VolumeInspection> {
   const top = await lstat(root);
   if (!top.isDirectory() || top.isSymbolicLink()) throw Error("El disco no está montado.");
+  const profile = options.profile ?? importProfiles.photos;
   const space = await statfs(root);
   const result: VolumeInspection = {
     total: space.blocks * space.bsize,
@@ -286,20 +391,31 @@ export async function inspectVolume(
     unsupported: 0,
     skipped: 0,
     complete: true,
+    rejected: {},
+    selection: options.paths,
+  };
+  const reject = (name: string) => {
+    const extension = /\.([\w-]{1,12})$/.exec(name)?.[1]?.toLowerCase() ?? "sin extensión";
+    const rejected = result.rejected ?? {};
+    if (rejected[extension] !== undefined || Object.keys(rejected).length < 40)
+      rejected[extension] = (rejected[extension] ?? 0) + 1;
   };
   const deadline = Date.now() + limits.milliseconds;
   let budget = limits.entries;
   const rootFiles: FolderSummary = { name: ".", files: 0, media: 0, bytes: 0 };
   const count = async (path: string, name: string, folder: FolderSummary) => {
     folder.files++;
-    if (!photosMedia.test(name)) return void result.unsupported++;
+    if (!profile.pattern.test(name)) {
+      reject(name);
+      return void result.unsupported++;
+    }
     const info = await lstat(path).catch(() => undefined);
     if (!info) return void result.skipped++;
-    if (info.size > photosEntryLimit) return void result.oversized++;
+    if (info.size > profile.entryLimit) return void result.oversized++;
     folder.media++;
     folder.bytes += info.size;
     result.media.bytes += info.size;
-    if (/\.mp4$/i.test(name)) result.media.videos++;
+    if (profile.video.test(name)) result.media.videos++;
     else result.media.photos++;
   };
   const walk = async (directory: string, depth: number, folder?: FolderSummary) => {
@@ -329,7 +445,21 @@ export async function inspectVolume(
       } else if (item.isFile()) await count(path, item.name, folder ?? rootFiles);
     }
   };
-  await walk(root, 0);
+  if (options.paths?.length) {
+    for (const relative of options.paths) {
+      const found = await resolveInside(root, relative).catch(() => undefined);
+      if (!found) {
+        result.skipped++;
+        continue;
+      }
+      const name = relative.split("/").pop() ?? relative;
+      const target = { name: relative, files: 0, media: 0, bytes: 0 };
+      if (result.folders.length < limits.folders) result.folders.push(target);
+      if (found.info.isDirectory()) await walk(found.path, 0, target);
+      else if (found.info.isFile()) await count(found.path, name, target);
+      if (!result.complete) break;
+    }
+  } else await walk(root, 0);
   result.folders.sort((a, b) => a.name.localeCompare(b.name));
   if (rootFiles.files) result.folders.unshift(rootFiles);
   return result;

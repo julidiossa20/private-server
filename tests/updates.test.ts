@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, expect, test } from "vitest";
 import {
   checkManifest,
+  executorBlockers,
   isRunning,
   parseInstallSettings,
   selectReleaseAssets,
@@ -127,4 +128,14 @@ test("la vista general marca como interrumpida una operación cuyo proceso ya no
   expect(overview.running).toBe(false);
   expect(overview.status).toMatchObject({ state: "idle", interrupted: true });
   expect(overview.history).toEqual([]);
+});
+
+test("executor state blocks updates unless it is confirmed", () => {
+  expect(executorBlockers(200, JSON.stringify({ operations: [] }))).toEqual([]);
+  expect(executorBlockers(200, JSON.stringify({ operations: ["Despliegue · fotos"] }))).toEqual([
+    "Despliegue · fotos",
+  ]);
+  expect(() => executorBlockers(503, JSON.stringify({ operations: [] }))).toThrow(/bloquea/);
+  expect(() => executorBlockers(200, "no es json")).toThrow(/bloquea/);
+  expect(() => executorBlockers(200, JSON.stringify({ operations: "todo" }))).toThrow(/bloquea/);
 });
