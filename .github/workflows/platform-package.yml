@@ -1,0 +1,59 @@
+name: Paquete Linux de Private Server
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: platform-package-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - run: npm run typecheck
+      - run: npm test
+      - name: Construir el paquete y su manifiesto
+        env:
+          RELEASE_REPOSITORY: ${{ github.repository }}
+          RELEASE_BRANCH: ${{ github.ref_name }}
+          RELEASE_COMMIT: ${{ github.sha }}
+          RELEASE_SOURCE: ci
+        run: bash scripts/install/build-bundle.sh release
+      - name: Atestación de procedencia
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: release/private-server-${{ github.sha }}.tar.gz
+      - name: Publicar la versión build-<commit>
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="build-${GITHUB_SHA}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "La publicación $tag ya existe."
+            exit 0
+          fi
+          gh release create "$tag" \
+            "release/private-server-${GITHUB_SHA}.tar.gz" \
+            "release/private-server-${GITHUB_SHA}.tar.gz.sha256" \
+            release/release-manifest.json \
+            --target "$GITHUB_SHA" \
+            --title "Private Server ${GITHUB_REF_NAME} · ${GITHUB_SHA::12}" \
+            --notes "Paquete Linux generado por CI para ${GITHUB_REF_NAME} en ${GITHUB_SHA}. Instálalo desde Configuración → Actualizaciones del sistema." \
+            --latest=false

@@ -1,4 +1,4 @@
-import { lstat, readdir, readFile, realpath } from "node:fs/promises";
+import { lstat, opendir, readdir, readFile, realpath, statfs } from "node:fs/promises";
 import { posix } from "node:path";
 import { z } from "zod";
 
@@ -248,4 +248,89 @@ export async function attachLocalImports(
   environment[request.key] = request.target;
   service.environment = environment;
   return true;
+}
+
+/** Formats that the Photos importer accepts from a mounted disk, and its per-file limit. */
+export const photosMedia = /\.(?:jpe?g|png|mp4)$/i;
+export const photosEntryLimit = 2 * 1024 ** 3;
+
+export type FolderSummary = { name: string; files: number; media: number; bytes: number };
+export type VolumeInspection = {
+  total: number;
+  free: number;
+  folders: FolderSummary[];
+  media: { photos: number; videos: number; bytes: number };
+  oversized: number;
+  unsupported: number;
+  skipped: number;
+  complete: boolean;
+};
+
+/**
+ * Read-only, bounded walk of a mounted import disk. It never follows symbolic links
+ * nor crosses into other file systems, and stops after a file count or time budget.
+ */
+export async function inspectVolume(
+  root: string,
+  limits = { entries: 200_000, milliseconds: 60_000, folders: 64 },
+): Promise<VolumeInspection> {
+  const top = await lstat(root);
+  if (!top.isDirectory() || top.isSymbolicLink()) throw Error("El disco no está montado.");
+  const space = await statfs(root);
+  const result: VolumeInspection = {
+    total: space.blocks * space.bsize,
+    free: space.bavail * space.bsize,
+    folders: [],
+    media: { photos: 0, videos: 0, bytes: 0 },
+    oversized: 0,
+    unsupported: 0,
+    skipped: 0,
+    complete: true,
+  };
+  const deadline = Date.now() + limits.milliseconds;
+  let budget = limits.entries;
+  const rootFiles: FolderSummary = { name: ".", files: 0, media: 0, bytes: 0 };
+  const count = async (path: string, name: string, folder: FolderSummary) => {
+    folder.files++;
+    if (!photosMedia.test(name)) return void result.unsupported++;
+    const info = await lstat(path).catch(() => undefined);
+    if (!info) return void result.skipped++;
+    if (info.size > photosEntryLimit) return void result.oversized++;
+    folder.media++;
+    folder.bytes += info.size;
+    result.media.bytes += info.size;
+    if (/\.mp4$/i.test(name)) result.media.videos++;
+    else result.media.photos++;
+  };
+  const walk = async (directory: string, depth: number, folder?: FolderSummary) => {
+    let handle: Awaited<ReturnType<typeof opendir>>;
+    try {
+      handle = await opendir(directory);
+    } catch {
+      return void result.skipped++;
+    }
+    for await (const item of handle) {
+      if (--budget < 0 || Date.now() > deadline) {
+        result.complete = false;
+        return;
+      }
+      if (item.name.startsWith(".") || item.name === "System Volume Information") continue;
+      const path = posix.join(directory, item.name);
+      if (item.isDirectory()) {
+        const info = await lstat(path).catch(() => undefined);
+        if (!info || info.dev !== top.dev || depth > 32) {
+          result.skipped++;
+          continue;
+        }
+        const target = folder ?? { name: item.name, files: 0, media: 0, bytes: 0 };
+        if (!folder && result.folders.length < limits.folders) result.folders.push(target);
+        await walk(path, depth + 1, target);
+        if (!result.complete) return;
+      } else if (item.isFile()) await count(path, item.name, folder ?? rootFiles);
+    }
+  };
+  await walk(root, 0);
+  result.folders.sort((a, b) => a.name.localeCompare(b.name));
+  if (rootFiles.files) result.folders.unshift(rootFiles);
+  return result;
 }

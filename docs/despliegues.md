@@ -1,10 +1,10 @@
-﻿# Desplegar desde un repositorio
+# Desplegar desde un repositorio
 
 **Pegar URL → Completar configuración → Seleccionar almacenamiento → Desplegar.**
 
 ## Repositorio
 
-En **Despliegues → Nuevo despliegue** pega una URL HTTPS pública de GitHub, incluida una URL con `/tree/develop`. Pulsa **Analizar proyecto**. Para una rama distinta usa Configuración avanzada. Comprueba el archivo recomendado, la revisión y las alternativas antes de seguir. Las definiciones se inspeccionan por separado. Un override puede depender de una base. Revisa los bloqueos cuando haya más de una definición. Las revisiones caducan a los diez minutos. Una rama que haya avanzado requiere un nuevo análisis.
+En **Despliegues → Nuevo despliegue** pega una URL HTTPS pública de GitHub, incluida una URL con `/tree/develop`. Pulsa **Analizar proyecto**. Para una rama distinta usa **Opciones avanzadas · rama o archivo Compose**. Comprueba el archivo recomendado, la revisión y las alternativas antes de seguir. Las definiciones se inspeccionan por separado. Un override puede depender de una base. Revisa los bloqueos cuando haya más de una definición. Las revisiones caducan a los diez minutos. Una rama que haya avanzado requiere un nuevo análisis.
 
 El panel lee el árbol de la revisión y el contenido del Compose elegido. Localiza documentación, Dockerfiles y ejemplos. La lectura de archivos complementarios está acotada y solo extrae nombres de variables. No ejecuta comandos de la documentación, no descarga secretos desde un archivo de entorno real y no compila durante el análisis. La API solo consulta github.com a través de la API de GitHub. El acceso a repositorios privados sigue pendiente.
 
@@ -58,6 +58,8 @@ En **Almacenamiento → Importaciones locales** el panel lista los sistemas de a
 
 **Montar para importar** arranca `private-server-import-mount@<uuid>.service`, que vuelve a clasificar el disco, comprueba `/dev/disk/by-uuid`, monta con `ro,nosuid,nodev,noexec` (más `noload` en ext3/ext4 y propietario root con `fmask=0133` en FAT/exFAT/NTFS) y verifica `ro`. **Desmontar y retirar** usa `umount` sin modo diferido: si un proceso mantiene abierto el disco, responde «El disco está en uso» y no lo retira. Ambas acciones quedan en la auditoría. Desmonta siempre antes de desconectar el disco y no lo hagas con una importación en curso.
 
+Con el disco montado, **Analizar contenido** recorre el disco en solo lectura, sin seguir enlaces ni entrar en otros sistemas de archivos, y muestra capacidad, espacio libre, carpetas de primer nivel, fotos y vídeos compatibles con Photos (JPG, PNG y MP4 de hasta 2 GiB), su tamaño y lo que se omitirá. El recorrido se detiene tras 200 000 entradas o 60 segundos y lo indica. La importación la hace Photos con su proceso oficial («Importar desde el servidor o un disco conectado»): copia archivo a archivo a su biblioteca en TerraMaster, muestra el avance, omite lo no compatible, registra errores, permite reintentar o cancelar y guarda el historial. La biblioteca de destino es la de la cuenta con la que se entra en Photos. Documents todavía no ofrece importación desde un disco del servidor, por eso el panel lo muestra como no disponible.
+
 ## Revisión y operación
 
 Comprueba SHA, proyecto, servicios, rutas y advertencias. Confirma la operación y pulsa **Desplegar**. El ejecutor procesa la operación después de aceptar la solicitud y el panel actualiza la lista. Revisa el estado antes de reintentar. El registro incluye versión, fecha, fuentes y hasta 25 resultados de operación sin valores de entorno. La red de prueba es interna. No se asigna un dominio automáticamente ni se habilita un puerto entrante para estos servicios.
@@ -88,9 +90,13 @@ El ejecutor verifica el montaje y analiza la revisión candidata antes de detene
 
 En Despliegues, elige Papelera de despliegues. Selecciona el proyecto y pulsa Restaurar para iniciar una instalación nativa con el disco conectado. En proyectos por imagen comprueba antes que las referencias originales siguen aprobadas y disponibles localmente. Comprueba la publicación HTTPS. Eliminar del panel archiva la configuración en el servidor y conserva los datos externos. No garantiza liberar espacio.
 
+**Eliminar definitivamente…** (menú **Más** de un proyecto retirado y sin contenedores) calcula antes qué se borra: imágenes Docker exclusivas del proyecto, revisiones de código que ningún otro despliegue usa y su configuración interna. También muestra qué se conserva: datos de TerraMaster, puntos de recuperación de PostgreSQL, volúmenes, certificados e imágenes o revisiones compartidas (en uso por un contenedor, con etiquetas de otro proyecto o referenciadas por otro despliegue). Indica el espacio que se libera. Para confirmar hay que escribir el nombre del proyecto. Si el inventario cambia entre la vista previa y la confirmación, la eliminación se rechaza. Las imágenes se retiran sin forzar, así que Docker se niega si algo empezó a usarlas. Nunca se ejecutan limpiezas globales de Docker ni se borran datos de TerraMaster.
+
 ### Revisar el espacio interno
 
 En Almacenamiento del sistema, pulsa Actualizar. Consulta el dispositivo de Docker antes de sumar sus cifras. En Descargas internas de revisiones selecciona los paquetes comprimidos, revisa el tamaño y confirma. Si otra operación cambió el inventario, actualízalo y selecciona de nuevo. El cambio de espacio disponible se mide en el sistema de archivos y puede incluir escrituras simultáneas. Las nuevas revisiones descartan el paquete tras extraer y validar el código. Los avisos de ocupación se guardan por navegador.
+
+**Residuos de proyectos retirados** aparece solo cuando hay restos con más de una hora: configuraciones archivadas por «Eliminar del panel» (`.removed-*`) y extracciones interrumpidas de revisiones (`stage-*`). Solo se consideran carpetas de root en el disco del sistema sin permisos de escritura para otros. Se liberan tras confirmar y la operación queda en la auditoría.
 
 El resumen superior reparte el espacio usado en cinco grupos: **Sistema y servicios** (Protegido), **Imágenes Docker** (Revisar), **Caché de compilación** (Limpiable), **Puntos de recuperación** (Revisar) y **Registros y temporales** (Revisar). «Sistema y servicios» es el resto del espacio usado que no pertenece a los demás grupos. En **Limpieza selectiva** marca la caché de compilación sin uso o las imágenes sin etiqueta ni contenedor, revisa el tamaño estimado y confirma. La limpieza no borra volúmenes, imágenes en uso ni puntos de recuperación, y se bloquea mientras hay un despliegue en curso. El panel registra cada limpieza en la auditoría.
 

@@ -66,6 +66,8 @@ Para usar el navegador, verifica la huella de la CA pública antes de decidir in
 
 ## Actualizar y recuperar
 
+Desde la versión que incluye el actualizador independiente, actualiza desde **Configuración → Actualizaciones del sistema**. El actualizador protege la base, conserva la revisión anterior y la recupera si la nueva no arranca. Consulta [Actualizaciones del sistema](actualizaciones.md), que describe también el paso único con sudo que lo instala. El procedimiento manual siguiente sigue siendo válido.
+
 Conserva una copia SQLite antes de cambiar de versión. Genera un artefacto nuevo, conserva la PKI y aplica el mismo instalador. Verifica los servicios y la sesión HTTPS. Revisa `journalctl -u private-server-api -u private-server-nginx -u private-server-executor` desde SSH. Una base existente que falta o cuyo esquema difiere deja la API en diagnóstico. Comprueba la raíz de estado antes de una restauración.
 
 ## Disco de proyectos

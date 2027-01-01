@@ -158,11 +158,11 @@
   white-space: nowrap;
 }
 .file-browser .folder-icon {
-  color: #e9b547;
-  fill: #e9b54738;
+  color: var(--warning);
+  fill: var(--warning-soft);
 }
 :root[data-theme="light"] .file-browser .folder-icon {
-  color: #b07207;
+  color: var(--warning);
 }
 .file-browser .locked-icon {
   color: var(--muted);
@@ -185,6 +185,22 @@
 .file-actions span {
   gap: 6px;
   margin-right: auto;
+}
+.file-inline {
+  display: contents;
+}
+.file-actions .file-more {
+  display: none;
+}
+.file-more > div > button {
+  gap: 8px;
+}
+.disk-center .file-actions details.row-menu summary::after {
+  content: none;
+}
+.file-more svg {
+  width: 16px;
+  height: 16px;
 }
 .file-scroll {
   overflow: auto;
@@ -312,6 +328,16 @@
   .file-actions span {
     font-size: 12px;
   }
+  .file-actions .file-inline {
+    display: none;
+  }
+  .file-actions .file-more {
+    display: block;
+  }
+  .file-tree button,
+  .file-rows .file-row {
+    min-height: var(--touch);
+  }
   .file-tiles {
     grid-template-columns: repeat(auto-fill, minmax(90px, 1fr));
   }
@@ -331,7 +357,7 @@
   padding: 6px;
 }
 .file-row .file-remove:hover {
-  color: #ed7669;
+  color: var(--error);
 }
 .file-tiles .file-row {
   padding-top: 27px;
@@ -442,10 +468,11 @@
 .bin-dialog {
   width: min(32rem, 94vw);
   max-height: 85dvh;
-  border: 1px solid currentColor;
-  border-radius: 1rem;
-  background: Canvas;
-  color: CanvasText;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg, 14px);
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: var(--shadow-md);
   overflow: auto;
   padding: 1.5rem;
   overflow-wrap: anywhere;

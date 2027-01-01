@@ -21,6 +21,8 @@ ProtectKernelTunables=yes
 ProtectControlGroups=yes
 RestrictSUIDSGID=yes
 ReadWritePaths=/srv/private-server/testing/state
+# Only the update request queue; the root updater validates every request.
+ReadWritePaths=-/var/lib/private-server-updater/requests
 MemoryMax=360M
 TasksMax=48
 

@@ -217,12 +217,14 @@ export function DiskCenter({
             <ArrowLeft />
           </button>
         )}
-        <div>
-          <h2>{overview ? "TerraMaster" : title}</h2>
-          <small>
-            {overview ? "Administra tus discos y protege tus datos" : "TerraMaster / Discos"}
-          </small>
-        </div>
+        {overview ? (
+          <p className="tm-lead">Administra tus discos y protege tus datos.</p>
+        ) : (
+          <div>
+            <h2>{title}</h2>
+            <small>TerraMaster / Discos</small>
+          </div>
+        )}
         {!overview && (
           <span className={mounted ? "tm-good" : "tm-tag"}>{mounted ? "Montado" : disk.state}</span>
         )}

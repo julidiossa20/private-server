@@ -6,7 +6,9 @@ import {
   HardDrive,
   Layers3,
   MemoryStick,
+  MoreVertical,
   Network,
+  RefreshCw,
   Server,
   Terminal,
   Thermometer,
@@ -22,16 +24,19 @@ export function formatSize(bytes: number | null | undefined) {
     : "Sin lectura";
 }
 
-export function Status({ children }: { children: string }) {
+type Tone = "healthy" | "warn" | "danger" | "info" | "muted-state";
+
+export function Status({ children, tone }: { children: string; tone?: Tone }) {
   return (
     <span
       className={
         "status " +
-        (children === "operativo"
-          ? "healthy"
-          : children === "detenido" || children === "degradado"
-            ? "warn"
-            : "muted-state")
+        (tone ??
+          (children === "operativo"
+            ? "healthy"
+            : children === "detenido" || children === "degradado"
+              ? "warn"
+              : "muted-state"))
       }
     >
       <span />
@@ -45,22 +50,53 @@ export function Card({
   label,
   value,
   detail,
+  meter,
 }: {
   icon: ReactNode;
   label: string;
   value: ReactNode;
   detail?: string;
+  /** Used percentage (0-100) drawn as a bar under the value. */
+  meter?: number | null;
 }) {
+  const level = typeof meter === "number" ? Math.min(100, Math.max(0, meter)) : undefined;
   return (
-    <article className="metric-card">
+    <article className={"metric-card" + (level === undefined ? "" : " with-meter")}>
       <div className="tile-icon">{icon}</div>
       <div>
         <h3>{label}</h3>
         <div className="metric-value">{value}</div>
+        {level !== undefined && (
+          <div
+            className={"progress-bar" + (level >= 90 ? " danger" : level >= 75 ? " warn" : "")}
+            aria-hidden="true"
+          >
+            <span style={{ width: level + "%" }} />
+          </div>
+        )}
         {detail && <small>{detail}</small>}
       </div>
     </article>
   );
+}
+
+const appStates: Record<string, [string, Tone]> = {
+  running: ["Activo", "healthy"],
+  stopped: ["Detenida", "muted-state"],
+  installing: ["En curso", "info"],
+  failed: ["Fallida", "danger"],
+  degraded: ["Degradada", "warn"],
+};
+type DashboardApp = { name: string; status: string; applicationUrl?: string | null };
+type UpdateSummary = {
+  installed: { commit: string } | null;
+  status: { available?: { packageReady: boolean; commit?: string; totalChanges: number } } | null;
+};
+
+function percent(used: number | null | undefined, total: number | null | undefined) {
+  return typeof used === "number" && typeof total === "number" && total > 0
+    ? (used * 100) / total
+    : null;
 }
 
 export function Empty({ title, children }: { title: string; children: ReactNode }) {
@@ -73,18 +109,30 @@ export function Empty({ title, children }: { title: string; children: ReactNode 
   );
 }
 
-export function Dashboard({ host, error }: { host?: Host; error?: string }) {
+export function Dashboard({
+  host,
+  error,
+  onNavigate,
+}: {
+  host?: Host;
+  error?: string;
+  onNavigate: (section: "aplicaciones" | "configuracion") => void;
+}) {
   const [disk, setDisk] = useState("Consultando");
-  const [apps, setApps] = useState<{ name: string; status: string }[]>();
+  const [apps, setApps] = useState<DashboardApp[]>();
+  const [update, setUpdate] = useState<UpdateSummary>();
   useEffect(() => {
     const controller = new AbortController();
     const signal = controller.signal;
     void api<{ state: string }>("/storage", { signal })
       .then((d) => setDisk(d.state))
       .catch(() => setDisk("Sin lectura"));
-    void api<{ name: string; status: string }[]>("/deployments", { signal })
+    void api<DashboardApp[]>("/deployments", { signal })
       .then((items) => setApps(items.filter((i) => i.status !== "retired")))
       .catch(() => setApps(undefined));
+    void api<UpdateSummary>("/system/updates", { signal })
+      .then(setUpdate)
+      .catch(() => setUpdate(undefined));
     return () => controller.abort();
   }, [host?.uptime]);
   if (!host)
@@ -96,12 +144,31 @@ export function Dashboard({ host, error }: { host?: Host; error?: string }) {
   const hottest = host.temperatures.length
     ? Math.max(...host.temperatures.map((zone) => zone.celsius))
     : null;
+  const available = update?.status?.available;
+  const updateReady =
+    available?.packageReady && available.commit && available.commit !== update?.installed?.commit;
   return (
     <>
       {error && (
         <p className="error" role="alert">
           {error} Se muestran las últimas lecturas.
         </p>
+      )}
+      {updateReady && (
+        <div className="update-notice" role="status">
+          <RefreshCw size={20} />
+          <div>
+            <b>Nueva actualización de Private Server disponible</b>
+            <small>
+              {available.totalChanges === 1
+                ? "1 cambio listo para instalar."
+                : `${available.totalChanges} cambios listos para instalar.`}
+            </small>
+          </div>
+          <button type="button" className="secondary" onClick={() => onNavigate("configuracion")}>
+            Ver actualización
+          </button>
+        </div>
       )}
       <div className="overview">
         <article className="host-card">
@@ -153,18 +220,25 @@ export function Dashboard({ host, error }: { host?: Host; error?: string }) {
           icon={<Cpu />}
           label="CPU"
           value={host.cpuUsage === null ? "Calculando…" : `${host.cpuUsage} %`}
+          meter={host.cpuUsage}
           detail={`${host.cores} núcleos lógicos`}
         />
         <Card
           icon={<MemoryStick />}
           label="RAM disponible"
           value={formatSize(host.memory.available)}
+          meter={
+            host.memory.available === null
+              ? null
+              : percent(host.memory.total - host.memory.available, host.memory.total)
+          }
           detail={`Total ${formatSize(host.memory.total)}`}
         />
         <Card
           icon={<HardDrive />}
           label="Disco del sistema libre"
           value={formatSize(host.disk?.free)}
+          meter={host.disk ? percent(host.disk.total - host.disk.free, host.disk.total) : null}
           detail={`Total ${formatSize(host.disk?.total)}`}
         />
         <Card
@@ -182,29 +256,39 @@ export function Dashboard({ host, error }: { host?: Host; error?: string }) {
         <Card icon={<Database />} label="TerraMaster" value={<Status>{disk}</Status>} />
       </div>
       <h2 className="section-title">Aplicaciones</h2>
-      <div className="card-grid">
-        {apps?.map((a) => (
-          <Card
-            key={a.name}
-            icon={<Layers3 />}
-            label={a.name}
-            value={
-              <Status>
-                {(
-                  {
-                    running: "En marcha",
-                    stopped: "Detenida",
-                    installing: "En curso",
-                    failed: "Fallida",
-                    degraded: "Degradada",
-                  } as Record<string, string>
-                )[a.status] ?? "Revisar"}
-              </Status>
-            }
-          />
-        ))}
-        {!apps?.length && <p>{apps ? "Sin aplicaciones activas" : "Sin datos del ejecutor"}</p>}
-      </div>
+      {apps?.length ? (
+        <ul className="app-list">
+          {apps.map((item) => {
+            const [label, tone] = appStates[item.status] ?? ["Revisar", "warn"];
+            return (
+              <li key={item.name}>
+                <span className="tile-icon">
+                  <Layers3 />
+                </span>
+                <b>{item.name}</b>
+                <Status tone={tone}>{label}</Status>
+                <details className="row-menu">
+                  <summary aria-label={"Acciones de " + item.name}>
+                    <MoreVertical size={18} />
+                  </summary>
+                  <div role="menu">
+                    <button type="button" role="menuitem" onClick={() => onNavigate("aplicaciones")}>
+                      Ver en Aplicaciones
+                    </button>
+                    {item.applicationUrl && (
+                      <a role="menuitem" href={item.applicationUrl} target="_blank" rel="noreferrer">
+                        Abrir aplicación
+                      </a>
+                    )}
+                  </div>
+                </details>
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+        <p className="loading">{apps ? "Sin aplicaciones activas." : "Sin datos del ejecutor."}</p>
+      )}
     </>
   );
 }

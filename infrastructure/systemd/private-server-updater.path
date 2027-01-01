@@ -1,0 +1,9 @@
+[Unit]
+Description=Private Server update requests from the administrative panel
+
+[Path]
+DirectoryNotEmpty=/var/lib/private-server-updater/requests
+Unit=private-server-updater.service
+
+[Install]
+WantedBy=paths.target

@@ -28,6 +28,11 @@
 .tm header.tm-title button:last-child {
   margin-left: auto;
 }
+.tm .tm-title .tm-lead {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+}
 .tm :where(.tm-hero, .tm-drive, article, .disk-files > aside) {
   border-radius: 13px;
   border: 1px solid var(--border);
@@ -173,7 +178,7 @@
   background: var(--border);
 }
 .tm-meter progress::-webkit-progress-value {
-  background: linear-gradient(100deg, #16ae83, #64e3bb);
+  background: linear-gradient(100deg, var(--accent-strong), var(--accent));
   border-radius: 10px;
 }
 .tm .tm-meter b {

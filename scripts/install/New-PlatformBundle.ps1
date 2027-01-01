@@ -19,6 +19,20 @@ try {
     Copy-Item -LiteralPath 'apps/admin-api/dist' -Destination (Join-Path $stage 'api') -Recurse
     Copy-Item -LiteralPath 'apps/admin-web/dist' -Destination (Join-Path $stage 'web') -Recurse
     Copy-Item -LiteralPath 'infrastructure' -Destination (Join-Path $stage 'infrastructure') -Recurse
+    # The updater and future updates read the installed identity from release.json.
+    [IO.Directory]::CreateDirectory((Join-Path $stage 'scripts')) | Out-Null
+    Copy-Item -LiteralPath 'scripts/install/install.sh' -Destination (Join-Path $stage 'scripts/install.sh')
+    $commit = (& git.exe rev-parse HEAD).Trim()
+    $branch = (& git.exe rev-parse --abbrev-ref HEAD).Trim()
+    $release = [ordered]@{
+        repository = 'julidiossa20/private-server'
+        branch = $branch
+        commit = $commit
+        version = (Get-Content -Raw 'package.json' | ConvertFrom-Json).version
+        builtAt = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
+        source = 'manual'
+    }
+    [IO.File]::WriteAllText((Join-Path $stage 'release.json'), ($release | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
     $archive = Join-Path $output ('private-server-' + [guid]::NewGuid().ToString('N') + '.tar.gz')
     & tar.exe -czf $archive -C $stage .
     if ($LASTEXITCODE -ne 0) { throw 'Falló el empaquetado.' }

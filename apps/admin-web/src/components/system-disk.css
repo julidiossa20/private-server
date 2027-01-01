@@ -140,16 +140,43 @@
 }
 .restore-inspect .restore-report {
   padding: 1rem;
-  background: color-mix(in srgb, #97e9ba 9%, transparent);
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
   border-radius: 0.7rem;
   overflow-wrap: anywhere;
 }
 
 .project-tabs {
-  border: 0;
-  padding: 0;
-  margin: 0 0 1rem;
+  margin: 0;
   min-width: 0;
+}
+.page-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+.page-bar > .project-tabs {
+  margin-right: auto;
+}
+/* The recovery toggle sits in the bar; its open form takes a full row below. */
+.page-bar > .restore-inspect {
+  display: contents;
+}
+.page-bar > .restore-inspect > article {
+  order: 1;
+  flex-basis: 100%;
+  margin-block: 0;
+}
+@media (max-width: 560px) {
+  .page-bar > .project-tabs {
+    flex-basis: 100%;
+  }
+  .page-bar > button,
+  .page-bar > .restore-inspect > button {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
 }
 .restore-inspect > button {
   display: inline-flex;
@@ -181,7 +208,7 @@
 .system-disk .archive-item input {
   width: 1.15rem;
   height: 1.15rem;
-  accent-color: #246b53;
+  accent-color: var(--accent-strong);
   flex: none;
 }
 .system-disk .archive-item small {
@@ -220,7 +247,7 @@
   background: var(--muted);
 }
 .storage-overview .segment-1 {
-  background: #7ea6e0;
+  background: var(--info);
 }
 .storage-overview .segment-2 {
   background: var(--accent);
@@ -278,6 +305,18 @@
   background: color-mix(in srgb, var(--warning) 16%, transparent);
 }
 .storage-state.clean {
-  color: #7ea6e0;
-  background: color-mix(in srgb, #7ea6e0 16%, transparent);
+  color: var(--info);
+  background: color-mix(in srgb, var(--info) 16%, transparent);
+}
+.system-disk .residuals ul {
+  margin: 0 0 12px;
+  padding-left: 18px;
+  display: grid;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+.system-disk .residuals h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }

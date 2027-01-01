@@ -11,6 +11,7 @@
   LayoutGrid,
   List,
   LockKeyhole,
+  MoreVertical,
   PanelLeft,
   RefreshCw,
   Search,
@@ -767,21 +768,44 @@ export function DiskExplorer({
               <LockKeyhole />
               Lectura protegida
             </span>
-            <button
-              type="button"
-              disabled={mutating || busy}
-              title="Ir a la papelera del disco"
-              onClick={showTrash}
-            >
-              <Trash2 /> Papelera
-            </button>
-            <button type="button" disabled={busy} onClick={() => void scan(path, true)}>
-              {busy
-                ? "Leyendo…"
-                : data?.bytes !== undefined
-                  ? formatSize(data.bytes)
-                  : "Calcular tamaño"}
-            </button>
+            {[false, true].map((compact) => {
+              const buttons = (
+                <>
+                  <button
+                    type="button"
+                    disabled={mutating || busy}
+                    title="Ir a la papelera del disco"
+                    onClick={showTrash}
+                  >
+                    <Trash2 /> Papelera
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    title="Tamaño de la carpeta actual"
+                    onClick={() => void scan(path, true)}
+                  >
+                    {busy
+                      ? "Leyendo…"
+                      : data?.bytes !== undefined
+                        ? formatSize(data.bytes)
+                        : "Calcular tamaño"}
+                  </button>
+                </>
+              );
+              return compact ? (
+                <details className="row-menu file-more" key="menu">
+                  <summary aria-label="Más acciones" title="Más acciones">
+                    <MoreVertical size={18} />
+                  </summary>
+                  <div>{buttons}</div>
+                </details>
+              ) : (
+                <div className="file-inline" key="inline">
+                  {buttons}
+                </div>
+              );
+            })}
             <button
               type="button"
               title="Detalles"

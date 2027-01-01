@@ -571,7 +571,7 @@ export function GithubReview({
               </label>
               <>
                 <details>
-                  <summary>Elegir otra rama o archivo</summary>
+                  <summary>Opciones avanzadas · rama o archivo Compose</summary>
                   <label>
                     Rama o versión
                     <input
@@ -628,7 +628,7 @@ export function GithubReview({
                       aplicación.
                     </p>
                     <details>
-                      <summary>Ver detalles técnicos</summary>
+                      <summary>Opciones avanzadas · detalles técnicos</summary>
                       <dl>
                         <dt>Archivo aprobado</dt>
                         <dd>{inspection.file}</dd>
@@ -755,7 +755,9 @@ export function GithubReview({
                   {primaryFields.map(renderField)}
                   {optionalFields.length > 0 && (
                     <details className="compose-options">
-                      <summary>Configuración avanzada · {optionalFields.length} opciones</summary>
+                      <summary>
+                        Opciones avanzadas · {optionalFields.length} variables opcionales
+                      </summary>
                       {optionalFields.map(renderField)}
                     </details>
                   )}
@@ -953,7 +955,7 @@ export function GithubReview({
                     </p>
                   )}
                   <details>
-                    <summary>Configuración avanzada · Volúmenes</summary>
+                    <summary>Opciones avanzadas · volúmenes</summary>
                     {review?.volumes.map((v) => (
                       <p key={v.service + v.target}>
                         {v.service} · {v.source || "Anónimo"} → {v.target}
@@ -977,7 +979,10 @@ export function GithubReview({
                 <article>
                   <h3>Repositorio</h3>
                   <p>{inspection.repository}</p>
-                  <small>{inspection.file}</small>
+                  <details>
+                    <summary>Opciones avanzadas · archivo Compose</summary>
+                    <small>{inspection.file}</small>
+                  </details>
                 </article>
                 <article>
                   <h3>Acceso privado</h3>

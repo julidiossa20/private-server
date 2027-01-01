@@ -17,6 +17,7 @@ import { DeploymentLog, type EventLine } from "./DeploymentLog";
 import { GithubReview } from "./GithubReview";
 import { InventoryRow, Status } from "./Inventory";
 import { RecoveryPanel } from "./RecoveryPanel";
+import { RetiredPurge } from "./RetiredPurge";
 import { Variables } from "./Variables";
 
 type Deployment = {
@@ -166,6 +167,7 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
   }
 
   const [trash, setTrash] = useState(false);
+  const [purging, setPurging] = useState<string>();
   const visible = items?.filter((i) => (i.status === "retired") === trash);
   const current = visible?.find((i) => i.name === focus) ?? visible?.[0];
   const retiredCount = items?.filter((i) => i.status === "retired").length ?? 0;
@@ -196,59 +198,69 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
           {error}
         </p>
       )}
-      <fieldset className="ps-buttons project-tabs" aria-label="Estado de los despliegues">
-        {[false, true].map((value) => (
+      <div className="page-bar">
+        <fieldset className="segmented project-tabs" aria-label="Estado de los despliegues">
+          {[false, true].map((value) => (
+            <button
+              type="button"
+              key={String(value)}
+              aria-pressed={trash === value}
+              onClick={() => {
+                setTrash(value);
+                setFocus("");
+                setShowForm(false);
+                setSelectedLog(undefined);
+                setVariables(undefined);
+                setUpgrade(undefined);
+              }}
+            >
+              {value ? (
+                <>
+                  <Trash2 size={16} /> Papelera de despliegues ({retiredCount})
+                </>
+              ) : (
+                "Mis despliegues"
+              )}
+            </button>
+          ))}
+        </fieldset>
+        {allowCreate && items && !trash && (
+          <RecoveryPanel
+            csrf={csrf}
+            sites={items
+              .filter((entry) => entry.native && entry.status !== "retired")
+              .map((entry) => entry.name)}
+          />
+        )}
+        {allowCreate && items && !trash && (
           <button
+            className="primary"
             type="button"
-            className={trash === value ? "primary" : "secondary"}
-            key={String(value)}
-            aria-pressed={trash === value}
             onClick={() => {
-              setTrash(value);
-              setFocus("");
-              setShowForm(false);
-              setSelectedLog(undefined);
-              setVariables(undefined);
               setUpgrade(undefined);
+              setShowForm(!showForm);
             }}
           >
-            {value ? (
-              <>
-                <Trash2 size={16} /> Papelera de despliegues ({retiredCount})
-              </>
-            ) : (
-              "Mis despliegues"
-            )}
+            <Layers3 size={17} />
+            {showForm ? "Cerrar formulario" : "Nuevo despliegue"}
           </button>
-        ))}
-      </fieldset>
+        )}
+      </div>
       {trash && (
         <p>
           Al retirar un proyecto se conservan los datos. Selecciona una fila para revisar sus recursos y
           su historial. Eliminar del panel conserva los archivos externos y archiva la configuración
-          interna.
+          interna. Eliminar definitivamente muestra antes qué imágenes, revisiones y configuración
+          exclusivas se borran, qué se conserva por estar compartido y cuánto espacio se libera.
         </p>
       )}
-      {allowCreate && items && !trash && (
-        <RecoveryPanel
+      {purging && (
+        <RetiredPurge
           csrf={csrf}
-          sites={items
-            .filter((entry) => entry.native && entry.status !== "retired")
-            .map((entry) => entry.name)}
+          name={purging}
+          onClose={() => setPurging(undefined)}
+          onDone={() => void refresh()}
         />
-      )}
-      {allowCreate && items && !trash && (
-        <button
-          className="primary"
-          type="button"
-          onClick={() => {
-            setUpgrade(undefined);
-            setShowForm(!showForm);
-          }}
-        >
-          <Layers3 size={17} />
-          {showForm ? "Cerrar formulario" : "Nuevo despliegue"}
-        </button>
       )}
       {showForm && (
         <GithubReview
@@ -466,6 +478,17 @@ export function Deployments({ csrf, allowCreate }: { csrf: string; allowCreate: 
                           }}
                         >
                           <Trash2 size={16} /> Eliminar del panel
+                        </button>
+                      )}
+                      {allowCreate && item.status === "retired" && (
+                        <button
+                          type="button"
+                          className="secondary"
+                          disabled={busy}
+                          aria-label={"Eliminar definitivamente " + item.name}
+                          onClick={() => setPurging(item.name)}
+                        >
+                          <Trash2 size={16} /> Eliminar definitivamente…
                         </button>
                       )}
                       {allowCreate && !item.native && !trash && (

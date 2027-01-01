@@ -232,7 +232,7 @@ export function ComposeVariables({ name, csrf, running, refresh }: Props) {
               )}
               {extra.length > 0 && (
                 <details>
-                  <summary>Configuración avanzada · {extra.length}</summary>
+                  <summary>Opciones avanzadas · {extra.length} variables</summary>
                   {extra.map(render)}
                 </details>
               )}

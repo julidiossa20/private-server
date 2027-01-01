@@ -92,10 +92,10 @@
   color: var(--accent);
 }
 .ps-badge:is([data-state="waiting"], [data-state="degraded"], [data-state="installing"]) {
-  color: light-dark(#865305, #ffd675);
+  color: var(--warning);
 }
 .ps-badge[data-state="failed"] {
-  color: light-dark(#ac332e, #ff9687);
+  color: var(--error);
 }
 .ps-buttons {
   margin: 14px 0;

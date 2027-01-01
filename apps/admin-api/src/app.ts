@@ -19,6 +19,7 @@ import { registerRepositoryRoutes } from "./deployments/repository-routes.js";
 import { getMetrics } from "./metrics.js";
 import { createVault } from "./secrets.js";
 import { registeredStorage } from "./storage.js";
+import { registerUpdateRoutes } from "./updates/routes.js";
 import { registerVariableRoutes } from "./variables.js";
 
 const cookieOptions = { httpOnly: true, secure: true, sameSite: "strict", path: "/" } as const;
@@ -127,6 +128,7 @@ export function createApp(
   registerVariableRoutes(app, database, vault);
   registerPhotosPlans(app, database, origin, vault, dnsAddress);
   registerRepositoryRoutes(app, database, vault);
+  registerUpdateRoutes(app, database);
   app.get("/api/domains/dns/:host", async (req, res) => {
     const host = publishDomain.shape.host.safeParse(req.params.host);
     if (!host.success) return res.sendStatus(400);

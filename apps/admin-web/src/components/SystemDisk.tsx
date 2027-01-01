@@ -2,6 +2,7 @@ import { RefreshCw, ShieldCheck } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "../services/api";
 import { formatSize } from "./Dashboard";
+import { ResidualCleanup } from "./ResidualCleanup";
 import { StorageOverview } from "./StorageOverview";
 import "./system-disk.css";
 
@@ -342,6 +343,7 @@ export function SystemDisk({ csrf }: { csrf: string }) {
             )}
             <p role="status">{result}</p>
           </article>
+          <ResidualCleanup csrf={csrf} revision={revision} onDone={() => setRevision((n) => n + 1)} />
           <article>
             <h3>Avisos de ocupación</h3>
             <p>

@@ -496,25 +496,38 @@ export function Domains({ csrf }: { csrf: string }) {
                 Abrir aplicación ↗
               </a>
             </div>
-            <button
-              type="button"
-              disabled={pending}
-              onClick={() => {
-                setAssigning(true);
-                setEditing(record.host);
-                setProject(record.project);
-                setHost(record.host);
-                requestAnimationFrame(() => document.querySelector(".domains form")?.scrollIntoView());
-              }}
-            >
-              Editar
-            </button>
-            <button type="button" disabled={pending} onClick={() => void publish("renew", record)}>
-              Renovar
-            </button>
-            <button type="button" disabled={pending} onClick={() => void publish("remove", record)}>
-              Retirar dominio
-            </button>
+            <div className="route-actions">
+              <button
+                type="button"
+                className="secondary"
+                disabled={pending}
+                onClick={() => {
+                  setAssigning(true);
+                  setEditing(record.host);
+                  setProject(record.project);
+                  setHost(record.host);
+                  requestAnimationFrame(() => document.querySelector(".domains form")?.scrollIntoView());
+                }}
+              >
+                Editar
+              </button>
+              <button
+                type="button"
+                className="secondary"
+                disabled={pending}
+                onClick={() => void publish("renew", record)}
+              >
+                Renovar
+              </button>
+              <button
+                type="button"
+                className="danger"
+                disabled={pending}
+                onClick={() => void publish("remove", record)}
+              >
+                Retirar dominio
+              </button>
+            </div>
             <p>Renovación automática · Revisión diaria a partir de 30 días antes del vencimiento.</p>
           </article>
         ) : (

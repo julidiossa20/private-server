@@ -9,6 +9,8 @@ Preparación y operación de un servidor físico Debian 13 administrado por SSH 
 - [Arquitectura de la plataforma](docs/arquitectura.md)
 - [Instalación limpia y recuperación](docs/instalacion-plataforma.md)
 - [Uso y seguridad del panel](docs/administracion-plataforma.md)
+- [Actualizaciones del sistema desde el panel](docs/actualizaciones.md)
+- [Sistema de diseño del panel](docs/sistema-diseno.md)
 - [Progreso, decisiones y pruebas](docs/progreso.md)
 
 En Codex, la skill local `$private-server-ops` usa esta documentación para el diagnóstico y la recuperación.

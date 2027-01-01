@@ -17,13 +17,15 @@
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Backups } from "./components/Backups";
-import { Dashboard, Empty } from "./components/Dashboard";
+import { Dashboard, Empty, Status } from "./components/Dashboard";
 import { Deployments } from "./components/Deployments";
 import { Domains } from "./components/Domains";
 import { Login } from "./components/Login";
 import { ActivityView } from "./components/Sections";
 import { Storage } from "./components/Storage";
 import { SystemDisk } from "./components/SystemDisk";
+import { SystemUpdates } from "./components/SystemUpdates";
+import { requestedSection } from "./navigation";
 import { ApiError, api, type Host, type Session } from "./services/api";
 
 const sections = [
@@ -77,24 +79,50 @@ const sections = [
     icon: Activity,
     detail: "Últimos eventos administrativos registrados.",
   },
-  { id: "configuracion", title: "Configuración", icon: Settings, detail: "Preferencias de tu sesión." },
+  {
+    id: "configuracion",
+    title: "Configuración",
+    icon: Settings,
+    detail: "Actualizaciones del sistema y preferencias de tu sesión.",
+  },
 ] as const;
 
 type SectionId = (typeof sections)[number]["id"];
+const sectionIds = sections.map((item) => item.id);
+
+function sectionFromAddress() {
+  return requestedSection(window.location, sectionIds);
+}
 
 export function App() {
   const [session, setSession] = useState<Session | null>();
   const [sessionError, setSessionError] = useState("");
   const [host, setHost] = useState<Host>();
   const [hostError, setHostError] = useState("");
-  const [sectionId, setSectionId] = useState<SectionId>("inicio");
+  // The address keeps the requested section, so an internal link opened without a session
+  // survives the login form and is opened afterwards. Only known sections are accepted.
+  const [sectionId, setSectionId] = useState<SectionId>(() => sectionFromAddress() ?? "inicio");
   useEffect(() => {
-    function assign() {
-      setSectionId("dominios");
+    const requested = sectionFromAddress();
+    if (requested && window.location.pathname !== "/") history.replaceState(null, "", "/#" + requested);
+    function follow() {
+      setSectionId(sectionFromAddress() ?? "inicio");
     }
-    window.addEventListener("assign-domain", assign);
-    return () => window.removeEventListener("assign-domain", assign);
+    window.addEventListener("assign-domain", follow);
+    window.addEventListener("hashchange", follow);
+    window.addEventListener("popstate", follow);
+    return () => {
+      window.removeEventListener("assign-domain", follow);
+      window.removeEventListener("hashchange", follow);
+      window.removeEventListener("popstate", follow);
+    };
   }, []);
+  function navigate(id: SectionId) {
+    setSectionId(id);
+    setMenu(false);
+    if (sectionFromAddress() !== id || window.location.hash.includes("?"))
+      history.pushState(null, "", "#" + id);
+  }
   const [menu, setMenu] = useState(false);
   const [light, setLight] = useState(() => localStorage.getItem("ps-theme") === "light");
 
@@ -108,6 +136,15 @@ export function App() {
         else setSessionError(reason instanceof Error ? reason.message : "No se pudo conectar al panel.");
       });
     return () => controller.abort();
+  }, []);
+
+  useEffect(() => {
+    function expired() {
+      setHost(undefined);
+      setSession(null);
+    }
+    window.addEventListener("session-expired", expired);
+    return () => window.removeEventListener("session-expired", expired);
   }, []);
 
   useEffect(() => {
@@ -146,7 +183,15 @@ export function App() {
   if (session === undefined)
     return (
       <main className="login-page">
-        <p role={sessionError ? "alert" : "status"}>{sessionError || "Comprobando la sesión…"}</p>
+        {sessionError ? (
+          <p role="alert" className="error">
+            {sessionError}
+          </p>
+        ) : (
+          <p role="status" className="session-check">
+            Comprobando la sesión…
+          </p>
+        )}
       </main>
     );
   if (!session) return <Login onLogin={setSession} />;
@@ -156,6 +201,9 @@ export function App() {
     if (!session) return;
     try {
       await api("/logout", { method: "POST", headers: { "X-CSRF-Token": session.csrf } });
+      // A deliberate logout starts the next session at Inicio, unlike an expired session.
+      history.replaceState(null, "", "/");
+      setSectionId("inicio");
       setHost(undefined);
       setSession(null);
     } catch (reason) {
@@ -180,10 +228,7 @@ export function App() {
               key={item.id}
               className={item.id === sectionId ? "selected" : ""}
               aria-current={item.id === sectionId ? "page" : undefined}
-              onClick={() => {
-                setSectionId(item.id);
-                setMenu(false);
-              }}
+              onClick={() => navigate(item.id)}
             >
               <item.icon size={20} />
               {item.title}
@@ -238,7 +283,9 @@ export function App() {
             {sessionError}
           </p>
         )}
-        {sectionId === "inicio" && <Dashboard host={host} error={hostError || undefined} />}
+        {sectionId === "inicio" && (
+          <Dashboard host={host} error={hostError || undefined} onNavigate={navigate} />
+        )}
         {sectionId === "actividad" && <ActivityView />}
         {sectionId === "servicios" && (
           <div className="table-box">
@@ -253,7 +300,9 @@ export function App() {
                 {Object.entries(host?.services ?? {}).map(([name, value]) => (
                   <tr key={name}>
                     <td>{name}</td>
-                    <td>{value}</td>
+                    <td>
+                      <Status>{value}</Status>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -264,12 +313,20 @@ export function App() {
         {sectionId === "almacenamiento" && <Storage csrf={session.csrf} />}
         {sectionId === "dominios" && <Domains csrf={session.csrf} />}
         {sectionId === "configuracion" && (
-          <section className="settings">
-            <h2>Apariencia</h2>
-            <button className="primary" type="button" onClick={() => setLight(!light)}>
-              {light ? "Cambiar a modo oscuro" : "Cambiar a modo claro"}
-            </button>
-          </section>
+          <>
+            <div className="settings-group">
+              <h2>Actualizaciones del sistema</h2>
+              <SystemUpdates csrf={session.csrf} />
+            </div>
+            <div className="settings-group">
+              <h2>Apariencia</h2>
+              <section className="settings">
+                <button className="secondary" type="button" onClick={() => setLight(!light)}>
+                  {light ? "Cambiar a modo oscuro" : "Cambiar a modo claro"}
+                </button>
+              </section>
+            </div>
+          </>
         )}
         {sectionId === "aplicaciones" && <Deployments csrf={session.csrf} allowCreate={false} />}
         {sectionId === "despliegues" && <Deployments csrf={session.csrf} allowCreate={true} />}

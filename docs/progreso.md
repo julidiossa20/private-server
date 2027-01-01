@@ -319,3 +319,37 @@ Estado: implementada pendiente de validación en el servidor.
 - Rutas `GET /deployments/imports/disks` y `POST /deployments/imports/{mount|unmount}` con auditoría y tiempo de espera de 190 s en nginx. Sección **Almacenamiento → Importaciones locales**.
 - **Archivos:** `apps/admin-api/src/local-imports.ts`, `import-mount.ts`, `deployments/{compose-review,project,runner,proxy}.ts`, `infrastructure/systemd/private-server-import-*@.service`, `infrastructure/nginx/nginx.conf.template`, `scripts/install/install.sh`, `apps/admin-web/src/components/{LocalImports,Storage}.tsx`, `styles/storage.css`, `docs/despliegues.md`, `tests/local-imports.test.ts`.
 - Validación posterior: reinstalar para crear la carpeta y las unidades; montar y desmontar un USB exFAT, NTFS y ext4; comprobar que aparece en Photos sin reiniciar el contenedor (requiere `/` con propagación compartida); intentar desmontar con una importación activa; confirmar que el disco del sistema y TerraMaster no se ofrecen.
+
+## Actualizaciones del sistema desde el panel
+
+Estado: implementada pendiente de validación en el servidor.
+
+- Actualizador independiente (`private-server-updater.service` oneshot como root, activado por `private-server-updater.path` cuando la API deja una solicitud en `/var/lib/private-server-updater/requests`). Sin sudoers ni contraseñas.
+- Consulta solo el repositorio y la rama de `/etc/private-server/updater.json`. Descarga el paquete de la release `build-<commit>` publicada por CI, verifica SHA-256, tamaño, rutas y, opcionalmente, la atestación. Comprueba operaciones en curso y espacio, protege la base SQLite, nginx y las unidades, instala con `install.sh`, reinicia solo los servicios de Private Server, verifica salud y commit y recupera la revisión anterior si falla. El progreso y el historial persisten en disco y se reanudan tras un reinicio.
+- Workflow `platform-package.yml`, `scripts/install/build-bundle.sh` y `release.json` en los paquetes. Rutas `GET /api/system/updates`, `POST /api/system/updates/{check,apply}` con auditoría; el ejecutor rechaza cambios mientras se actualiza.
+- Interfaz en **Configuración → Actualizaciones del sistema** y aviso en Inicio.
+- **Archivos:** `apps/admin-api/src/updates/{contract,worker,routes}.ts`, `app.ts`, `deployments/runner.ts`, `infrastructure/systemd/private-server-updater.{service,path}`, `private-server-api.service`, `scripts/install/{install.sh,build-bundle.sh,New-PlatformBundle.ps1}`, `.github/workflows/platform-package.yml`, `apps/admin-web/src/components/{SystemUpdates.tsx,updates.css,Dashboard.tsx}`, `App.tsx`, `docs/actualizaciones.md`, `tests/updates.test.ts`.
+- Validación posterior: ejecutar el instalador una vez, publicar una release desde CI, actualizar, provocar un fallo de salud para comprobar la recuperación y reiniciar la API en mitad de la operación.
+
+## Sistema de diseño, layout y acceso
+
+Estado: implementada; revisión visual con datos sintéticos a 320, 375 y 1366 px.
+
+- Tokens centralizados en `main.css` (paleta oscura y clara, funcionales con contraste AA en claro, tipografía del sistema, espaciado, radios, sombras, capas, movimiento y táctil de 44 px) y documentados en `docs/sistema-diseno.md`. Colores fijos sustituidos por tokens en las hojas de estilo de las secciones.
+- Corrección del layout: `.main` usaba márgenes verticales automáticos y centraba en vertical las páginas con poco contenido. Ahora el encabezado empieza arriba en todas las secciones.
+- Inicio con barras de CPU, memoria y disco, lista de aplicaciones con estado y menú ⋮, y aviso de actualización.
+- Acceso: sin sesión se muestra directamente el formulario; con sesión, el panel. Una respuesta 401 fuera del login devuelve al formulario y conserva la sección pedida (`#seccion`, solo identificadores conocidos del mismo origen) para abrirla tras autenticarse. El cierre de sesión vuelve al inicio. Nuevo diseño con ilustración propia en SVG, mostrar u ocultar contraseña accesible y `autocomplete` correctos. No cambia cookies, CSRF, límites de intentos ni duración de la sesión.
+- **Archivos:** `apps/admin-web/src/styles/main.css` y hojas de estilo de componentes, `App.tsx`, `navigation.ts`, `services/api.ts`, `components/{Login,Dashboard}.tsx`.
+- **Revisión de páginas:** Despliegues con control segmentado y barra única (vistas, «Recuperar despliegue», «Nuevo despliegue»); asistente con «Opciones avanzadas» para rama, archivo Compose, detalles técnicos, variables opcionales y volúmenes; TerraMaster sin título duplicado y explorador con menú ⋮ en móvil y filas táctiles; Dominios con grupo de acciones y «Retirar dominio» destacado como peligroso; Servicios con insignias de estado; diálogos a pantalla completa en móvil y papelera del disco con tokens; objetivos táctiles de 44 px por debajo de 760 px. Sin cambios de lógica, permisos ni contratos.
+- CI: Biome también formatea Markdown; las tablas de `docs/actualizaciones.md` y `docs/sistema-diseno.md` se alinearon para que `npm run check` no falle. Los avisos restantes no hacen fallar el flujo.
+
+## Limpieza de proyectos retirados e importación desde discos externos
+
+Estado: implementada pendiente de validación en el servidor.
+
+- **Eliminar definitivamente…** en la papelera de despliegues: vista previa de lo que se borra, lo que se conserva y el espacio liberable, confirmación con el nombre y un testigo del inventario. Ruta `POST /deployments/storage/retired`.
+- **Residuos de proyectos retirados** en Almacenamiento del sistema. Ruta `POST /deployments/storage/residuals`.
+- **Analizar contenido** de un disco montado: capacidad, libre, carpetas y compatibles con Photos. Ruta `POST /deployments/imports/inspect`. Guía de destino (Photos disponible; Documents sin importación desde servidor).
+- Corrección: nginx cortaba a los 15 s `storage/docker`, aunque la API esperaba 130 s. Nueva `location` con 140 s para `storage/{retired,residuals,docker}` e `imports/inspect`.
+- **Archivos:** `apps/admin-api/src/{retired-cleanup,local-imports}.ts`, `deployments/{runner,proxy}.ts`, `infrastructure/nginx/nginx.conf.template`, `apps/admin-web/src/components/{RetiredPurge,ResidualCleanup,LocalImports,Deployments,SystemDisk}.tsx`, `styles/{main,storage}.css`, `components/system-disk.css`, `docs/despliegues.md`, `tests/{retired-cleanup,local-imports}.test.ts`.
+- Validación posterior: purgar un proyecto retirado con imágenes propias y compartidas; analizar un USB exFAT grande; comprobar que Documents aparece como no disponible.

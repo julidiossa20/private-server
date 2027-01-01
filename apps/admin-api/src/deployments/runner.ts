@@ -17,11 +17,13 @@ import express, { type ErrorRequestHandler } from "express";
 import { z } from "zod";
 import { diskQuery, inspectDisk } from "../disk-center.js";
 import { blockMessages, trashOp, trashRequest } from "../disk-trash.js";
-import { discoverImportVolumes, importsRoot, volumeUuid } from "../local-imports.js";
+import { discoverImportVolumes, importsRoot, inspectVolume, volumeUuid } from "../local-imports.js";
+import { cleanResiduals, purgeRetired, residuals, retiredPlan } from "../retired-cleanup.js";
 import { cleanArchives, inspectRevisions, platformSpace, revisionRoot } from "../revision-space.js";
 import { inspectExternalStorage } from "../storage.js";
 import { systemInventory } from "../system-inventory.js";
 import { blockReason, TrashBlock } from "../trash-tree.js";
+import { updateInProgress } from "../updates/contract.js";
 import {
   type DataPlan,
   dataPlan,
@@ -551,8 +553,15 @@ export function createRunner() {
   const app = express();
   app.disable("x-powered-by");
   app.use(express.json({ limit: "16kb" }));
+  // While the independent updater replaces the platform, no new mutating operation may start.
+  app.use((req, res, next) => {
+    if (req.method === "GET" || !updateInProgress()) return next();
+    res
+      .status(409)
+      .json({ error: "Private Server se está actualizando. Vuelve a intentarlo al terminar." });
+  });
   async function renew() {
-    if (working.size || accepting) return;
+    if (working.size || accepting || updateInProgress()) return;
     accepting = true;
     try {
       for (const d of await installedDomains()) {
@@ -1069,6 +1078,91 @@ export function createRunner() {
       if (!detached) accepting = false;
     }
   });
+  const retiredRequest = z.discriminatedUnion("action", [
+    z.strictObject({ action: z.literal("preview"), name: deploymentName }),
+    z.strictObject({
+      action: z.literal("purge"),
+      name: deploymentName,
+      token: z.string().regex(/^[a-f0-9]{64}$/),
+      confirmation: deploymentName,
+    }),
+  ]);
+  // Definitive removal of a retired project's exclusive resources, always previewed first.
+  app.post("/deployments/storage/retired", async (req, res) => {
+    const payload = retiredRequest.safeParse(req.body);
+    if (!payload.success) return res.status(400).json({ error: "Solicitud o confirmación incorrecta." });
+    const input = payload.data;
+    if (input.action === "purge" && input.confirmation !== input.name)
+      return res.status(400).json({ error: "Escribe el nombre exacto del proyecto para confirmar." });
+    if (working.size || accepting)
+      return res.status(409).json({ error: "Espera a que termine la operación en curso." });
+    accepting = true;
+    try {
+      const entry = await load(input.name).catch(() => undefined);
+      if (!entry) return res.status(404).json({ error: "El proyecto ya no existe." });
+      if (entry.status !== "retired")
+        return res
+          .status(409)
+          .json({ error: "Retira el proyecto antes de eliminarlo definitivamente." });
+      const composeProject = entry.native ? "ps-" + entry.name : project(entry.name);
+      if (
+        (
+          await docker(["ps", "-aq", "--filter", "label=com.docker.compose.project=" + composeProject])
+        ).trim()
+      )
+        return res.status(409).json({ error: "El proyecto todavía tiene contenedores." });
+      const others = (await readdir(state)).filter(
+        (item) => item !== entry.name && deploymentName.safeParse(item).success,
+      );
+      const plan = await retiredPlan({
+        name: entry.name,
+        state,
+        revisionRoot,
+        others,
+        docker,
+        dataFolder: (entry.native ?? entry.data)?.folder,
+        project: entry.native ? undefined : composeProject,
+      });
+      if (input.action === "preview") return res.json(plan);
+      if (plan.token !== input.token)
+        return res
+          .status(409)
+          .json({ error: "El inventario ha cambiado. Revisa de nuevo qué se elimina." });
+      if (entry.native) await suspendDomains(entry.name);
+      return res.json(await purgeRetired(plan, state, revisionRoot, docker));
+    } catch {
+      return res.status(409).json({
+        error: "No se pudo preparar la eliminación. Actualiza el inventario y revisa el disco.",
+      });
+    } finally {
+      accepting = false;
+    }
+  });
+  const residualRequest = z.discriminatedUnion("action", [
+    z.strictObject({ action: z.literal("preview") }),
+    z.strictObject({
+      action: z.literal("clean"),
+      confirmation: z.literal("LIBERAR"),
+      names: z.array(z.string().max(80)).min(1).max(200),
+    }),
+  ]);
+  app.post("/deployments/storage/residuals", async (req, res) => {
+    const payload = residualRequest.safeParse(req.body);
+    if (!payload.success) return res.status(400).json({ error: "Selección o confirmación incorrecta." });
+    if (payload.data.action === "preview") return res.json(await residuals(state, revisionRoot));
+    if (working.size || accepting)
+      return res.status(409).json({ error: "Espera a que termine la operación en curso." });
+    accepting = true;
+    try {
+      return res.json(await cleanResiduals(state, revisionRoot, payload.data.names));
+    } catch {
+      return res
+        .status(409)
+        .json({ error: "No se pudo completar la limpieza. Actualiza el inventario." });
+    } finally {
+      accepting = false;
+    }
+  });
   app.post("/deployments/storage/inventory", async (req, res) => {
     const payload = diskQuery.safeParse(req.body);
     if (!payload.success) return res.status(400).json({ error: "Ruta o umbral no permitido." });
@@ -1089,6 +1183,7 @@ export function createRunner() {
     response.json(await inspectExternalStorage());
   });
   let importing = false;
+  let inspecting = false;
   const importFailures = {
     mount:
       "No se pudo montar el disco en modo de solo lectura. Revisa su sistema de archivos y vuelve a conectarlo.",
@@ -1102,6 +1197,23 @@ export function createRunner() {
       .then((info) => info.isDirectory())
       .catch(() => false);
     res.json({ ready, busy: importing, volumes: await discoverImportVolumes() });
+  });
+  // Read-only summary of a mounted disk: space, first-level folders and what Photos can import.
+  app.post("/deployments/imports/inspect", async (req, res) => {
+    const payload = z.strictObject({ uuid: volumeUuid }).safeParse(req.body);
+    if (!payload.success) return res.status(400).json({ error: "Disco no válido." });
+    if (inspecting) return res.status(409).json({ error: "Ya se está analizando un disco." });
+    inspecting = true;
+    try {
+      const volume = (await discoverImportVolumes()).find((v) => v.uuid === payload.data.uuid);
+      if (volume?.state !== "montado" || !volume.folder)
+        return res.status(409).json({ error: "Monta el disco antes de analizarlo." });
+      return res.json(await inspectVolume(join(importsRoot, volume.folder)));
+    } catch {
+      return res.status(409).json({ error: "No se pudo leer el disco. Comprueba que sigue conectado." });
+    } finally {
+      inspecting = false;
+    }
   });
   app.post("/deployments/imports/:action", async (req, res) => {
     const action = z.enum(["mount", "unmount"]).safeParse(req.params.action);
@@ -1133,6 +1245,16 @@ export function createRunner() {
     } finally {
       importing = false;
     }
+  });
+  // Read by the independent updater before it replaces the platform.
+  app.get("/operations/active", (_req, res) => {
+    const operations = [
+      ...[...working].map((name) => "despliegue " + name),
+      ...(accepting ? ["operación del ejecutor"] : []),
+      ...(importing ? ["montaje de disco de importación"] : []),
+      ...(activeTrash ? ["vaciado de la papelera de TerraMaster"] : []),
+    ];
+    res.set("Cache-Control", "no-store").json({ operations });
   });
   app.post("/storage/check", async (request, response) => {
     if (!z.strictObject({ confirmed: z.literal(true) }).safeParse(request.body).success) {

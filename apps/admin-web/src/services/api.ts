@@ -33,6 +33,9 @@ export async function api<T>(path: string, options?: RequestInit): Promise<T> {
   });
   if (response.status === 204) return undefined as T;
   const body = await response.json().catch(() => undefined);
+  // Any expired session sends the user back to the login form; the server stays the authority.
+  if (response.status === 401 && path !== "/login" && path !== "/session")
+    window.dispatchEvent(new Event("session-expired"));
   if (!response.ok)
     throw new ApiError(response.status, body?.error ?? "No se pudo conectar al panel.", body?.field);
   return body as T;

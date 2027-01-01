@@ -231,27 +231,147 @@ main:has(.project-wizard) .settings {
   padding: 0;
   list-style: none;
 }
-.local-imports li {
+.local-imports > summary {
+  cursor: pointer;
+  font-weight: 650;
+  min-height: var(--touch);
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 12px;
-  border: 1px solid var(--line, rgb(128 128 128 / 30%));
-  border-radius: 10px;
 }
-.local-imports li > div {
+.local-imports > ul > li {
+  display: grid;
+  gap: 14px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--panel2);
+  min-width: 0;
+}
+.import-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 12px;
+}
+.import-head > svg {
+  color: var(--icon);
+  margin-top: 2px;
+}
+.import-head > div:nth-child(2) {
   display: grid;
   gap: 4px;
   min-width: 0;
 }
-.local-imports li span {
-  color: var(--muted, inherit);
+.import-head span {
+  color: var(--muted);
   overflow-wrap: anywhere;
+  font-size: 13px;
 }
-.local-imports li[data-state="sistema"],
-.local-imports li[data-state="almacenamiento"],
-.local-imports li[data-state="sin verificar"] {
+.import-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
+.import-analysis {
+  display: grid;
+  gap: 12px;
+}
+.import-space {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.import-space progress {
+  width: 100%;
+}
+.import-analysis dl,
+.import-targets {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  margin: 0;
+}
+.import-analysis dl > div,
+.import-targets > div {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  border: 1px solid var(--border);
+}
+.import-analysis dt,
+.import-targets dd {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.import-analysis dd {
+  margin: 2px 0 0;
+  font-size: 18px;
+  font-weight: 650;
+}
+.import-targets dt {
+  font-weight: 650;
+}
+.import-targets dd {
+  margin: 4px 0 0;
+}
+.import-targets > div[data-disabled="true"] {
+  opacity: 0.7;
+}
+/* Wide folder tables scroll inside their own box. */
+.import-analysis .resource-list {
+  overflow-x: auto;
+}
+.import-analysis table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.import-analysis th,
+.import-analysis td {
+  text-align: left;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+}
+.import-notes {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--warning);
+  font-size: 13px;
+}
+.import-destination {
+  display: grid;
+  gap: 10px;
+}
+.import-destination h4 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 14px;
+}
+.import-destination ol {
+  margin: 0;
+  padding-left: 20px;
+  display: grid;
+  gap: 6px;
+  font-size: 13.5px;
+}
+@media (max-width: 640px) {
+  .import-head {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .import-actions {
+    grid-column: 1 / -1;
+    justify-content: stretch;
+  }
+  .import-actions button {
+    flex: 1 1 100%;
+  }
+}
+.local-imports > ul > li[data-state="sistema"],
+.local-imports > ul > li[data-state="almacenamiento"],
+.local-imports > ul > li[data-state="sin verificar"] {
   opacity: 0.7;
 }

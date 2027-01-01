@@ -81,7 +81,10 @@ export function runnerProxy(
           ? 20000
           : req.path === "/domains/publish"
             ? 415000
-            : req.path === "/storage/docker"
+            : req.path === "/storage/docker" ||
+                req.path === "/storage/retired" ||
+                req.path === "/storage/residuals" ||
+                req.path === "/imports/inspect"
               ? 130000
               : req.path === "/imports/mount" || req.path === "/imports/unmount"
                 ? 180000
@@ -147,6 +150,19 @@ export function runnerProxy(
                   : req.body?.action === "trash"
                     ? "mover"
                     : "consultar") +
+            " · " +
+            status,
+          response.locals.session.username,
+        );
+      if (
+        (req.path === "/storage/retired" && req.body?.action === "purge") ||
+        (req.path === "/storage/residuals" && req.body?.action === "clean")
+      )
+        record(
+          database,
+          (req.path === "/storage/retired"
+            ? "Eliminación definitiva del proyecto " + String(req.body?.name ?? "")
+            : "Limpieza de residuos del sistema") +
             " · " +
             status,
           response.locals.session.username,

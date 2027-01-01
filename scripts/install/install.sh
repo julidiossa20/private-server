@@ -104,7 +104,7 @@ target="$root/releases/$release_id"
 stage=$(mktemp -d "$root/.install.XXXXXXXX")
 trap '[[ -z ${stage:-} ]] || rm -rf -- "$stage"' EXIT
 tar --extract --gzip --no-same-owner --no-same-permissions --file "$bundle" --directory "$stage"
-for item in api/main.js api/bootstrap.js web/index.html node_modules/express/package.json infrastructure/nginx/nginx.conf.template infrastructure/systemd/private-server-api.service infrastructure/systemd/private-server-nginx.service; do
+for item in api/main.js api/bootstrap.js api/updates/worker.js web/index.html node_modules/express/package.json infrastructure/nginx/nginx.conf.template infrastructure/systemd/private-server-api.service infrastructure/systemd/private-server-nginx.service; do
     [[ -f $stage/$item ]] || fail "Artefacto incompleto ($item)"
 done
 chmod 0755 "$stage"
@@ -176,11 +176,30 @@ if [[ -e $config/nginx.conf ]] && ! cmp -s "$config/nginx.conf" "$generated"; th
     cp -p "$config/nginx.conf" "$config/nginx.conf.previous"
 fi
 mv -T "$generated" "$config/nginx.conf"
-for unit in private-server-api.service private-server-nginx.service private-server-executor.service private-server-import-mount@.service private-server-import-unmount@.service; do
+for unit in private-server-api.service private-server-nginx.service private-server-executor.service private-server-import-mount@.service private-server-import-unmount@.service private-server-updater.service private-server-updater.path; do
     install -m 0644 "$target/infrastructure/systemd/$unit" "/etc/systemd/system/$unit"
 done
 # Read-only disks for local imports are mounted here on demand and bound into Photos.
 install -d -m 0755 -o root -g root "$root/imports"
+# Independent updater: the API may only drop requests in requests/; the root worker validates them.
+updater=/var/lib/private-server-updater
+install -d -m 0750 -o root -g private-server "$updater"
+install -d -m 0770 -o root -g private-server "$updater/requests"
+install -d -m 0700 -o root -g root "$updater/work" "$updater/backups"
+(
+    umask 077
+    printf 'PRIVATE_SERVER_HOST=%s\nPRIVATE_SERVER_IP=%s\nPRIVATE_SERVER_LAN=%s\nPRIVATE_SERVER_VPN=%s\n' "$host" "$ip" "$lan" "$vpn" > "$config/.install.env"
+    mv -T "$config/.install.env" "$config/install.env"
+)
+if [[ ! -e $config/updater.json ]]; then
+    repository=${PRIVATE_SERVER_UPDATE_REPOSITORY:-julidiossa20/private-server}
+    branch=${PRIVATE_SERVER_UPDATE_BRANCH:-main}
+    [[ $repository =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ && $branch =~ ^[A-Za-z0-9._/-]+$ ]] ||
+        fail 'Repositorio o rama de actualización no válidos.'
+    printf '{\n  "repository": "%s",\n  "branch": "%s"\n}\n' "$repository" "$branch" > "$config/.updater.json"
+    chmod 0644 "$config/.updater.json"
+    mv -T "$config/.updater.json" "$config/updater.json"
+fi
 # Preserve immutable launch settings of instances installed by the previous executor.
 "$root/runtime/node" --input-type=module - "$root/testing/executor" <<'NODE'
 import {readdir,readFile,writeFile,access} from "node:fs/promises"
@@ -214,7 +233,8 @@ systemctl daemon-reload
 if [[ -s $config/wireguard.address ]]; then
     systemctl start wg-quick@ps-brume.service private-server-network.timer
 fi
-systemctl enable private-server-api.service private-server-nginx.service private-server-executor.service
+systemctl enable private-server-api.service private-server-nginx.service private-server-executor.service private-server-updater.service private-server-updater.path
+systemctl start private-server-updater.path
 systemctl restart private-server-api.service private-server-executor.service
 if systemctl is-active --quiet private-server-nginx.service; then
     systemctl reload private-server-nginx.service

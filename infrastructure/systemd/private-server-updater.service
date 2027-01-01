@@ -1,0 +1,24 @@
+[Unit]
+Description=Private Server independent updater
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/private-server/updater.json
+
+[Service]
+Type=oneshot
+User=root
+# Runs outside the API and executor so it survives their restart and can recover the previous revision.
+# It only reads requests written by the API in /var/lib/private-server-updater/requests.
+ExecStart=/srv/private-server/runtime/node /srv/private-server/current/api/updates/worker.js
+WorkingDirectory=/
+UMask=0027
+TimeoutStartSec=50min
+PrivateTmp=yes
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+MemoryMax=512M
+TasksMax=96
+
+[Install]
+WantedBy=multi-user.target

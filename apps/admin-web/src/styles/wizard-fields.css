@@ -20,7 +20,7 @@
   color: var(--muted);
 }
 :root[data-theme="light"] .project-wizard :is(.field-message, .mandatory) {
-  color: #ac2525;
+  color: var(--error);
 }
 
 .compose-config .compose-fields {
@@ -75,8 +75,8 @@
   font-size: 0.8rem;
 }
 .settings-recovered {
-  background: #e2a63218;
-  border-left: 3px solid #d59a33;
+  background: var(--warning-soft);
+  border-left: 3px solid var(--warning);
 }
 .settings-recovered p {
   margin: 0.35rem 0 0;

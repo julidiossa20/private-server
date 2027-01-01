@@ -1,9 +1,13 @@
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, test } from "vitest";
 import { analyzeProject } from "../apps/admin-api/src/deployments/compose-review";
 import {
   type BlockVolume,
   classifyVolumes,
   importFolder,
+  inspectVolume,
   mountOptions,
   parseMountInfo,
 } from "../apps/admin-api/src/local-imports";
@@ -87,4 +91,29 @@ test("la extensión de importaciones es opcional y exige un servicio existente",
   });
   expect(() => analyzeProject(extension.replace("api,", "web,") + base)).toThrow();
   expect(() => analyzeProject(extension.replace("/var/lib", "/var/../lib") + base)).toThrow();
+});
+
+test("inspectVolume counts importable media per first-level folder", async () => {
+  const root = await mkdtemp(join(tmpdir(), "ps-inspect-"));
+  try {
+    await mkdir(join(root, "Viaje", "Día 1"), { recursive: true });
+    await mkdir(join(root, ".Trashes"));
+    await writeFile(join(root, "Viaje", "Día 1", "a.JPG"), "12345");
+    await writeFile(join(root, "Viaje", "clip.mp4"), "123");
+    await writeFile(join(root, "Viaje", "notas.txt"), "x");
+    await writeFile(join(root, ".Trashes", "b.jpg"), "hidden");
+    await writeFile(join(root, "suelta.png"), "12");
+    const result = await inspectVolume(root);
+    expect(result.media).toEqual({ photos: 2, videos: 1, bytes: 10 });
+    expect(result.unsupported).toBe(1);
+    expect(result.complete).toBe(true);
+    expect(result.folders).toEqual([
+      { name: ".", files: 1, media: 1, bytes: 2 },
+      { name: "Viaje", files: 3, media: 2, bytes: 8 },
+    ]);
+    const partial = await inspectVolume(root, { entries: 2, milliseconds: 60_000, folders: 64 });
+    expect(partial.complete).toBe(false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
