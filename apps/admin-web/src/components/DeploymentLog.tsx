@@ -1,5 +1,15 @@
-﻿import { Activity, AlertCircle, ArrowDown, CheckCircle2, Layers, Terminal, X } from "lucide-react";
+﻿import {
+  Activity,
+  AlertCircle,
+  ArrowDown,
+  CheckCircle2,
+  Layers,
+  Rocket,
+  Terminal,
+  X,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { OperationProgress } from "./OperationProgress";
 import "./operation-log.css";
 export type EventLine = { time: string; message: string; progress?: { done: number; total: number } };
 type Summary = {
@@ -63,11 +73,6 @@ export function DeploymentLog({
   const complete =
     !failed &&
     (last?.message === "Operación completada" || (!live && item.history?.at(-1)?.status === "running"));
-  const rate = complete
-    ? 100
-    : phase
-      ? Math.min(99, Math.floor((100 * phase.done) / phase.total))
-      : undefined;
   const current = rows.findLast((r) => r.message.startsWith("Imagen · "))?.message;
   const started = rows[0]?.time;
   useEffect(() => {
@@ -136,23 +141,26 @@ export function DeploymentLog({
           <h3>
             <Layers /> Resumen
           </h3>
-          <div className="log-label">
-            <b>{labels[item.operation] ?? "Operación"}</b>
-            <strong>{rate !== undefined ? rate + " %" : statusNames[item.status]}</strong>
-          </div>
-          <progress max={100} value={rate} aria-label="Progreso por etapas" />
-          <small>
-            {phase
-              ? phase.done + " de " + phase.total + " etapas completadas"
-              : complete
-                ? "Finalizada"
-                : "Sin recuento de etapas"}
-            {failed ? " · Error" : ""}
-          </small>
-          <p role="status">
-            {current && live && last?.message.startsWith("Compilando") ? current + " · " : ""}
-            {failed && diagnostic ? diagnostic : last ? line(last.message) : statusNames[item.status]}
-          </p>
+          <OperationProgress
+            icon={Rocket}
+            title={labels[item.operation] ?? "Operación"}
+            state={failed ? "failed" : live ? "running" : complete ? "done" : "interrupted"}
+            done={phase?.done}
+            total={phase?.total}
+            unit="etapas"
+            detail={
+              (current && live && last?.message.startsWith("Compilando") ? current + " · " : "") +
+              (last ? line(last.message) : statusNames[item.status])
+            }
+            error={
+              failed
+                ? (diagnostic ?? "La operación no terminó. Revisa los pasos del ejecutor.")
+                : undefined
+            }
+            startedAt={started}
+            updatedAt={live ? last?.time : undefined}
+            staleAfterMs={15 * 60_000}
+          />{" "}
           <dl>
             {Object.entries({
               Aplicación: statusNames[item.status],

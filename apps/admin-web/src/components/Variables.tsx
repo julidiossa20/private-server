@@ -1,6 +1,7 @@
 import { FileUp, KeyRound, Trash2 } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { api } from "../services/api";
+import { FieldMessage, useFieldErrors } from "./form-errors";
 
 type Draft = { name: string; secret: number; value: string | null };
 type Mode = "import" | "example";
@@ -25,6 +26,7 @@ export function Variables({
   const [value, setValue] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const fields = useFieldErrors();
   const endpoint = `/deployments/${deployment}/variables/${environment}`;
   const header = { "Content-Type": "application/json", "X-CSRF-Token": csrf };
 
@@ -59,6 +61,12 @@ export function Variables({
   }
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const problems: Record<string, string> = {};
+    if (!name) problems.name = "Escribe el nombre de la variable, por ejemplo DATABASE_URL.";
+    else if (!/^[A-Z_][A-Z0-9_]{0,95}$/.test(name))
+      problems.name =
+        "Usa mayúsculas, números y guiones bajos, sin empezar por número (por ejemplo MI_VARIABLE).";
+    if (!fields.report(problems)) return;
     await mutate(async () => {
       await api(endpoint, {
         method: "POST",
@@ -77,6 +85,7 @@ export function Variables({
     setName(draft.name);
     setSecret(Boolean(draft.secret));
     setValue(draft.value ?? "");
+    fields.clear("name");
   }
   async function loadFile(file: File | undefined, mode: Mode) {
     if (!file) return;
@@ -185,17 +194,30 @@ export function Variables({
           </table>
         </div>
       )}
-      <form className="deployment-form variable-editor" onSubmit={save} autoComplete="off">
+      <form
+        ref={fields.form}
+        className="deployment-form variable-editor"
+        onSubmit={save}
+        autoComplete="off"
+        noValidate
+      >
         <label>
           Nombre
           <input
+            {...fields.field("name")}
             value={name}
-            onChange={(event) => setName(event.target.value)}
+            onChange={(event) => {
+              setName(event.target.value.toUpperCase());
+              fields.clear("name");
+            }}
+            autoCapitalize="characters"
+            spellCheck={false}
             readOnly={Boolean(selected)}
             pattern="[A-Z_][A-Z0-9_]{0,95}"
             placeholder="MI_VARIABLE"
             required
           />
+          <FieldMessage name="name" errors={fields.errors} />
         </label>
         <label>
           Valor nuevo

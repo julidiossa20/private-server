@@ -270,15 +270,57 @@ export function Domains({ csrf }: { csrf: string }) {
       );
       await refresh();
     } catch (err) {
+      const field = err instanceof ApiError ? (err.field ?? "") : "";
       setError({
-        field: err instanceof ApiError ? (err.field ?? "") : "",
-        message: err instanceof Error ? err.message : "Error de publicación.",
+        field,
+        message:
+          err instanceof Error && err.message
+            ? err.message
+            : "No se pudo publicar el dominio. Comprueba que la aplicación sigue en marcha y vuelve a intentarlo.",
       });
+      if (field)
+        requestAnimationFrame(() =>
+          document.querySelector<HTMLElement>(`.domains form [name="${field}"]`)?.focus(),
+        );
     } finally {
       setPending(false);
     }
   }
-  const fieldError = (key: string) => error.field === key && <span role="alert">{error.message}</span>;
+  const fieldError = (key: string) =>
+    error.field === key && (
+      <small className="field-message" id={"error-" + (key || "domain")} role="alert">
+        {error.message}
+      </small>
+    );
+  const invalid = (key: string) =>
+    error.field === key
+      ? { "aria-invalid": true as const, "aria-describedby": "error-" + key }
+      : { "aria-invalid": undefined };
+  /** Checks the form before contacting the server and focuses the first field to fix. */
+  function validate() {
+    let problem: { field: string; message: string } | undefined;
+    if (!project)
+      problem = { field: "project", message: "Elige la aplicación que se publicará con este dominio." };
+    else if (!host)
+      problem = {
+        field: "host",
+        message: "Escribe un nombre privado, por ejemplo " + project + ".home.arpa.",
+      };
+    else if (!/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:lan|home\.arpa|internal)$/.test(host))
+      problem = {
+        field: "host",
+        message:
+          "Usa solo letras, números y guiones, y termina en .home.arpa, .lan o .internal (por ejemplo " +
+          (project || "galeria") +
+          ".home.arpa).",
+      };
+    if (!problem) return true;
+    setError(problem);
+    requestAnimationFrame(() =>
+      document.querySelector<HTMLElement>(`.domains form [name="${problem.field}"]`)?.focus(),
+    );
+    return false;
+  }
   const address = inventory?.address;
   const record = inventory?.domains.find((d) => d.host === selected);
   const copy = async (line: string) => {
@@ -348,8 +390,9 @@ export function Domains({ csrf }: { csrf: string }) {
         <form
           onSubmit={(event) => {
             event.preventDefault();
-            void publish();
+            if (validate()) void publish();
           }}
+          noValidate
         >
           <h2>
             <Globe2 /> {editing ? "Editar " + editing : "Asignar dominio"}
@@ -359,9 +402,12 @@ export function Domains({ csrf }: { csrf: string }) {
             <select
               disabled={Boolean(editing)}
               required
+              name="project"
+              {...invalid("project")}
               value={project}
               onChange={(e) => {
                 setProject(e.target.value);
+                if (error.field === "project") setError({ field: "", message: "" });
                 if (!host || host === project + ".home.arpa")
                   setHost(e.target.value ? e.target.value + ".home.arpa" : "");
               }}
@@ -388,9 +434,16 @@ export function Domains({ csrf }: { csrf: string }) {
             <input
               required
               maxLength={180}
+              name="host"
+              {...invalid("host")}
+              autoCapitalize="none"
+              spellCheck={false}
               placeholder="photos.home.arpa"
               value={host}
-              onChange={(e) => setHost(e.target.value.toLowerCase().trim())}
+              onChange={(e) => {
+                setHost(e.target.value.toLowerCase().trim());
+                if (error.field === "host") setError({ field: "", message: "" });
+              }}
             />
             {fieldError("host")}
           </label>

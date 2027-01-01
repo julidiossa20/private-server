@@ -353,3 +353,80 @@ Estado: implementada pendiente de validación en el servidor.
 - Corrección: nginx cortaba a los 15 s `storage/docker`, aunque la API esperaba 130 s. Nueva `location` con 140 s para `storage/{retired,residuals,docker}` e `imports/inspect`.
 - **Archivos:** `apps/admin-api/src/{retired-cleanup,local-imports}.ts`, `deployments/{runner,proxy}.ts`, `infrastructure/nginx/nginx.conf.template`, `apps/admin-web/src/components/{RetiredPurge,ResidualCleanup,LocalImports,Deployments,SystemDisk}.tsx`, `styles/{main,storage}.css`, `components/system-disk.css`, `docs/despliegues.md`, `tests/{retired-cleanup,local-imports}.test.ts`.
 - Validación posterior: purgar un proyecto retirado con imágenes propias y compartidas; analizar un USB exFAT grande; comprobar que Documents aparece como no disponible.
+
+## Revisión visual y pruebas locales con datos sintéticos
+
+Estado: implementada y validada en local (API en 127.0.0.1:7400, interfaz de Vite en 5173 y GitHub simulado); pendiente de validación en el servidor.
+
+- **Barrido con Playwright:** todas las secciones y sus diálogos a 320, 360, 390, 768, 1024, 1366 y 1920 px, en tema claro y oscuro, con y sin puntero táctil. Después de las correcciones no hay desplazamiento horizontal en ninguna anchura. Los únicos objetivos táctiles por debajo de 44 px son los enlaces dentro del texto de Dominios, que están exentos.
+- **Correcciones:**
+  - Se quitó `body{min-width:320px}`, que dejaba 15 px de desborde a 320 px.
+  - Los botones de icono de la barra, los menús ⋮, los elementos de navegación, el conmutador de contraseña y los enlaces de acción miden 44 px en móvil y con puntero táctil.
+  - Las insignias de estado ya no usan `text-transform`.
+  - En Servicios, los estados de systemd se muestran en español («Activo», «Inactivo», «Fallido»).
+  - El tiempo encendido se muestra como «6 d 5 h».
+  - Las zonas térmicas usan el plural correcto.
+  - Los recursos de Inicio se muestran en 3 columnas (2 en móvil).
+  - Los botones de comprobación de Almacenamiento se agrupan sin estirarse.
+  - «Reserva» solo se muestra si se conoce.
+  - El asterisco de obligatorio queda junto a su etiqueta.
+  - El menú ⋮ del inventario y las estadísticas de TerraMaster caben a 320 px.
+  - Se eliminaron importaciones sin uso en `DiskCenter.tsx`.
+- **Pruebas funcionales (14/14 correctas):**
+  - Sesión:
+    - Inicio de sesión, sesión válida, cierre de sesión con CSRF y rechazo sin él (403).
+    - Sesión cerrada o cookie inventada (401).
+    - Contraseña incorrecta (401 con mensaje claro) y origen ajeno (403).
+    - Sin sesión se abre directamente el formulario.
+    - Retorno seguro a `#dominios`; `#//evil.test` se ignora.
+    - Límite de intentos (429).
+  - Actualizador contra una release local con su SHA-256:
+    - Correcta: «Completada».
+    - Con la huella alterada: «Fallida sin cambios».
+    - Con fallo de salud: «Recuperada», con la base de datos restaurada.
+  - Purga de la papelera: solo se habilita con «ELIMINAR» en mayúsculas y termina con 2 de 2.
+  - Montaje y análisis de un disco simulado.
+- **Carga moderada** (20 y 50 peticiones simultáneas, 0 errores). Latencias p50/p95 en ms:
+  - `/api/session`: 118/170 (20) y 154/195 (50).
+  - `/api/host`: 179/337 y 237/316.
+  - `/api/activity`: 64/101 y 156/180.
+  - `/api/system/updates`: 211/345 y 465/589.
+  - `/api/deployments`: 180/229 y 192/302.
+- **Pendiente de validación:**
+  - El actualizador real en Linux (systemd y la API de GitHub).
+  - La cancelación y reanudación de importaciones, que dependen del importador oficial de Photos.
+  - El tamaño mostrado para paquetes muy pequeños («0 MiB»).
+  - El historial de actualizaciones se desplaza dentro de su caja en móvil.
+- **Archivos:** `apps/admin-web/src/{App.tsx,styles/main.css}` y `components/{Dashboard,Storage,DiskCenter,RetiredPurge}.tsx`, `components/{inventory,terra}.css`.
+
+## Estabilización · progreso, actualizador, limpieza y recuperación
+
+Estado: implementada y validada en local; pendiente de validación en el servidor.
+
+- **Progreso global:** componente `OperationProgress` (porcentaje solo con total real, velocidad y restante a partir de muestras del servidor, aviso «Sin noticias» en vez de «En curso» eterno) y acceso compacto `ActiveOperations` en la barra superior. El ejecutor registra las operaciones síncronas (limpiezas, purgas, cálculos de tamaño) en `operations.ts` y las expone en `GET /deployments/operations`. Se aplica a la papelera de TerraMaster, las actualizaciones del sistema y la purga de proyectos retirados.
+- **Actualizador:**
+  - Un fallo al consultar las operaciones del ejecutor bloquea la actualización (antes podía interpretarse como «sin operaciones»). `/operations/active` devuelve 503 si no puede comprobarlas e incluye restauraciones y puntos de recuperación.
+  - El cerrojo del instalador se mantiene durante toda la actualización (antes solo se comprobaba) y `install.sh` lo verifica con `PRIVATE_SERVER_INSTALL_LOCK_HELD=1`.
+  - Se protegen y restauran `install.env`, `platform.env` y los dominios publicados, además de nginx y las unidades.
+  - Comprobación de extremo a extremo del panel por HTTPS con la huella del certificado.
+  - Un fallo en la limpieza posterior ya no provoca la recuperación de una actualización correcta: queda como aviso (`cleanupWarning`).
+- **Migraciones:** el contrato de estado admite `unrecognized`; si la base tiene migraciones que la revisión nueva no reconoce, la actualización se bloquea antes de detener nada.
+- **Eliminación definitiva:** reconoce las etiquetas `ps-recovery-…` por referencia del estado del proyecto, retira las redes de Compose del proyecto y, si algo falla, el proyecto sigue en la papelera para reintentar. Los volúmenes se conservan.
+- **Almacenamiento:** la vista previa distingue tamaño estimado y espacio realmente liberado (capas compartidas).
+- **Recuperación en otro equipo:** procedimiento completo en [recuperacion-almacenamiento.md](recuperacion-almacenamiento.md).
+- **Documents:** integrado en la importación USB en la ronda siguiente (ver abajo).
+- **Nota:** la primera actualización que usa el cerrojo compartido funciona porque el `install.sh` que se ejecuta es el del paquete nuevo.
+- **Archivos:** `apps/admin-api/src/{operations.ts,retired-cleanup.ts}`, `updates/{worker.ts,contract.ts}`, `deployments/{runner.ts,migration-status.ts}`, `scripts/install/install.sh`, `apps/admin-web/src/components/{OperationProgress,ActiveOperations,SystemUpdates,RetiredPurge,DiskExplorer}.tsx`, `App.tsx`, `styles/main.css` y pruebas en `tests/`.
+
+## Progreso real, almacenamiento de 120 GB, USB guiado y Documents
+
+Estado: implementada y validada en local; pendiente de validación en el servidor.
+
+- **Progreso:** `OperationProgress` se aplica a importaciones USB (Photos y Documents, archivos y bytes), descargas y builds de revisiones, instalaciones y actualizaciones de apps, migraciones, puntos de recuperación, restauraciones, purgas, vaciado de papeleras, cálculo de tamaño de carpetas y limpiezas. Sin total real la barra es indeterminada con el paso real. Hook `useLiveOperation`.
+- **Almacenamiento interno:** vista «X GB de Y GB utilizados» con barra segmentada y leyenda, «Recursos pendientes de limpieza» con selección, vista previa (estimado frente a recuperable) y espacio realmente liberado. Política de retención configurable (`GET/POST /deployments/storage/policy`), desactivada por defecto; protege la revisión activa y la de recuperación.
+- **USB guiado:** Conectar → Seleccionar contenido (`POST /deployments/imports/browse`, solo lectura) → Destino → Importar → Procesar → Pendientes de organizar. El desmontaje se bloquea con archivos abiertos (`openFiles`).
+- **Documents:** puente `apps/admin-api/src/document-imports.ts` sobre el contrato `/api/v1/documents/local-imports` de Photos (ADR 033). Rutas del panel: `GET /api/imports/documents` y `POST /api/imports/documents/{connect,start,cancel,resume,disconnect}`. Tokens solo en memoria, contraseña nunca guardada, lote persistido sin secretos para reanudar sin duplicar, códigos de error traducidos con la acción a seguir, auditoría de cada paso.
+- **Formularios:** errores por campo con problema y acción, resaltado, foco en el primero y resumen (`form-errors.tsx`) en inicio de sesión, asistente de instalación, dominios, variables, recuperación, importación y retención.
+- **Archivos:** `apps/admin-api/src/{document-imports,storage-policy,local-imports,retired-cleanup,revision-space,operations}.ts`, `deployments/{runner,proxy}.ts`, `app.ts`; `apps/admin-web/src/components/{DocumentImport,LocalImports,StorageOverview,RetentionPolicy,SystemDisk,DiskExplorer,RecoveryPanel,Login,Domains,Variables,GithubReview,ActiveOperations}.tsx`, `form-errors.tsx`, `hooks/useLiveOperation.ts`, estilos; pruebas `tests/{document-imports,storage-policy}.test.ts`.
+- **Limitaciones:** el estado del trabajo de Documents vive en memoria en Photos (el lote persistido evita duplicados al relanzar); Photos sigue importando con la sesión propia del usuario en Photos. Corregido después: el análisis previo cuenta los ZIP de primer nivel como compatibles con Documents (los anidados se rechazan, como hace Documents), rechaza TXT y CSV de más de 8 MiB y solo avisa por encima de 256 MiB, el valor por omisión configurable de `DOCUMENT_MAX_BYTES`; el título duplicado de Almacenamiento del sistema se quitó.
+- **Validar en el Samsung:** variables `TAKEOUT_INBOX`, `TAKEOUT_INBOX_OWNER` y `TRUSTED_PROXIES` de la app; importar una carpeta de un USB a Documents, cancelar, reanudar y reiniciar la app durante la importación; desmontaje bloqueado con importación activa; política de retención activada en un disco con residuos antiguos.

@@ -42,11 +42,17 @@ export async function inspectRevisions(root: string, owner: number, device: numb
     const id = createHash("sha256")
       .update(JSON.stringify([key, file.dev, file.ino, file.size, file.ctimeMs]))
       .digest("hex");
-    rows.push({ id, key, bytes: file.blocks * 512 });
+    rows.push({ id, key, bytes: file.blocks * 512, age: Math.max(0, Date.now() - file.mtimeMs) });
   }
   return rows;
 }
-export async function cleanArchives(root: string, owner: number, device: number, request: unknown) {
+export async function cleanArchives(
+  root: string,
+  owner: number,
+  device: number,
+  request: unknown,
+  onProgress?: (done: number, total: number) => void,
+) {
   const { ids } = archiveSelection.parse(request);
   const found = await inspectRevisions(root, owner, device);
   const selected = found.filter((row) => ids.includes(row.id));
@@ -58,6 +64,7 @@ export async function cleanArchives(root: string, owner: number, device: number,
   const before = await free();
   const removed: string[] = [];
   for (const row of selected) {
+    onProgress?.(removed.length, selected.length);
     try {
       await unlink(join(root, row.key, "archive.tar.gz"));
       removed.push(row.id);
@@ -65,6 +72,7 @@ export async function cleanArchives(root: string, owner: number, device: number,
       break;
     }
   }
+  onProgress?.(removed.length, selected.length);
   return { removed, delta: (await free()) - before };
 }
 

@@ -12,6 +12,7 @@ const format = z.strictObject({
   created: z.iso.datetime(),
 });
 let active = false;
+export const recoveryActive = () => active;
 export async function verifiedImport(raw: unknown) {
   const input = payload.extend({ approval: deploymentName }).parse(raw);
   const archive = format.parse(await openConfig(input.passphrase, input.bundle));

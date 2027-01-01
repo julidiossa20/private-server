@@ -2,21 +2,16 @@
   Activity,
   AppWindow,
   ArrowLeft,
-  ArrowRight,
   Boxes,
   Check,
-  ChevronRight,
   CircleAlert,
   Copy,
   Database,
-  File,
   Folder,
   HardDrive,
   History,
   Info,
   Layers,
-  Lock,
-  ChevronRight as NextIcon,
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
@@ -278,8 +273,8 @@ export function DiskCenter({
                 <>
                   {meter}
                   <small>
-                    Uso del volumen · {formatSize(used)} de {formatSize(disk.total)} · Reserva{" "}
-                    {formatSize(disk.reserved)}
+                    Uso del volumen · {formatSize(used)} de {formatSize(disk.total)}
+                    {typeof disk.reserved === "number" && ` · Reserva ${formatSize(disk.reserved)}`}
                   </small>
                 </>
               )}
