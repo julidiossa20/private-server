@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import { z } from "zod";
+import { attachLocalImports } from "../local-imports.js";
 import { revisionRoot as internalSources } from "../revision-space.js";
 import { analyzeProject, selectedProject, selection } from "./compose-review.js";
 import {
@@ -336,6 +337,7 @@ export async function projectOperation(
       service.environment = env;
     }
   }
+  if (project) await attachLocalImports(project.model, project.imports);
   const resolved = join(dir, "definition-" + spec.source.commit + "-" + (spec.digest ?? "") + ".json");
   if (project) {
     if (operation === "install" && !(await lstat(override).catch(() => undefined))) await logReview();

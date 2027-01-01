@@ -218,3 +218,40 @@ main:has(.project-wizard) .settings {
     font-size: 13px;
   }
 }
+.local-imports {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.local-imports ul {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.local-imports li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--line, rgb(128 128 128 / 30%));
+  border-radius: 10px;
+}
+.local-imports li > div {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.local-imports li span {
+  color: var(--muted, inherit);
+  overflow-wrap: anywhere;
+}
+.local-imports li[data-state="sistema"],
+.local-imports li[data-state="almacenamiento"],
+.local-imports li[data-state="sin verificar"] {
+  opacity: 0.7;
+}

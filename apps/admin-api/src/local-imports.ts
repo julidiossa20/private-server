@@ -1,0 +1,251 @@
+import { lstat, readdir, readFile, realpath } from "node:fs/promises";
+import { posix } from "node:path";
+import { z } from "zod";
+
+/** Host folder that Photos receives read-only; each mounted disk is a child. */
+export const importsRoot = "/srv/private-server/imports";
+export const storageRoot = "/mnt/private-storage";
+const supported = new Set(["ext2", "ext3", "ext4", "vfat", "exfat", "ntfs", "ntfs3"]);
+const systemPaths = new Set(["/", "/boot", "/boot/efi", "/usr", "/var", "/home", "/srv", "/etc"]);
+
+export const volumeUuid = z
+  .string()
+  .regex(
+    /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{4}-[0-9a-f]{4}|[0-9a-f]{16})$/i,
+  );
+
+export type BlockVolume = {
+  name: string;
+  majmin: string;
+  disks: string[];
+  fs?: string;
+  uuid?: string;
+  label?: string;
+  model?: string;
+  bus?: string;
+  size: number;
+};
+export type MountRow = { majmin: string; path: string; source?: string; options: string[] };
+export type ImportState =
+  "disponible" | "montado" | "sistema" | "almacenamiento" | "en uso" | "no compatible" | "sin verificar";
+export type ImportVolume = {
+  uuid: string;
+  device: string;
+  label?: string;
+  fs: string;
+  model?: string;
+  bus?: string;
+  capacity: number;
+  state: ImportState;
+  folder?: string;
+};
+
+export function unescapeMountField(value: string) {
+  return value.replace(/\\([0-7]{3})/g, (_, octal: string) =>
+    String.fromCharCode(Number.parseInt(octal, 8)),
+  );
+}
+
+export function parseMountInfo(table: string): MountRow[] {
+  const rows: MountRow[] = [];
+  for (const line of table.split("\n")) {
+    const [head, tail] = line.split(" - ");
+    const fields = head?.split(" ") ?? [];
+    if (!tail || !fields[2] || !fields[4]) continue;
+    const [, source] = tail.split(" ");
+    rows.push({
+      majmin: fields[2],
+      path: unescapeMountField(fields[4]),
+      source: source?.startsWith("/dev/") ? posix.basename(source) : undefined,
+      options: (fields[5] ?? "").split(","),
+    });
+  }
+  return rows;
+}
+
+/** Folder name shown in Photos: readable label plus a stable short identity. */
+export function importFolder(label: string | undefined, uuid: string) {
+  const readable =
+    (label ?? "")
+      .normalize("NFKD")
+      .replace(/[^\w.-]+/g, "-")
+      .replace(/^[.-]+|-+$/g, "")
+      .slice(0, 32) || "disco";
+  return readable + "-" + uuid.replace(/-/g, "").slice(0, 8).toLowerCase();
+}
+
+export function mountOptions(fs: string) {
+  const base = "ro,nosuid,nodev,noexec";
+  if (fs === "ext3" || fs === "ext4") return { types: [fs], options: base + ",noload" };
+  if (fs === "ext2") return { types: [fs], options: base };
+  // Without Unix owners, files stay readable by the Photos container and never executable.
+  const owners = base + ",uid=0,gid=0,fmask=0133,dmask=0022";
+  if (fs === "vfat" || fs === "exfat") return { types: [fs], options: owners };
+  if (fs === "ntfs" || fs === "ntfs3") return { types: ["ntfs3", "ntfs-3g"], options: owners };
+  throw Error("Sistema de archivos no compatible.");
+}
+
+/**
+ * Decides what may be mounted for import. Disks that hold the system, swap or the
+ * registered storage are never offered, and unknown system layouts block every disk.
+ */
+export function classifyVolumes(
+  volumes: BlockVolume[],
+  mounts: MountRow[],
+  context: { swaps: string[]; storageUuid?: string },
+): ImportVolume[] {
+  const byMajmin = new Map(volumes.map((v) => [v.majmin, v]));
+  const byName = new Map(volumes.map((v) => [v.name, v]));
+  const disksOf = (row: { majmin: string; source?: string }) =>
+    byMajmin.get(row.majmin)?.disks ?? (row.source ? byName.get(row.source)?.disks : undefined);
+  const system = new Set<string>();
+  let rootKnown = false;
+  for (const row of mounts) {
+    if (!systemPaths.has(row.path)) continue;
+    const disks = disksOf(row);
+    if (row.path === "/" && disks?.length) rootKnown = true;
+    for (const disk of disks ?? []) system.add(disk);
+  }
+  for (const swap of context.swaps) for (const disk of byName.get(swap)?.disks ?? []) system.add(disk);
+  const storage = new Set(
+    volumes.filter((v) => context.storageUuid && v.uuid === context.storageUuid).flatMap((v) => v.disks),
+  );
+  for (const row of mounts)
+    if (row.path === storageRoot || row.path.startsWith(storageRoot + "/"))
+      for (const disk of disksOf(row) ?? []) storage.add(disk);
+  const result: ImportVolume[] = [];
+  for (const volume of volumes) {
+    if (!volume.uuid || !volume.fs || !volumeUuid.safeParse(volume.uuid).success) continue;
+    const used = mounts.filter(
+      (row) => row.majmin === volume.majmin || (row.source && row.source === volume.name),
+    );
+    const folder = used.map((row) => row.path).find((path) => posix.dirname(path) === importsRoot);
+    const state: ImportState = volume.disks.some((d) => system.has(d))
+      ? "sistema"
+      : volume.disks.some((d) => storage.has(d))
+        ? "almacenamiento"
+        : folder && used.length === 1
+          ? "montado"
+          : used.length
+            ? "en uso"
+            : !supported.has(volume.fs)
+              ? "no compatible"
+              : rootKnown
+                ? "disponible"
+                : "sin verificar";
+    result.push({
+      uuid: volume.uuid,
+      device: volume.name,
+      label: volume.label,
+      fs: volume.fs,
+      model: volume.model,
+      bus: volume.bus,
+      capacity: volume.size,
+      state,
+      folder: folder ? posix.basename(folder) : undefined,
+    });
+  }
+  return result.sort((a, b) => a.device.localeCompare(b.device));
+}
+
+function udevValue(data: string[], key: string) {
+  const line = data.find((l) => l.startsWith("E:" + key + "="));
+  const value = line?.slice(key.length + 3).trim();
+  return value && /^[^\0\n]{1,120}$/.test(value) ? value : undefined;
+}
+
+async function readText(path: string) {
+  return readFile(path, "utf8").catch(() => "");
+}
+
+/** Reads /sys and the udev database; it never opens block devices. */
+export async function readBlockVolumes(): Promise<BlockVolume[]> {
+  const names = (await readdir("/sys/class/block").catch(() => [] as string[])).filter(
+    (n) => /^[\w.-]+$/.test(n) && !/^(?:loop|ram|zram|sr|fd|nbd)\d/.test(n),
+  );
+  const parents = new Map<string, string[]>();
+  async function disksOf(name: string, depth = 0): Promise<string[]> {
+    const cached = parents.get(name);
+    if (cached) return cached;
+    const base = "/sys/class/block/" + name;
+    const slaves = await readdir(base + "/slaves").catch(() => [] as string[]);
+    let disks: string[];
+    if (slaves.length && depth < 8)
+      disks = [...new Set((await Promise.all(slaves.map((s) => disksOf(s, depth + 1)))).flat())];
+    else if (await lstat(base + "/partition").catch(() => undefined))
+      disks = [posix.basename(posix.dirname(await realpath(base)))];
+    else disks = [name];
+    parents.set(name, disks);
+    return disks;
+  }
+  const volumes: BlockVolume[] = [];
+  for (const name of names) {
+    const base = "/sys/class/block/" + name;
+    const majmin = (await readText(base + "/dev")).trim();
+    if (!/^\d+:\d+$/.test(majmin)) continue;
+    const data = (await readText("/run/udev/data/b" + majmin)).split("\n");
+    const disks = await disksOf(name).catch(() => [name]);
+    const disk = disks[0] ?? name;
+    const usage = udevValue(data, "ID_FS_USAGE");
+    volumes.push({
+      name,
+      majmin,
+      disks,
+      fs: usage === "filesystem" ? udevValue(data, "ID_FS_TYPE") : undefined,
+      uuid: usage === "filesystem" ? udevValue(data, "ID_FS_UUID") : undefined,
+      label: udevValue(data, "ID_FS_LABEL"),
+      model:
+        udevValue(data, "ID_MODEL")?.replace(/_/g, " ") ||
+        (await readText("/sys/block/" + disk + "/device/model")).trim() ||
+        undefined,
+      bus: udevValue(data, "ID_BUS"),
+      size: Number((await readText(base + "/size")).trim()) * 512 || 0,
+    });
+  }
+  return volumes;
+}
+
+export async function discoverImportVolumes() {
+  const [volumes, table, swaps, storageUuid] = await Promise.all([
+    readBlockVolumes(),
+    readText("/proc/self/mountinfo"),
+    readText("/proc/swaps"),
+    readText("/etc/private-server/storage.uuid"),
+  ]);
+  return classifyVolumes(volumes, parseMountInfo(table), {
+    swaps: swaps
+      .split("\n")
+      .slice(1)
+      .map((l) => l.split(/\s+/)[0] ?? "")
+      .filter((p) => p.startsWith("/dev/"))
+      .map((p) => posix.basename(p)),
+    storageUuid: storageUuid.trim() || undefined,
+  });
+}
+
+/**
+ * Adds the imports folder to the service named by the project. rslave lets disks
+ * mounted later appear inside the running container without a restart.
+ */
+export async function attachLocalImports(
+  model: { services: Record<string, unknown> },
+  request: { service: string; target: string; key: string } | undefined,
+) {
+  if (!request || !Object.hasOwn(model.services, request.service)) return false;
+  const root = await lstat(importsRoot).catch(() => undefined);
+  if (!root?.isDirectory() || root.isSymbolicLink() || root.uid !== 0) return false;
+  const service = z.record(z.string(), z.unknown()).parse(model.services[request.service]);
+  const volumes = z.array(z.unknown()).parse(service.volumes ?? []);
+  volumes.push({
+    type: "bind",
+    source: importsRoot,
+    target: request.target,
+    read_only: true,
+    bind: { propagation: "rslave", create_host_path: false },
+  });
+  service.volumes = volumes;
+  const environment = z.record(z.string(), z.unknown()).parse(service.environment ?? {});
+  environment[request.key] = request.target;
+  service.environment = environment;
+  return true;
+}

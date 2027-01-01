@@ -1,0 +1,14 @@
+[Unit]
+Description=Private Server local import (mount %i)
+After=local-fs.target systemd-udevd.service
+
+[Service]
+Type=oneshot
+User=root
+# The mount must happen in the host namespace so Docker and Photos see it.
+# Namespace options such as ProtectSystem, PrivateTmp or PrivateDevices would hide it.
+ExecStart=/srv/private-server/runtime/node /srv/private-server/current/api/import-mount.js mount %i
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX
+MemoryMax=96M
+TimeoutStartSec=150

@@ -36,6 +36,28 @@ volumes:
 
 Para el proyecto `web-demo` se usa `/mnt/private-storage/deployments/web-demo/cache`. El volumen se puede montar aunque la imagen no escriba allí por defecto. Retirar conserva la carpeta y la marca del plan. No reutilices una carpeta anterior cambiándole el identificador.
 
+## Importaciones locales desde discos conectados
+
+Un proyecto puede recibir discos conectados al servidor en solo lectura declarando una extensión propia, separada de `x-private-server` para que las versiones anteriores del panel la ignoren:
+
+```yaml
+x-private-server-imports:
+  service: api
+  target: /var/lib/photos/imports
+  key: TAKEOUT_INBOX
+```
+
+Al desplegar, el panel añade al servicio un montaje `bind` de `/srv/private-server/imports` en `target`, con `read_only` y propagación `rslave`, y asigna la ruta a la variable `key`. Si la carpeta no existe o no pertenece a root (instalaciones anteriores), el proyecto se despliega sin el montaje.
+
+En **Almacenamiento → Importaciones locales** el panel lista los sistemas de archivos leyendo `/sys`, la base de udev y `/proc`; nunca abre los dispositivos. Estados:
+
+- **Disponible:** disco externo libre con ext2/3/4, FAT, exFAT o NTFS.
+- **Montado:** visible en Photos dentro de `/srv/private-server/imports/<etiqueta>-<uuid corto>`.
+- **Sistema**, **Almacenamiento:** disco de `/`, `/boot`, `/usr`, `/var`, `/home`, `/srv`, `/etc`, swap o TerraMaster. No se ofrecen.
+- **En uso:** montado en otra ruta. **No compatible:** otro sistema de archivos. **Sin verificar:** no se identificó el disco del sistema y se bloquean todos.
+
+**Montar para importar** arranca `private-server-import-mount@<uuid>.service`, que vuelve a clasificar el disco, comprueba `/dev/disk/by-uuid`, monta con `ro,nosuid,nodev,noexec` (más `noload` en ext3/ext4 y propietario root con `fmask=0133` en FAT/exFAT/NTFS) y verifica `ro`. **Desmontar y retirar** usa `umount` sin modo diferido: si un proceso mantiene abierto el disco, responde «El disco está en uso» y no lo retira. Ambas acciones quedan en la auditoría. Desmonta siempre antes de desconectar el disco y no lo hagas con una importación en curso.
+
 ## Revisión y operación
 
 Comprueba SHA, proyecto, servicios, rutas y advertencias. Confirma la operación y pulsa **Desplegar**. El ejecutor procesa la operación después de aceptar la solicitud y el panel actualiza la lista. Revisa el estado antes de reintentar. El registro incluye versión, fecha, fuentes y hasta 25 resultados de operación sin valores de entorno. La red de prueba es interna. No se asigna un dominio automáticamente ni se habilita un puerto entrante para estos servicios.

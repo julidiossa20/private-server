@@ -308,3 +308,14 @@ Estado: implementada pendiente de validación.
 - No ejecuta copias ni añade rutas en la API. Las copias reales siguen bloqueadas hasta disponer de un segundo dispositivo y una restauración de prueba verificada.
 - **Archivos:** `apps/admin-web/src/components/Backups.tsx`, `App.tsx`, `styles/main.css`.
 - Validación posterior: abrir Respaldos con TerraMaster montado, desmontado y con la consulta fallida; aplicaciones con y sin datos; móvil y escritorio.
+
+## Importaciones locales · discos en solo lectura para Photos
+
+Estado: implementada pendiente de validación en el servidor.
+
+- Extensión `x-private-server-imports` (service, target, key), separada del contrato para no romper paneles anteriores. El despliegue añade un `bind` de `/srv/private-server/imports` con `read_only` y `rslave` y asigna la variable indicada. Sin la carpeta raíz, el proyecto se despliega como antes.
+- Detección de discos desde `/sys`, udev y `/proc` sin abrir dispositivos. Excluye disco del sistema, swap y TerraMaster; con el disco raíz sin identificar bloquea todos (`sin verificar`).
+- Unidades `private-server-import-mount@.service` y `private-server-import-unmount@.service` (root, oneshot) ejecutan `api/import-mount.js`: montaje `ro,nosuid,nodev,noexec` con verificación de `ro`, y desmontaje sin modo diferido. El instalador crea `/srv/private-server/imports` (root, 0755) e instala las unidades.
+- Rutas `GET /deployments/imports/disks` y `POST /deployments/imports/{mount|unmount}` con auditoría y tiempo de espera de 190 s en nginx. Sección **Almacenamiento → Importaciones locales**.
+- **Archivos:** `apps/admin-api/src/local-imports.ts`, `import-mount.ts`, `deployments/{compose-review,project,runner,proxy}.ts`, `infrastructure/systemd/private-server-import-*@.service`, `infrastructure/nginx/nginx.conf.template`, `scripts/install/install.sh`, `apps/admin-web/src/components/{LocalImports,Storage}.tsx`, `styles/storage.css`, `docs/despliegues.md`, `tests/local-imports.test.ts`.
+- Validación posterior: reinstalar para crear la carpeta y las unidades; montar y desmontar un USB exFAT, NTFS y ext4; comprobar que aparece en Photos sin reiniciar el contenedor (requiere `/` con propagación compartida); intentar desmontar con una importación activa; confirmar que el disco del sistema y TerraMaster no se ofrecen.

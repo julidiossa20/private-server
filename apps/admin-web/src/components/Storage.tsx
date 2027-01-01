@@ -1,4 +1,5 @@
 ﻿import { DiskCenter } from "./DiskCenter";
+import { LocalImports } from "./LocalImports";
 import "../styles/storage.css";
 import { useEffect, useState } from "react";
 import { api } from "../services/api";
@@ -40,6 +41,7 @@ export function Storage({ csrf }: { csrf: string }) {
       {disk && (
         <DiskCenter key={disk.uuid} csrf={csrf} disk={disk} refresh={() => setAttempt((a) => a + 1)} />
       )}
+      <LocalImports csrf={csrf} />
       {disk?.path ? (
         <details>
           <summary>Identidad y montaje</summary>

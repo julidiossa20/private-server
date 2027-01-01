@@ -83,19 +83,32 @@ export function runnerProxy(
             ? 415000
             : req.path === "/storage/docker"
               ? 130000
-              : [
-                    "/storage/inventory",
-                    "/storage/system",
-                    "/storage/trash",
-                    "/storage/archives",
-                    "/recovery/attach",
-                    "/recovery/inspect",
-                  ].includes(req.path)
-                ? 26000
-                : 5000,
+              : req.path === "/imports/mount" || req.path === "/imports/unmount"
+                ? 180000
+                : [
+                      "/storage/inventory",
+                      "/storage/system",
+                      "/storage/trash",
+                      "/storage/archives",
+                      "/recovery/attach",
+                      "/recovery/inspect",
+                      "/imports/disks",
+                    ].includes(req.path)
+                  ? 26000
+                  : 5000,
     });
     call.on("response", (reply) => {
       const status = reply.statusCode ?? 502;
+      if (req.method === "POST" && (req.path === "/imports/mount" || req.path === "/imports/unmount"))
+        record(
+          database,
+          (req.path === "/imports/mount"
+            ? "Disco montado para importar"
+            : "Disco retirado de importación") +
+            " · " +
+            status,
+          response.locals.session.username,
+        );
       if (req.path === "/domains/publish")
         record(database, "Publicación HTTPS · " + status, response.locals.session.username);
       if (req.path === "/storage/archives" || req.path.startsWith("/recovery/"))

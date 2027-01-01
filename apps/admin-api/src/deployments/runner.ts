@@ -17,6 +17,7 @@ import express, { type ErrorRequestHandler } from "express";
 import { z } from "zod";
 import { diskQuery, inspectDisk } from "../disk-center.js";
 import { blockMessages, trashOp, trashRequest } from "../disk-trash.js";
+import { discoverImportVolumes, importsRoot, volumeUuid } from "../local-imports.js";
 import { cleanArchives, inspectRevisions, platformSpace, revisionRoot } from "../revision-space.js";
 import { inspectExternalStorage } from "../storage.js";
 import { systemInventory } from "../system-inventory.js";
@@ -1086,6 +1087,52 @@ export function createRunner() {
   });
   app.get("/storage/status", async (_request, response) => {
     response.json(await inspectExternalStorage());
+  });
+  let importing = false;
+  const importFailures = {
+    mount:
+      "No se pudo montar el disco en modo de solo lectura. Revisa su sistema de archivos y vuelve a conectarlo.",
+    unmount:
+      "El disco sigue en uso. Pausa o espera a que termine la importación en Photos y vuelve a intentarlo.",
+  };
+  app.get("/deployments/imports/disks", async (_req, res) => {
+    res.set("Cache-Control", "private, no-store");
+    const ready = await lstat("/etc/systemd/system/private-server-import-mount@.service")
+      .then(() => lstat(importsRoot))
+      .then((info) => info.isDirectory())
+      .catch(() => false);
+    res.json({ ready, busy: importing, volumes: await discoverImportVolumes() });
+  });
+  app.post("/deployments/imports/:action", async (req, res) => {
+    const action = z.enum(["mount", "unmount"]).safeParse(req.params.action);
+    const payload = z.strictObject({ uuid: volumeUuid }).safeParse(req.body);
+    if (!action.success || !payload.success) return res.status(400).json({ error: "Disco no válido." });
+    if (importing) return res.status(409).json({ error: "Espera a que termine la operación anterior." });
+    importing = true;
+    const find = async () => (await discoverImportVolumes()).find((v) => v.uuid === payload.data.uuid);
+    try {
+      const volume = await find();
+      if (!volume) return res.status(404).json({ error: "El disco ya no está conectado." });
+      const target = action.data === "mount" ? "disponible" : "montado";
+      if (
+        volume.state !== target &&
+        volume.state !== (action.data === "mount" ? "montado" : "disponible")
+      )
+        return res.status(409).json({ error: "Este disco no se puede usar para importar.", volume });
+      if (volume.state === target)
+        await exec(
+          "/usr/bin/systemctl",
+          ["start", "private-server-import-" + action.data + "@" + payload.data.uuid + ".service"],
+          { timeout: 170_000 },
+        );
+      return res.json(await find());
+    } catch {
+      return res
+        .status(409)
+        .json({ error: importFailures[action.data], volume: await find().catch(() => undefined) });
+    } finally {
+      importing = false;
+    }
   });
   app.post("/storage/check", async (request, response) => {
     if (!z.strictObject({ confirmed: z.literal(true) }).safeParse(request.body).success) {

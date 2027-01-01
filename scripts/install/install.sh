@@ -176,9 +176,11 @@ if [[ -e $config/nginx.conf ]] && ! cmp -s "$config/nginx.conf" "$generated"; th
     cp -p "$config/nginx.conf" "$config/nginx.conf.previous"
 fi
 mv -T "$generated" "$config/nginx.conf"
-for unit in private-server-api.service private-server-nginx.service private-server-executor.service; do
+for unit in private-server-api.service private-server-nginx.service private-server-executor.service private-server-import-mount@.service private-server-import-unmount@.service; do
     install -m 0644 "$target/infrastructure/systemd/$unit" "/etc/systemd/system/$unit"
 done
+# Read-only disks for local imports are mounted here on demand and bound into Photos.
+install -d -m 0755 -o root -g root "$root/imports"
 # Preserve immutable launch settings of instances installed by the previous executor.
 "$root/runtime/node" --input-type=module - "$root/testing/executor" <<'NODE'
 import {readdir,readFile,writeFile,access} from "node:fs/promises"

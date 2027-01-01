@@ -115,11 +115,22 @@ export const contract = setup.extend({
 function guard(ok: unknown, reason: string): asserts ok {
   if (!ok) throw Error(reason);
 }
+/** Separate extension so earlier versions of the panel keep accepting the project. */
+const localImports = z.strictObject({
+  service: serviceName,
+  target: z
+    .string()
+    .max(160)
+    .regex(/^\/(?:[\w.-]+\/)*[\w.-]+$/)
+    .refine((v) => !v.split("/").some((p) => p === "." || p === "..")),
+  key: runtimeKey,
+});
 export function analyzeProject(text: string) {
   const doc = parseDocument(text, { strict: true, merge: true, uniqueKeys: true });
   guard(!doc.errors.length && !doc.warnings.length, "Revisa el formato y las claves de Compose.");
   const model = object(doc.toJS({ maxAliasCount: 24 }));
   const plan = contract.parse(model["x-private-server"] ?? {});
+  const imports = localImports.optional().parse(model["x-private-server-imports"]);
   guard(
     Object.keys(model).every(
       (k) => ["name", "services", "networks", "volumes", "version"].includes(k) || k.startsWith("x-"),
@@ -305,6 +316,10 @@ export function analyzeProject(text: string) {
     services[name] = service;
   }
   for (const job of jobs) guard(Object.hasOwn(services, job), "Tarea desconocida: " + job);
+  guard(
+    !imports || Object.hasOwn(services, imports.service),
+    "El servicio de importaciones locales no existe.",
+  );
   if (plan.web && !entries.some((e) => e.service === plan.web?.service && e.target === plan.web.target))
     entries.unshift(plan.web);
   const digest = createHash("sha256").update(text).digest("hex");
@@ -315,6 +330,7 @@ export function analyzeProject(text: string) {
     profiles: [...profiles],
     tasks: [...jobs],
     plan,
+    imports,
     mounts,
     variables: identifyInputs([...variables.values()], plan, { services }, [...jobs]),
     bindings,
