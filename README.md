@@ -1,4 +1,4 @@
-# Private Server
+# Private Server 
 
 Preparación y operación de un servidor físico Debian 13 administrado por SSH desde Windows.
 
