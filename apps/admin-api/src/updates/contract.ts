@@ -29,8 +29,12 @@ export const updaterConfig = z.strictObject({
     .optional(),
   // "gh" additionally runs `gh attestation verify` against the build provenance published by CI.
   attestation: z.enum(["off", "gh"]).optional(),
+  // "auto" (default) installs the CI package when it exists and otherwise builds the branch code
+  // on this server inside a throwaway container. "ci" only accepts packages published by CI.
+  build: z.enum(["auto", "ci"]).optional(),
 });
 export type UpdaterConfig = z.infer<typeof updaterConfig>;
+export type PackageOrigin = "ci" | "server";
 
 export const releaseInfo = z.object({
   repository: repositorySlug,
@@ -38,7 +42,7 @@ export const releaseInfo = z.object({
   commit: commitSha,
   version: z.string().max(40),
   builtAt: z.string().max(40),
-  source: z.enum(["ci", "manual"]),
+  source: z.enum(["ci", "manual", "server"]),
 });
 export type ReleaseInfo = z.infer<typeof releaseInfo>;
 
@@ -75,6 +79,7 @@ export type UpdateRequest = z.infer<typeof updateRequest>;
 export const stepIds = [
   "resolve",
   "download",
+  "build",
   "verify",
   "preflight",
   "backup",
@@ -85,7 +90,8 @@ export const stepIds = [
 export type StepId = (typeof stepIds)[number];
 export const stepLabels: Record<StepId, string> = {
   resolve: "Consultar el origen autorizado en GitHub",
-  download: "Descargar el paquete Linux publicado por CI",
+  download: "Descargar el paquete de CI o el código de la rama",
+  build: "Compilar el paquete en el servidor si CI no lo publicó",
   verify: "Verificar integridad y procedencia",
   preflight: "Comprobar espacio y operaciones en curso",
   backup: "Proteger el estado administrativo",
@@ -109,6 +115,8 @@ export type Availability = {
   totalChanges: number;
   changes: Change[];
   packageReady: boolean;
+  /** Where the package comes from: published by CI or built on this server from the branch code. */
+  origin?: PackageOrigin;
   message?: string;
 };
 export type Operation = {
@@ -210,6 +218,57 @@ export function checkManifest(
   if (bundle.digest && bundle.digest !== "sha256:" + value.artifact.sha256)
     throw Error("La huella registrada por GitHub no coincide con el manifiesto.");
   return value;
+}
+
+export const serverBuildImage = "node:24-bookworm-slim";
+
+/**
+ * `docker run` arguments that build the platform bundle from the extracted branch code. The
+ * container only sees the source and output folders, has no capabilities and is removed at the end.
+ */
+export function serverBuildArgs(input: {
+  name: string;
+  source: string;
+  output: string;
+  repository: string;
+  branch: string;
+  commit: string;
+}) {
+  const env = {
+    HOME: "/tmp/build-home",
+    npm_config_cache: "/tmp/npm-cache",
+    npm_config_update_notifier: "false",
+    npm_config_fund: "false",
+    npm_config_audit: "false",
+    RELEASE_REPOSITORY: repositorySlug.parse(input.repository),
+    RELEASE_BRANCH: branchName.parse(input.branch),
+    RELEASE_COMMIT: commitSha.parse(input.commit),
+    RELEASE_SOURCE: "server",
+  };
+  return [
+    "run",
+    "--rm",
+    "--name",
+    input.name,
+    "--pull=missing",
+    "--cap-drop=ALL",
+    "--security-opt=no-new-privileges",
+    "--memory=3g",
+    "--pids-limit=1024",
+    ...Object.entries(env).flatMap(([key, value]) => ["--env", key + "=" + value]),
+    "--volume",
+    input.source + ":/src",
+    "--volume",
+    input.output + ":/out",
+    "--workdir",
+    "/src",
+    serverBuildImage,
+    "bash",
+    "-euo",
+    "pipefail",
+    "-c",
+    "npm ci && bash scripts/install/build-bundle.sh /out",
+  ];
 }
 
 /** Rejects archive members that could escape the extraction directory or are not plain files. */

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the Linux platform bundle used by install.sh and by the independent updater.
 # Usage: build-bundle.sh OUTPUT_DIRECTORY   (run from any directory; requires Node 24 and npm)
-# Optional environment: RELEASE_REPOSITORY, RELEASE_BRANCH, RELEASE_COMMIT, RELEASE_SOURCE (ci|manual).
+# Optional environment: RELEASE_REPOSITORY, RELEASE_BRANCH, RELEASE_COMMIT, RELEASE_SOURCE (ci|manual|server).
 set -euo pipefail
 umask 022
 
@@ -15,7 +15,7 @@ repository=${RELEASE_REPOSITORY:-julidiossa20/private-server}
 branch=${RELEASE_BRANCH:-$(git -C "$root" rev-parse --abbrev-ref HEAD)}
 source=${RELEASE_SOURCE:-manual}
 [[ $commit =~ ^[a-f0-9]{40}$ ]] || fail 'Revisión no válida.'
-[[ $source == ci || $source == manual ]] || fail 'Origen de la versión no válido.'
+[[ $source == ci || $source == manual || $source == server ]] || fail 'Origen de la versión no válido.'
 [[ $(node -p 'process.versions.node.split(".")[0]') == 24 ]] || fail 'Usa Node 24.'
 
 stage=$(mktemp -d "$output/.stage.XXXXXXXX")
