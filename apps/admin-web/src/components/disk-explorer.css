@@ -493,6 +493,36 @@
   width: 100%;
   min-height: 44px;
 }
+.bin-dialog .bin-warning {
+  display: grid;
+  gap: 0.4rem;
+  margin-top: 1rem;
+  padding: 0.8rem;
+  border: 1px solid color-mix(in srgb, var(--warning) 45%, transparent);
+  border-radius: var(--radius, 10px);
+  background: color-mix(in srgb, var(--warning) 10%, transparent);
+}
+.bin-dialog .bin-warning p {
+  margin: 0;
+}
+.bin-dialog label.bin-accept {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-height: 44px;
+  margin-block: 0;
+}
+.bin-dialog .bin-accept input {
+  width: 1.3rem;
+  min-height: 1.3rem;
+  flex: none;
+}
+.trash-panel .bin-contents {
+  display: block;
+  margin-top: 0.25rem;
+  font-size: 0.8rem;
+  opacity: 0.85;
+}
 .trash-panel progress {
   width: 100%;
 }
@@ -618,6 +648,10 @@
   }
   .disk-bin-view .bin-entry label {
     grid-column: 1 / -1;
+  }
+  .disk-bin-view .bin-entry > .trash-reason {
+    grid-column: 1 / -1;
+    max-width: none;
   }
   .disk-center.tm .file-list .file-actions {
     flex-wrap: wrap;

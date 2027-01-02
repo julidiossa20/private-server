@@ -56,38 +56,50 @@ function FileIcon({ entry, open = false }: { entry: DiskEntry; open?: boolean })
 
 import { useLiveOperation } from "../hooks/useLiveOperation";
 import { api } from "../services/api";
+import { FieldMessage, useFieldErrors } from "./form-errors";
 
 type TrashReason =
   "reserved" | "in-use" | "permissions" | "special" | "mount" | "changed" | "unverifiable";
+type TrashContentsInfo = {
+  bytes: number;
+  files: number;
+  reserved: string[];
+  owners: number[];
+  shared: boolean;
+  special: number;
+};
 export type TrashEntry = {
   id: string;
   segments: string[];
   at: string;
   bytes?: number;
+  contents?: TrashContentsInfo;
   locked: boolean;
+  /** Removable with the reinforced confirmation: holds application data nobody uses. */
+  forcible?: boolean;
   reason?: TrashReason;
   residue?: boolean;
 };
 const reasons: Record<TrashReason, { label: string; hint: string }> = {
   reserved: {
-    label: "Datos reservados",
-    hint: "Contiene una base de datos, configuración o secreto. Revísalo desde la aplicación propietaria.",
+    label: "Datos de aplicación",
+    hint: "Contiene una base de datos, configuración o secreto. Si ningún despliegue lo usa, puedes eliminarlo con la confirmación reforzada.",
   },
   "in-use": {
     label: "En uso por una aplicación",
-    hint: "Lo usa un despliegue o un contenedor. Detén o elimina primero la aplicación vinculada.",
+    hint: "Lo usa un despliegue o un contenedor. Si el proyecto está en la papelera de despliegues, elimínalo definitivamente allí primero.",
   },
   permissions: {
-    label: "Permisos de aplicación",
-    hint: "Pertenece a una aplicación o admite escritura de otros usuarios. Usa «Asegurar permisos» si ya no lo necesita ninguna aplicación.",
+    label: "Archivos de una aplicación",
+    hint: "Pertenece a un usuario de aplicación (por ejemplo, PostgreSQL) o admite escritura de otros. Si ningún despliegue lo usa, puedes eliminarlo con la confirmación reforzada.",
   },
   special: {
     label: "Enlaces o archivos especiales",
-    hint: "Contiene accesos directos, dispositivos o archivos enlazados. Revísalo manualmente en el servidor.",
+    hint: "Contiene accesos directos, sockets o archivos enlazados. Se borran sin seguir los enlaces, con la confirmación reforzada.",
   },
   mount: {
     label: "Disco no verificable",
-    hint: "El montaje cambió o no se pudo confirmar. Comprueba la conexión del disco y actualiza.",
+    hint: "El montaje cambió o el contenido cruza a otro disco. Comprueba la conexión del disco y actualiza.",
   },
   changed: {
     label: "Contenido modificado",
@@ -99,17 +111,35 @@ const reasons: Record<TrashReason, { label: string; hint: string }> = {
   },
 };
 const reasonOf = (reason?: string) => reasons[reason as TrashReason] ?? reasons.unverifiable;
+const selectable = (entry: TrashEntry) => !entry.locked || Boolean(entry.forcible);
 const badgeOf = (entry: TrashEntry) =>
   !entry.locked
     ? { label: "Eliminable", tone: "ok" }
     : entry.reason === "in-use"
       ? { label: "En uso", tone: "danger" }
-      : { label: "Requiere revisión", tone: "review" };
+      : entry.forcible
+        ? { label: entry.reason ? "Con datos de aplicación" : "Sin medir", tone: "review" }
+        : { label: "Requiere revisión", tone: "review" };
+function describeContents(contents?: TrashContentsInfo) {
+  if (!contents) return "Se medirá antes de eliminar.";
+  const parts = [contents.files.toLocaleString("es") + " archivos y carpetas"];
+  if (contents.reserved.length) parts.push("incluye " + contents.reserved.join(", "));
+  if (contents.owners.length)
+    parts.push("carpetas de usuarios de aplicación (UID " + contents.owners.join(", ") + ")");
+  if (contents.shared) parts.push("carpetas con escritura compartida");
+  if (contents.special) parts.push(contents.special + " enlaces o archivos especiales");
+  return parts.join(" · ");
+}
 type TrashJob = {
   phase: "idle" | "running" | "complete" | "blocked" | "interrupted";
+  stage?: "measuring" | "removing";
   done: number;
   files: number;
+  totalFiles?: number;
+  bytes?: number;
+  totalBytes?: number;
   total: number;
+  force?: boolean;
   started: string;
   updated?: string;
   reason?: string;
@@ -120,34 +150,43 @@ function EmptyTrash({
   csrf,
   disabled,
   selected,
-  allowed,
+  candidates,
+  entries,
   refresh,
 }: {
   uuid: string;
   csrf: string;
   disabled: boolean;
   selected: TrashEntry[];
-  allowed: TrashEntry[];
+  candidates: TrashEntry[];
+  entries: TrashEntry[];
   refresh: () => Promise<void>;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
   const [review, setReview] = useState<TrashEntry[]>([]);
   const [confirmation, setConfirmation] = useState("");
+  const [accepted, setAccepted] = useState(false);
   const [job, setJob] = useState<TrashJob>();
   const [problem, setProblem] = useState("");
   const [locking, setLocking] = useState(false);
+  const { errors, report, clear, field, form: dialog } = useFieldErrors<HTMLDialogElement>();
   const updated = useRef(refresh);
   useEffect(() => {
     updated.current = refresh;
   }, [refresh]);
   const check = useCallback(
-    async (action: "status" | "purge", items: TrashEntry[] = []) => {
+    async (action: "status" | "purge" | "dismiss", items: TrashEntry[] = []) => {
       return api<TrashJob>("/deployments/storage/trash", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
         body: JSON.stringify(
           action === "purge"
-            ? { action, uuid, confirm: "ELIMINAR", ids: items.map((item) => item.id) }
+            ? {
+                action,
+                uuid,
+                confirm: "ELIMINAR",
+                force: items.some((item) => item.locked),
+                ids: items.map((item) => item.id),
+              }
             : { action, uuid },
         ),
       });
@@ -182,11 +221,19 @@ function EmptyTrash({
   function reviewItems(items: TrashEntry[]) {
     if (!items.length || items.length > 500 || disabled || active || locking) return;
     setConfirmation("");
+    setAccepted(false);
+    report({});
     setReview(items);
     dialog.current?.showModal();
   }
+  const sensitive = review.filter((item) => item.locked);
   async function start() {
-    if (!review.length || locked || confirmation !== "ELIMINAR") return;
+    if (!review.length || locked) return;
+    const issues: Record<string, string> = {};
+    if (confirmation !== "ELIMINAR") issues.confirmation = "Escribe ELIMINAR en mayúsculas.";
+    if (sensitive.length && !accepted)
+      issues.accepted = "Confirma que ninguna aplicación necesita estos datos.";
+    if (!report(issues)) return;
     setLocking(true);
     try {
       const result = await check("purge", review);
@@ -203,7 +250,16 @@ function EmptyTrash({
       setLocking(false);
     }
   }
+  async function dismiss() {
+    try {
+      setJob(await check("dismiss"));
+    } catch (error) {
+      setProblem(error instanceof Error ? error.message : "No se pudo cerrar el resultado.");
+    }
+  }
   const locked = Boolean(disabled || active || locking || !job);
+  const measuring = job?.stage === "measuring";
+  const reviewBytes = review.reduce((n, row) => n + (row.bytes ?? 0), 0);
   return (
     <>
       <div className="bin-actions">
@@ -213,96 +269,159 @@ function EmptyTrash({
           disabled={locked || !selected.length || selected.length > 500}
           onClick={() => reviewItems(selected)}
         >
-          Eliminar definitivamente ({selected.length})
+          Eliminar selección definitivamente ({selected.length})
         </button>
         <button
           type="button"
-          disabled={locked || !allowed.length || allowed.length > 500}
-          onClick={() => reviewItems(allowed)}
+          disabled={locked || !candidates.length || candidates.length > 500}
+          onClick={() => reviewItems(candidates)}
         >
-          Vaciar elementos eliminables ({allowed.length})
+          Vaciar todo lo que se puede eliminar ({candidates.length})
         </button>
       </div>
-      {allowed.length > 500 && (
+      {candidates.length > 500 && (
         <p>Selecciona grupos de hasta 500 elementos. Los protegidos permanecen en la papelera.</p>
       )}
       {job && job.phase !== "idle" && (
-        <OperationProgress
-          icon={Trash2}
-          title="Vaciado de la papelera"
-          state={
-            (
-              {
-                running: "running",
-                blocked: "interrupted",
-                interrupted: "interrupted",
-                complete: "done",
-              } as const
-            )[job.phase]
-          }
-          done={job.done}
-          total={job.total}
-          detail={
-            job.files +
-            " entradas procesadas" +
-            (job.phase === "interrupted" ? " · Interrumpida. Vuelve a revisar la selección." : "")
-          }
-          error={
-            job.phase === "blocked"
-              ? "Operación detenida; los elementos restantes siguen en la papelera. " +
-                (job.id
-                  ? "/" +
-                    (allowed.find((item) => item.id === job.id)?.segments.join("/") ??
-                      "elemento " + job.id.slice(0, 8)) +
-                    " · "
-                  : "") +
-                reasonOf(job.reason).label +
-                ": " +
-                reasonOf(job.reason).hint
-              : undefined
-          }
-          result={job.phase === "complete" ? "Eliminación finalizada." : undefined}
-          startedAt={job.started}
-          updatedAt={job.updated}
-        />
+        <>
+          <OperationProgress
+            icon={Trash2}
+            title={
+              job.force
+                ? "Vaciado de la papelera (incluye datos de aplicación)"
+                : "Vaciado de la papelera"
+            }
+            state={
+              (
+                {
+                  running: "running",
+                  blocked: "interrupted",
+                  interrupted: "interrupted",
+                  complete: "done",
+                } as const
+              )[job.phase]
+            }
+            done={measuring ? undefined : job.done}
+            total={measuring ? undefined : job.total}
+            bytes={
+              !measuring && job.totalBytes !== undefined
+                ? { done: job.bytes ?? 0, total: job.totalBytes }
+                : undefined
+            }
+            detail={
+              (measuring
+                ? "Midiendo el contenido: " + (job.totalFiles ?? 0).toLocaleString("es") + " archivos"
+                : job.files.toLocaleString("es") +
+                  (job.totalFiles ? " de " + job.totalFiles.toLocaleString("es") : "") +
+                  " archivos y carpetas eliminados") +
+              (job.phase === "interrupted" ? " · Interrumpida. Vuelve a revisar la selección." : "")
+            }
+            error={
+              job.phase === "blocked"
+                ? "Operación detenida; los elementos restantes siguen en la papelera. " +
+                  (job.id
+                    ? "/" +
+                      (entries.find((item) => item.id === job.id)?.segments.join("/") ??
+                        "elemento " + job.id.slice(0, 8)) +
+                      " · "
+                    : "") +
+                  reasonOf(job.reason).label +
+                  ": " +
+                  reasonOf(job.reason).hint
+                : undefined
+            }
+            result={
+              job.phase === "complete"
+                ? "Eliminación finalizada: " +
+                  job.done +
+                  " elementos, " +
+                  formatSize(job.bytes ?? 0) +
+                  " liberados. No queda nada en el disco."
+                : undefined
+            }
+            startedAt={job.started}
+            updatedAt={job.updated}
+          />
+          {!active && (
+            <div className="bin-actions">
+              <button type="button" onClick={() => void dismiss()}>
+                Entendido
+              </button>
+            </div>
+          )}
+        </>
       )}
       {problem && <p role="alert">{problem}</p>}
-      <dialog ref={dialog} className="bin-dialog" aria-label="Confirmar eliminación definitiva">
+      <dialog
+        ref={dialog}
+        className="bin-dialog"
+        aria-label="Confirmar eliminación definitiva"
+        onClose={() => setReview([])}
+      >
         <h3>Eliminar definitivamente</h3>
         <p>
-          Esta operación es irreversible. Si el disco se desconecta, la eliminación podría quedar
-          incompleta.
+          Esta operación es irreversible. Primero se mide todo lo seleccionado y después se borra sin
+          dejar carpetas ni registros. Si el disco se desconecta, la eliminación se detiene y podrás
+          reintentarla.
         </p>
         <code>Disco {uuid}</code>
         <ul>
           {review.map((item) => (
             <li key={item.id}>
-              /{item.segments.join("/")} · {formatSize(item.bytes)}
+              <b>/{item.segments.join("/")}</b> ·{" "}
+              {item.bytes === undefined ? "sin medir" : formatSize(item.bytes)}
+              {item.locked && <small> · {describeContents(item.contents)}</small>}
             </li>
           ))}
         </ul>
         <strong>
-          {review.length} elementos · {formatSize(review.reduce((n, row) => n + (row.bytes ?? 0), 0))}{" "}
-          ocupados
+          {review.length} elementos · {review.some((row) => row.bytes === undefined) ? "al menos " : ""}
+          {formatSize(reviewBytes)} ocupados
         </strong>
+        {sensitive.length > 0 && (
+          <div className="bin-warning" role="alert">
+            <b>
+              {sensitive.length === 1
+                ? "1 elemento contiene datos de aplicación"
+                : sensitive.length + " elementos contienen datos de aplicación"}
+            </b>
+            <p>
+              Bases de datos, configuraciones, secretos o archivos de usuarios de aplicación. Ningún
+              despliegue activo ni retirado los usa, pero no se podrán recuperar.
+            </p>
+            <label className="bin-accept">
+              <input
+                type="checkbox"
+                {...field("accepted")}
+                checked={accepted}
+                onChange={(event) => {
+                  setAccepted(event.target.checked);
+                  clear("accepted");
+                }}
+              />
+              Ninguna aplicación necesita estos datos
+            </label>
+            <FieldMessage name="accepted" errors={errors} />
+          </div>
+        )}
         <label>
           Escribe ELIMINAR para confirmar
           <input
+            {...field("confirmation")}
             value={confirmation}
             autoComplete="off"
-            onChange={(event) => setConfirmation(event.target.value)}
+            onChange={(event) => {
+              setConfirmation(event.target.value);
+              clear("confirmation");
+            }}
           />
         </label>
+        <FieldMessage name="confirmation" errors={errors} />
         <div className="bin-actions">
           <button type="button" disabled={locking} onClick={() => dialog.current?.close()}>
             Volver
           </button>
-          <button
-            type="button"
-            className="danger"
-            disabled={locked || confirmation !== "ELIMINAR"}
-            onClick={() => void start()}
-          >
+          <button type="button" className="danger" disabled={locked} onClick={() => void start()}>
             Eliminar definitivamente
           </button>
         </div>
@@ -318,7 +437,7 @@ function TrashContents({
   uuid,
   disabled,
   restore,
-  claim,
+  measured,
 }: {
   csrf: string;
   refresh: () => Promise<void>;
@@ -326,17 +445,37 @@ function TrashContents({
   uuid: string;
   disabled: boolean;
   restore: (ids: string[], title: string) => Promise<void>;
-  claim: (id: string, title: string) => Promise<void>;
+  measured: (entry: TrashEntry) => void;
 }) {
   const [selected, setSelected] = useState<string[]>([]);
-  const allowed = entries.filter((item) => !item.locked).map((item) => item.id);
+  const [measuring, setMeasuring] = useState<string>();
+  const [issue, setIssue] = useState("");
+  const allowed = entries.filter(selectable).map((item) => item.id);
   const chosen = allowed.filter((key) => selected.includes(key));
   const restorable = entries
-    .filter((item) => chosen.includes(item.id) && !item.residue)
+    .filter((item) => chosen.includes(item.id) && !item.locked && !item.residue)
     .map((item) => item.id);
   const total = entries.reduce((sum, row) => sum + (row.bytes ?? 0), 0);
-  const free = entries.filter((row) => !row.locked).reduce((sum, row) => sum + (row.bytes ?? 0), 0);
-  const blocked = entries.filter((row) => row.locked).length;
+  const free = entries.filter(selectable).reduce((sum, row) => sum + (row.bytes ?? 0), 0);
+  const blocked = entries.filter((row) => !selectable(row)).length;
+  const unmeasured = entries.some((row) => row.bytes === undefined);
+  async function measure(entry: TrashEntry) {
+    setMeasuring(entry.id);
+    setIssue("");
+    try {
+      measured(
+        await api<TrashEntry>("/deployments/storage/trash", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+          body: JSON.stringify({ action: "measure", uuid, id: entry.id }),
+        }),
+      );
+    } catch (error) {
+      setIssue(error instanceof Error ? error.message : "No se pudo medir el elemento.");
+    } finally {
+      setMeasuring(undefined);
+    }
+  }
   return (
     <section aria-label="Papelera" className="trash-panel">
       <header>
@@ -346,7 +485,10 @@ function TrashContents({
       <div className="trash-summary">
         <div>
           <span>Espacio recuperable</span>
-          <strong>{formatSize(free)}</strong>
+          <strong>
+            {unmeasured ? "Al menos " : ""}
+            {formatSize(free)}
+          </strong>
         </div>
         <div>
           <span>Elementos protegidos</span>
@@ -354,9 +496,10 @@ function TrashContents({
         </div>
       </div>
       <p>
-        {entries.length} elementos · {entries.some((row) => row.bytes === undefined) ? "Al menos " : ""}
+        {entries.length} elementos · {unmeasured ? "Al menos " : ""}
         {formatSize(total)} ocupados
       </p>
+      {issue && <p role="alert">{issue}</p>}
       {!entries.length ? (
         <p>Sin elementos.</p>
       ) : (
@@ -369,7 +512,7 @@ function TrashContents({
                 checked={Boolean(allowed.length) && chosen.length === allowed.length}
                 onChange={(e) => setSelected(e.target.checked ? allowed : [])}
               />{" "}
-              Todos los disponibles
+              Seleccionar todos los que se pueden eliminar ({allowed.length})
             </label>
             <button
               type="button"
@@ -384,8 +527,9 @@ function TrashContents({
             csrf={csrf}
             disabled={disabled}
             refresh={refresh}
+            entries={entries}
             selected={entries.filter((e) => chosen.includes(e.id))}
-            allowed={entries.filter((e) => !e.locked)}
+            candidates={entries.filter(selectable)}
           />
           <div className="bin-head" aria-hidden="true">
             <b>Nombre</b>
@@ -398,7 +542,7 @@ function TrashContents({
               <label>
                 <input
                   type="checkbox"
-                  disabled={disabled || t.locked}
+                  disabled={disabled || !selectable(t)}
                   checked={chosen.includes(t.id)}
                   onChange={(e) =>
                     setSelected(
@@ -416,26 +560,32 @@ function TrashContents({
                   {t.segments[0] === "deployments" ? "Proyecto retirado" : "Sin aplicaciones asociadas"}{" "}
                   · <time dateTime={t.at}>{new Date(t.at).toLocaleString("es")}</time>
                 </small>
+                {t.locked && t.reason !== "in-use" && (
+                  <small className="bin-contents">{describeContents(t.contents)}</small>
+                )}
               </div>
-              <span>{t.bytes === undefined ? "Sin medir" : formatSize(t.bytes)}</span>
+              <span>
+                {t.bytes === undefined ? (
+                  <button
+                    type="button"
+                    disabled={disabled || Boolean(measuring)}
+                    onClick={() => void measure(t)}
+                  >
+                    {measuring === t.id ? "Midiendo…" : "Medir"}
+                  </button>
+                ) : (
+                  formatSize(t.bytes)
+                )}
+              </span>
               {t.residue ? (
                 <span title="El contenido ya se eliminó; solo queda el registro. Elimínalo definitivamente para cerrarlo.">
                   Resto de una eliminación interrumpida
                 </span>
-              ) : t.locked ? (
+              ) : t.locked && t.reason ? (
                 <span className="trash-reason" title={reasonOf(t.reason).hint}>
                   <LockKeyhole />
                   {reasonOf(t.reason).label}
                   <small>{reasonOf(t.reason).hint}</small>
-                  {t.reason === "permissions" && (
-                    <button
-                      type="button"
-                      disabled={disabled}
-                      onClick={() => void claim(t.id, t.segments.join("/"))}
-                    >
-                      Asegurar permisos
-                    </button>
-                  )}
                 </span>
               ) : (
                 <button
@@ -472,11 +622,7 @@ export function DiskExplorer({
   const [issue, setIssue] = useState("");
   const [measuring, setMeasuring] = useState(false);
   const measured = useLiveOperation(["measure"], measuring);
-  async function move(
-    action: "trash" | "list" | "restore" | "claim",
-    selected?: string,
-    ids?: string[],
-  ) {
+  async function move(action: "trash" | "list" | "restore", selected?: string, ids?: string[]) {
     if (mutating || busy) return;
     const confirm =
       action === "trash"
@@ -488,15 +634,8 @@ export function DiskExplorer({
               "\\nSe conservará en el disco. Escribe el nombre exacto: " +
               selected,
           )
-        : action === "claim"
-          ? window.prompt(
-              "Asegurar permisos de /" +
-                selected +
-                "\nLas carpetas pasarán a ser del administrador y ninguna aplicación podrá volver a escribir en ellas. Úsalo solo si ya no las necesita ninguna aplicación. Escribe ASEGURAR para continuar.",
-            )
-          : undefined;
+        : undefined;
     if (action === "trash" && confirm !== selected) return;
-    if (action === "claim" && confirm !== "ASEGURAR") return;
     if (action === "restore" && !window.confirm("¿Restaurar " + selected + " sin reemplazar archivos?"))
       return;
     setMutating(true);
@@ -511,8 +650,6 @@ export function DiskExplorer({
       try {
         if (action === "trash") await call({ action, uuid, segments: [...path, selected], confirm });
         if (action === "restore") for (const id of ids ?? []) await call({ action, uuid, id });
-        if (action === "claim")
-          for (const id of ids ?? []) await call({ action, uuid, id, confirm: "ASEGURAR" });
       } finally {
         if (action !== "list") await scan(path);
         if (trashOnly) setTrash(await call({ action: "list", uuid }));
@@ -660,7 +797,9 @@ export function DiskExplorer({
             uuid={uuid}
             disabled={mutating || busy}
             restore={(ids, title) => move("restore", title, ids)}
-            claim={(id, title) => move("claim", title, [id])}
+            measured={(entry) =>
+              setTrash((list) => list?.map((item) => (item.id === entry.id ? entry : item)))
+            }
           />
         ) : (
           <p role="status">{mutating ? "Leyendo la papelera…" : "Actualiza para consultar el disco."}</p>

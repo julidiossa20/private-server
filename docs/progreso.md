@@ -272,13 +272,47 @@ Se activó d0f186b77e2fe56d28c406c5 por SSH con el instalador del repositorio y 
 - Huella CSS `e53113bc…` idéntica entre la compilación local y el servidor. JS `59696cbc…` sin cambios. WD montado por UUID `83c883b4…`.
 - Cambios visuales incluidos: layout full-width en TerraMaster y almacenamiento interno, tipografía más ligera, tablas con encabezados en mayúsculas pequeñas, botones secundarios transparentes, barras de progreso adelgazadas, colores con mayor contraste.
 
+## Limpieza completa del almacenamiento
+
+Estado: implementada y validada en local con pruebas y datos simulados; pendiente de validación en el Samsung.
+
+- **Causas observadas en el Samsung:**
+  - Papelera de TerraMaster: el recorrido rechazaba nombres reservados (`db`, `pg*`, `postgres*`, `config*`, `secrets`…) y carpetas con propietario distinto de root o escritura para otros. PostgreSQL crea sus carpetas con los UID 70 y 999, así que los 17 elementos de `deployments/` quedaban «Requiere revisión», «Sin medir» y fuera de toda selección.
+  - «Asegurar permisos» repetía la misma comprobación en seco y fallaba por los nombres reservados, así que nunca desbloqueaba nada.
+  - El estado de la última purga (`.trash-<uuid>.json`) nunca se cerraba y mostraba «1 de 1, eliminación finalizada».
+  - Docker: la interfaz solo ofrecía imágenes cuando había imágenes sin etiqueta, y la API solo ejecutaba `image prune`. Las 54 imágenes etiquetadas sin contenedor nunca aparecían.
+  - Revisiones antiguas: el esquema aceptaba nombres de 80 caracteres y las claves de revisión tienen 105, así que cualquier selección devolvía 400.
+- **Papelera:** `trash-tree.ts` mide y borra con un único recorrido por descriptores, sin seguir enlaces ni cruzar montajes. Comprueba dispositivo, inodo y `mnt_id`, vuelve a comprobar el inodo antes de cada borrado y admite hasta 128 niveles. `trashVerdict` separa lo sensible (datos reservados, propietarios de aplicación, enlaces), que se puede forzar si nada lo usa, de lo que nunca se fuerza: en uso, montaje cambiado o no verificable. Nuevas acciones `measure` (20 s) y `dismiss`. `purge` admite `force`. La purga mide primero y después borra, informa de archivos y bytes, y retira el registro y la caja `.panel-trash` vacía. `claim` se retira.
+- **Docker:** `docker-cleanup.ts` calcula el plan a partir de `system/df`, `containers/json?all=true` y `networks`. Los recursos de despliegues activos o retirados, los de la plataforma y lo necesario para deshacer la última actualización quedan protegidos. Los puntos de recuperación anteriores (`revision-*.json`) solo se borran con `includeRecovery`. Los volúmenes exigen `ELIMINAR VOLÚMENES`. La limpieza corre en segundo plano y se consulta con `status`.
+- **Decisión:** se conserva por defecto el punto de recuperación que permite deshacer la última actualización. Los anteriores se ofrecen con un interruptor explícito para quien quiera vaciarlo todo.
+- **Revisiones:** nombres validados con `residualName`. Las revisiones citadas solo por configuraciones archivadas se listan con `archivedBy` y se borran después de esas configuraciones. Cada elemento se borra por separado y la respuesta incluye `failures`.
+- **Interfaz:** grupo «Docker sin uso» con «Protegidos» y sus motivos, «Seleccionar todo el grupo», «Limpiar todo lo que no se usa», confirmación de volúmenes con error por campo y resultado con el espacio realmente liberado. Se pueden marcar elementos de 0 B. En la papelera: «Seleccionar todos los que se pueden eliminar» incluye los elementos con datos de aplicación, el diálogo explica su contenido y pide «Ninguna aplicación necesita estos datos» y `ELIMINAR`, «Medir» calcula lo que está sin medir y «Entendido» cierra el resultado.
+- **Archivos:** `apps/admin-api/src/{trash-tree,disk-trash,docker-cleanup,retired-cleanup,system-inventory}.ts`, `deployments/{runner,proxy}.ts`; `apps/admin-web/src/components/{DiskExplorer,StorageOverview}.tsx`, `disk-explorer.css`, `system-disk.css`; `docs/despliegues.md`; prueba `tests/storage-cleanup.test.ts`.
+- **Comprobado en local:**
+  - Pruebas de veredicto: datos de PostgreSQL con UID 70 y 999 eliminables con confirmación; rechazo si algo los usa o cambia el montaje.
+  - Esquema de la papelera: `force`, `measure` y `dismiss` válidos; `claim` rechazado.
+  - Plan de Docker: imágenes sin uso listadas; protegidas las usadas, las del despliegue, la de deshacer y las de la plataforma.
+  - Selección de Docker: recuperación y volúmenes solo con permiso explícito; se añaden los contenedores necesarios.
+  - Revisiones: se acepta la clave de 105 caracteres.
+  - En Linux (CI): borrado sin residuos que conserva el destino de los enlaces, y limpieza de revisiones que conserva la activa.
+  - Capturas a 320, 768 y 1920 px sin desbordamiento de contenido.
+- **Validar en el Samsung:**
+  1. Instala la versión y abre TerraMaster → Carpetas → Papelera. Los elementos de `deployments/` deben aparecer como «Con datos de aplicación» y se deben poder seleccionar.
+  2. Pulsa «Medir» en uno «Sin medir».
+  3. Pulsa «Seleccionar todos los que se pueden eliminar» → «Eliminar selección definitivamente». Revisa el contenido, marca la casilla y escribe `ELIMINAR`. Espera a que el progreso termine y comprueba `sudo ls -la /mnt/private-storage/.panel-trash` (no debe existir) y `df -h`.
+  4. Comprueba que un elemento de un proyecto de la Papelera de despliegues sigue «En uso».
+  5. En Almacenamiento del sistema → «Docker sin uso», revisa «Protegidos». Las imágenes de los proyectos instalados deben estar ahí. Pulsa «Limpiar todo lo que no se usa» y confirma. Compara con `docker system df` antes y después y verifica que las apps siguen respondiendo.
+  6. Opcional: activa «Incluir puntos de recuperación anteriores».
+  7. En «Revisiones antiguas», selecciona el grupo y libera el espacio. El resultado debe indicar el espacio liberado sin errores.
+  8. Revisa Actividad: «Limpieza de Docker · N recursos» y «eliminación definitiva (incluye datos de aplicación)».
+
 ## Papelera de TerraMaster · motivos de bloqueo
 
 Estado: implementada, pendiente de validación.
 
 - Cada elemento protegido muestra su motivo y cómo resolverlo: datos reservados, en uso por una aplicación, permisos de aplicación, enlaces o archivos especiales, disco no verificable, contenido modificado o no verificable.
 - La papelera resume el espacio ocupado, el espacio recuperable y los elementos protegidos. «Vaciar elementos eliminables» solo incluye los elementos sin bloqueo.
-- Nueva acción «Asegurar permisos» (`claim`, confirmación `ASEGURAR`) para elementos ya en la papelera que no usa ninguna aplicación. Primero recorre el árbol sin cambios y rechaza enlaces, archivos especiales y nombres reservados. Después asigna las carpetas a root y retira la escritura de grupo y otros. Los archivos conservan propietario y modo.
+- ~~Nueva acción «Asegurar permisos» (`claim`)~~ Retirada en «Limpieza completa del almacenamiento»: no volvía eliminables los elementos con datos de aplicación. La sustituye la eliminación definitiva con confirmación reforzada.
 - Los restos de una eliminación interrumpida, con el contenido ya borrado y solo el registro, aparecen en la lista y se pueden cerrar con la eliminación definitiva.
 - La eliminación sigue validando toda la selección antes de borrar. Si se detiene, el estado guarda el motivo y el elemento que la bloqueó. Las respuestas 409 incluyen el motivo.
 - Validación posterior: listar una papelera con carpetas de PostgreSQL, datos de una aplicación activa y enlaces simbólicos; asegurar permisos de una carpeta retirada con propietario 999; interrumpir una purga y cerrar el resto; repetir `tests/trash-isolated.test.ts` en Linux con `PS_SYNTHETIC_TRASH=yes`.
@@ -287,7 +321,7 @@ Estado: implementada, pendiente de validación.
 Estado: implementada pendiente de validación.
 
 - **Resumen:** «X de Y utilizados», espacio libre y barra por grupos: Sistema y servicios (Protegido), Imágenes Docker (Revisar), Caché de compilación (Limpiable), Puntos de recuperación (Revisar) y Registros y temporales (Revisar). «Sistema y servicios» es el resto del espacio usado.
-- **Limpieza selectiva:** `POST /deployments/storage/docker` con `target` `cache` (`docker builder prune --force`, solo caché sin uso) o `images` (`docker image prune --force`, solo imágenes sin etiqueta). Exige la confirmación `LIBERAR`, se bloquea durante despliegues, mide el espacio recuperado y queda en la auditoría. Nunca borra volúmenes, imágenes en uso ni puntos de recuperación.
+- **Limpieza selectiva:** ~~`target` `cache` o `images` (solo imágenes sin etiqueta)~~ Sustituida en «Limpieza completa del almacenamiento» por el plan de Docker sin uso con acciones `preview`, `clean` y `status`.
 - **Inventario:** `dockerInventory` añade `dangling` y `danglingBytes` (tamaño exclusivo de las imágenes sin etiqueta ni contenedor).
 - **Archivos:** `system-inventory.ts`, `deployments/runner.ts`, `deployments/proxy.ts`, `StorageOverview.tsx`, `SystemDisk.tsx`, `system-disk.css`, `docs/despliegues.md`, `tests/system-inventory.test.ts`.
 

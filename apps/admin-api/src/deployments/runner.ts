@@ -1,22 +1,20 @@
 import { execFile } from "node:child_process";
 import { createHash, randomUUID, X509Certificate } from "node:crypto";
-import {
-  chmod,
-  lstat,
-  mkdir,
-  readdir,
-  readFile,
-  rename,
-  statfs,
-  unlink,
-  writeFile,
-} from "node:fs/promises";
+import { chmod, lstat, mkdir, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import express, { type ErrorRequestHandler } from "express";
 import { z } from "zod";
 import { diskQuery, inspectDisk } from "../disk-center.js";
-import { blockMessages, trashOp, trashRequest } from "../disk-trash.js";
+import { blockMessages, type TrashProgress, trashOp, trashRequest } from "../disk-trash.js";
+import {
+  deploymentRefs,
+  dockerSnapshot,
+  expandSelection,
+  freeBytes,
+  planDockerCleanup,
+  removeDockerItem,
+} from "../docker-cleanup.js";
 import {
   browseVolume,
   discoverImportVolumes,
@@ -29,12 +27,18 @@ import {
   volumeUuid,
 } from "../local-imports.js";
 import { type ActiveOperation, blockingLabels, createTracker, tracked } from "../operations.js";
-import { cleanResiduals, purgeRetired, residuals, retiredPlan } from "../retired-cleanup.js";
+import {
+  cleanResiduals,
+  purgeRetired,
+  residualName,
+  residuals,
+  retiredPlan,
+} from "../retired-cleanup.js";
 import { cleanArchives, inspectRevisions, platformSpace, revisionRoot } from "../revision-space.js";
 import { inspectExternalStorage } from "../storage.js";
 import { policySelection, policyStore, retentionPolicy } from "../storage-policy.js";
 import { systemInventory } from "../system-inventory.js";
-import { blockReason, TrashBlock } from "../trash-tree.js";
+import { blockReason, MeasureLimit, TrashBlock } from "../trash-tree.js";
 import { updateInProgress } from "../updates/contract.js";
 import {
   type DataPlan,
@@ -1037,43 +1041,138 @@ export function createRunner() {
       accepting = false;
     }
   });
-  const dockerCleanup = z.strictObject({
-    target: z.enum(["cache", "images"]),
-    confirmation: z.literal("LIBERAR"),
-  });
-  // Only unused build cache and untagged images without containers; volumes and tagged images stay.
+  const dockerRequest = z.discriminatedUnion("action", [
+    z.strictObject({ action: z.literal("preview") }),
+    z.strictObject({ action: z.literal("status") }),
+    z.strictObject({
+      action: z.literal("clean"),
+      items: z
+        .array(z.string().regex(/^(?:container|image|network|volume|cache):[A-Za-z0-9_.:-]{1,160}$/))
+        .min(1)
+        .max(500),
+      includeRecovery: z.boolean().default(false),
+      confirmation: z.literal("LIBERAR"),
+      volumeConfirmation: z.literal("ELIMINAR VOLÚMENES").optional(),
+    }),
+  ]);
+  type DockerJob = {
+    phase: "idle" | "running" | "complete";
+    done: number;
+    total: number;
+    removed: string[];
+    failures: string[];
+    skipped: number;
+    freed: number;
+    started?: string;
+    updated?: string;
+  };
+  let dockerJob: DockerJob = {
+    phase: "idle",
+    done: 0,
+    total: 0,
+    removed: [],
+    failures: [],
+    skipped: 0,
+    freed: 0,
+  };
+  async function dockerPlan() {
+    const entries = [];
+    for (const name of (await readdir(state)).filter((n) => deploymentName.safeParse(n).success)) {
+      const entry = await load(name).catch(() => undefined);
+      const retired = entry?.status === "retired";
+      // Both naming schemes stay protected for every registered project.
+      entries.push({ name, project: "ps-" + name, retired }, { name, project: project(name), retired });
+    }
+    const { snapshot, root } = await dockerSnapshot();
+    return {
+      root,
+      items: planDockerCleanup(snapshot, await deploymentRefs(state, entries), [...imageAllowlist]),
+    };
+  }
+  // Unused Docker resources, always recomputed before removing anything.
   app.post("/deployments/storage/docker", async (req, res) => {
-    const payload = dockerCleanup.safeParse(req.body);
+    const payload = dockerRequest.safeParse(req.body);
     if (!payload.success) return res.status(400).json({ error: "Selección o confirmación incorrecta." });
-    if (accepting || working.size)
-      return res.status(409).json({ error: "Espera a que termine el despliegue." });
+    const input = payload.data;
+    if (input.action === "status") return res.json(dockerJob);
+    if (input.action === "preview") {
+      try {
+        return res.json({ items: (await dockerPlan()).items, job: dockerJob });
+      } catch {
+        return res.status(409).json({ error: "Docker no devolvió un inventario verificable." });
+      }
+    }
+    if (input.items.some((key) => key.startsWith("volume:")) && !input.volumeConfirmation)
+      return res.status(400).json({
+        error: "Para borrar volúmenes escribe ELIMINAR VOLÚMENES.",
+        field: "volumeConfirmation",
+      });
+    if (accepting || working.size || dockerJob.phase === "running")
+      return res.status(409).json({ error: "Espera a que termine la operación en curso." });
     accepting = true;
+    let detached = false;
     try {
-      const free = async () => {
-        const info = await statfs("/");
-        return info.bavail * info.bsize;
+      const plan = await dockerPlan();
+      const selection = expandSelection(plan.items, input.items, {
+        includeRecovery: input.includeRecovery,
+        volumes: Boolean(input.volumeConfirmation),
+      });
+      if (!selection.items.length)
+        return res.status(409).json({
+          error: "Los recursos seleccionados ya no existen o ahora están en uso. Actualiza la lista.",
+        });
+      const before = await freeBytes(plan.root);
+      const now = new Date().toISOString();
+      const job: DockerJob = {
+        phase: "running",
+        done: 0,
+        total: selection.items.length,
+        removed: [],
+        failures: [],
+        skipped: selection.skipped.length,
+        freed: 0,
+        started: now,
+        updated: now,
       };
-      const before = await free();
-      await tracked(
-        tracker,
-        "docker",
-        payload.data.target === "cache"
-          ? "Limpieza de la caché de compilación"
-          : "Limpieza de imágenes sin etiqueta",
-        () =>
-          docker(
-            payload.data.target === "cache"
-              ? ["builder", "prune", "--force"]
-              : ["image", "prune", "--force"],
-          ),
-      );
-      return res.json({ target: payload.data.target, delta: (await free()) - before });
+      dockerJob = job;
+      const handle = tracker.start("docker", "Limpieza de Docker", {
+        done: 0,
+        total: job.total,
+        unit: "items",
+      });
+      detached = true;
+      void (async () => {
+        for (const item of selection.items) {
+          handle.update({ done: job.done, detail: item.name });
+          try {
+            await removeDockerItem(docker, item);
+            job.removed.push(item.name);
+          } catch {
+            job.failures.push(
+              "No se pudo eliminar " +
+                item.name +
+                ". Puede que algo haya empezado a usarlo; actualiza la lista y reinténtalo.",
+            );
+          }
+          job.done++;
+          job.updated = new Date().toISOString();
+        }
+        job.freed = Math.max(0, (await freeBytes(plan.root)) - before);
+      })()
+        .catch(() => job.failures.push("La limpieza se interrumpió."))
+        .finally(() => {
+          job.phase = "complete";
+          job.updated = new Date().toISOString();
+          handle.end();
+          accepting = false;
+        });
+      return res.status(202).json(job);
     } catch {
       return res.status(409).json({
         error: "Docker no completó la limpieza. Actualiza el inventario y revisa los servicios.",
       });
     } finally {
-      accepting = false;
+      if (!detached) accepting = false;
     }
   });
   let activeTrash: string | undefined;
@@ -1082,14 +1181,20 @@ export function createRunner() {
     if (!payload.success) return res.status(400).json({ error: "Ruta o confirmación incorrecta." });
     const input = payload.data;
     const file = join(state, ".trash-" + input.uuid + ".json");
-    if (input.action === "status") {
+    if (input.action === "status" || input.action === "dismiss") {
       const raw = await readFile(file, "utf8").catch((e) => {
         if (e.code !== "ENOENT") throw e;
       });
       if (!raw) return res.json({ phase: "idle" });
       const saved = JSON.parse(raw);
       if (saved.phase === "running" && activeTrash !== input.uuid) saved.phase = "interrupted";
-      return res.json(saved);
+      if (input.action === "status") return res.json(saved);
+      if (saved.phase === "running")
+        return res.status(409).json({ error: "Espera a que termine el vaciado." });
+      await unlink(file).catch((e) => {
+        if (e.code !== "ENOENT") throw e;
+      });
+      return res.json({ phase: "idle" });
     }
     if (working.size || accepting)
       return res.status(409).json({ error: "Espera a que termine el despliegue." });
@@ -1126,20 +1231,24 @@ export function createRunner() {
         return false;
       };
       if (input.action === "purge") {
-        const progress: {
+        const progress: TrashProgress & {
           phase: string;
-          done: number;
-          files: number;
           total: number;
+          force: boolean;
           started: string;
           updated: string;
           reason?: string;
           id?: string;
         } = {
           phase: "running",
+          stage: "measuring",
           done: 0,
           files: 0,
+          totalFiles: 0,
+          bytes: 0,
+          totalBytes: 0,
           total: input.ids.length,
+          force: input.force,
           started: new Date().toISOString(),
           updated: new Date().toISOString(),
         };
@@ -1157,10 +1266,20 @@ export function createRunner() {
           total: input.ids.length,
           unit: "items",
         });
-        void trashOp(input, inUse, async (done, files) => {
-          progress.done = done;
-          progress.files = files;
-          handle.update({ done, files });
+        void trashOp(input, inUse, async (status) => {
+          Object.assign(progress, status);
+          const mib = (bytes: number) => (bytes / 1024 ** 2).toFixed(1).replace(".", ",") + " MiB";
+          handle.update(
+            status.stage === "measuring"
+              ? { files: status.totalFiles, detail: "Midiendo el contenido" }
+              : {
+                  done: status.done,
+                  total: input.ids.length,
+                  unit: "items",
+                  files: status.files,
+                  detail: mib(status.bytes) + " de " + mib(status.totalBytes) + " liberados",
+                },
+          );
           await persist();
         })
           .then(
@@ -1187,6 +1306,10 @@ export function createRunner() {
       }
       res.json(await trashOp(input, inUse));
     } catch (error) {
+      if (error instanceof MeasureLimit)
+        return res.status(409).json({
+          error: "La medición superó el tiempo disponible. El tamaño se calculará al eliminar.",
+        });
       const reason = error instanceof TrashBlock ? error.reason : undefined;
       res.status(409).json({
         error: reason
@@ -1269,7 +1392,7 @@ export function createRunner() {
     z.strictObject({
       action: z.literal("clean"),
       confirmation: z.literal("LIBERAR"),
-      names: z.array(z.string().max(80)).min(1).max(200),
+      names: z.array(z.string().regex(residualName)).min(1).max(200),
     }),
   ]);
   app.post("/deployments/storage/residuals", async (req, res) => {

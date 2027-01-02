@@ -131,25 +131,34 @@ export function runnerProxy(
             status,
           response.locals.session.username,
         );
-      if (req.path === "/storage/docker")
+      if (req.path === "/storage/docker" && req.body?.action === "clean")
         record(
           database,
           "Limpieza de Docker · " +
-            (req.body?.target === "cache" ? "caché de compilación" : "imágenes sin etiqueta") +
+            (Array.isArray(req.body?.items) ? req.body.items.length : 0) +
+            " recursos" +
+            (req.body?.includeRecovery ? " · incluye puntos de recuperación" : "") +
+            (req.body?.volumeConfirmation ? " · incluye volúmenes" : "") +
             " · " +
             status,
           response.locals.session.username,
         );
-      if (req.path === "/storage/trash")
+      if (
+        req.path === "/storage/trash" &&
+        req.body?.action !== "status" &&
+        req.body?.action !== "measure"
+      )
         record(
           database,
           "Papelera · " +
             (req.body?.action === "purge"
-              ? "eliminación definitiva"
+              ? req.body?.force === true
+                ? "eliminación definitiva (incluye datos de aplicación)"
+                : "eliminación definitiva"
               : req.body?.action === "restore"
                 ? "restaurar"
-                : req.body?.action === "claim"
-                  ? "asegurar permisos"
+                : req.body?.action === "dismiss"
+                  ? "cerrar resultado"
                   : req.body?.action === "trash"
                     ? "mover"
                     : "consultar") +

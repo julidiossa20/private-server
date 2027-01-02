@@ -105,9 +105,9 @@ async function readState(directory: string) {
   return text;
 }
 
-async function secureDirectory(path: string, device: number) {
+async function secureDirectory(path: string, device: number, owner = 0) {
   const info = await lstat(path);
-  if (!info.isDirectory() || info.uid !== 0 || info.dev !== device || info.mode & 0o022)
+  if (!info.isDirectory() || info.uid !== owner || info.dev !== device || info.mode & 0o022)
     throw Error("Ruta sin proteger: " + path);
   return info;
 }
@@ -346,26 +346,40 @@ export type Residual = {
   name: string;
   bytes: number;
   age: number;
+  /** Archived configurations that still cite this revision; they must go first. */
+  archivedBy?: string[];
 };
 
-/** Every revision key mentioned by any project's state, including archived configurations. */
-async function referencedRevisions(state: string) {
-  let text = "";
+export const residualName = /^(?:\.removed-[a-f0-9-]{36}|stage-[a-f0-9]{24}|[a-f0-9]{40}-[a-f0-9]{64})$/;
+
+/**
+ * Revision keys cited by registered projects (kept) and by archived configurations of removed
+ * projects (freed together with them). Registered projects include retired ones.
+ */
+async function revisionUsage(state: string) {
+  let live = await readState(state);
+  const archived = new Map<string, string[]>();
   for (const item of await readdir(state, { withFileTypes: true }).catch(() => [])) {
-    if (item.isDirectory()) text += await readState(join(state, item.name));
+    if (!item.isDirectory()) continue;
+    const text = await readState(join(state, item.name));
+    if (!/^\.removed-[a-f0-9-]{36}$/.test(item.name)) {
+      live += text;
+      continue;
+    }
+    for (const key of revisionKeys(text)) archived.set(key, [...(archived.get(key) ?? []), item.name]);
   }
-  text += await readState(state);
-  return revisionKeys(text);
+  return { live: revisionKeys(live), archived };
 }
 
 /**
  * Archived configurations (".removed-*"), interrupted extractions ("stage-*") and downloaded
- * revisions that no project state references any more, all older than 1 h. The active revision
- * and the ones recovery points need are referenced by their state, so they never appear.
+ * revisions that no registered project references any more, all older than 1 h. The active
+ * revision and the ones recovery points need are referenced by their state, so they never
+ * appear. A revision cited only by archived configurations lists them in `archivedBy`.
  */
-export async function residuals(state: string, root: string, now = Date.now()) {
+export async function residuals(state: string, root: string, now = Date.now(), owner = 0) {
   const device = (await lstat("/")).dev;
-  const used = await referencedRevisions(state);
+  const usage = await revisionUsage(state);
   const rows: Residual[] = [];
   for (const [base, kind, pattern] of [
     [state, "archived", /^\.removed-[a-f0-9-]{36}$/],
@@ -373,14 +387,28 @@ export async function residuals(state: string, root: string, now = Date.now()) {
     [root, "revision", revisionKey],
   ] as const) {
     for (const name of await readdir(base).catch(() => [] as string[])) {
-      if (!pattern.test(name) || (kind === "revision" && used.has(name))) continue;
+      if (!pattern.test(name) || (kind === "revision" && usage.live.has(name))) continue;
       const path = join(base, name);
-      const info = await secureDirectory(path, device).catch(() => undefined);
+      const info = await secureDirectory(path, device, owner).catch(() => undefined);
       if (!info || now - info.mtimeMs < residualAge) continue;
-      rows.push({ kind, name, bytes: await measure(path).catch(() => 0), age: now - info.mtimeMs });
+      const archivedBy = kind === "revision" ? usage.archived.get(name) : undefined;
+      rows.push({
+        kind,
+        name,
+        bytes: await measure(path).catch(() => 0),
+        age: now - info.mtimeMs,
+        ...(archivedBy ? { archivedBy } : {}),
+      });
     }
   }
   return rows;
+}
+
+/** Order of removal: archived configurations first, then what they released. */
+export function residualPlan(rows: Residual[], names: string[]) {
+  const wanted = new Set(names);
+  const order = { archived: 0, extraction: 1, revision: 2 };
+  return rows.filter((row) => wanted.has(row.name)).sort((a, b) => order[a.kind] - order[b.kind]);
 }
 
 export async function cleanResiduals(
@@ -388,16 +416,28 @@ export async function cleanResiduals(
   root: string,
   names: string[],
   onProgress?: (done: number, total: number, name: string) => void,
+  owner = 0,
 ) {
   const before = await freeSpace("/");
   // Listed again right before deleting: anything referenced meanwhile is no longer a residual.
-  const selected = (await residuals(state, root)).filter((item) => names.includes(item.name));
+  const remove = residualPlan(await residuals(state, root, Date.now(), owner), names);
+  const device = (await lstat("/")).dev;
   const removed: string[] = [];
-  for (const row of selected) {
-    onProgress?.(removed.length, selected.length, row.name);
-    await rm(join(row.kind === "archived" ? state : root, row.name), { recursive: true });
-    removed.push(row.name);
+  const failures: string[] = [];
+  let done = 0;
+  for (const row of remove) {
+    onProgress?.(done, remove.length, row.name);
+    const path = join(row.kind === "archived" ? state : root, row.name);
+    try {
+      await secureDirectory(path, device, owner);
+      await rm(path, { recursive: true });
+      removed.push(row.name);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") removed.push(row.name);
+      else failures.push("No se pudo borrar " + row.name.slice(0, 20) + ".");
+    }
+    done++;
   }
-  onProgress?.(removed.length, selected.length, "");
-  return { removed, freed: Math.max(0, (await freeSpace("/")) - before) };
+  onProgress?.(done, remove.length, "");
+  return { removed, failures, freed: Math.max(0, (await freeSpace("/")) - before) };
 }

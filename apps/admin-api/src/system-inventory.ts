@@ -41,7 +41,9 @@ const report = z.object({
     .array(z.object({ ID: z.string(), Size: bytes, Shared: z.boolean().optional(), InUse: z.boolean() }))
     .nullish(),
 });
-async function dockerJson(endpoint: "/system/df" | "/info" | "/networks") {
+export async function dockerJson(
+  endpoint: "/system/df" | "/info" | "/networks" | "/containers/json?all=true",
+) {
   return new Promise<unknown>((resolve, reject) => {
     const req = request(
       { socketPath: "/var/run/docker.sock", path: endpoint, method: "GET", timeout: 14000 },
