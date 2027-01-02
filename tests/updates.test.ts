@@ -8,9 +8,11 @@ import {
   isRunning,
   parseInstallSettings,
   selectReleaseAssets,
+  serverBuildArgs,
   summarizeComparison,
   type UpdaterStatus,
   unsafeArchiveEntries,
+  updaterConfig,
 } from "../apps/admin-api/src/updates/contract";
 import { updateOverview } from "../apps/admin-api/src/updates/routes";
 
@@ -67,6 +69,28 @@ test("rechaza rutas que escapan del directorio y entradas que no son archivos ni
   expect(unsafeArchiveEntries(["./", "./api/main.js"], ["drwxr-xr-x x", "-rw-r--r-- y"])).toEqual([]);
   expect(unsafeArchiveEntries(["../etc/passwd", "/root/x", "./a/../../b"], [])).toHaveLength(3);
   expect(unsafeArchiveEntries([], ["lrwxrwxrwx link -> /etc"])).toHaveLength(1);
+});
+
+test("la compilación en el servidor usa un contenedor aislado con la identidad exacta de la rama", () => {
+  const input = {
+    name: "private-server-build-x",
+    source: "/var/lib/private-server-updater/work/x/source",
+    output: "/var/lib/private-server-updater/work/x/output",
+    ...config,
+    commit,
+  };
+  const args = serverBuildArgs(input);
+  expect(args).toEqual(
+    expect.arrayContaining(["--rm", "--cap-drop=ALL", "--security-opt=no-new-privileges"]),
+  );
+  expect(args).toContain("RELEASE_SOURCE=server");
+  expect(args).toContain("RELEASE_COMMIT=" + commit);
+  expect(args).toContain(input.source + ":/src");
+  expect(args).not.toContain("--privileged");
+  expect(() => serverBuildArgs({ ...input, branch: "main;rm -rf /" })).toThrow();
+  expect(() => serverBuildArgs({ ...input, commit: "HEAD" })).toThrow();
+  expect(updaterConfig.parse({ ...config, build: "ci" }).build).toBe("ci");
+  expect(() => updaterConfig.parse({ ...config, build: "always" })).toThrow();
 });
 
 test("resume los cambios más recientes primero y tolera respuestas inesperadas", () => {

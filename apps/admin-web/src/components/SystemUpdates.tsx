@@ -34,6 +34,7 @@ type Availability = {
   totalChanges: number;
   changes: Change[];
   packageReady: boolean;
+  origin?: "ci" | "server";
   message?: string;
 };
 type Recovery = { state: "done" | "failed"; detail: string; databaseRestored: boolean };
@@ -59,7 +60,7 @@ type Overview = {
     commit: string;
     version: string;
     builtAt: string;
-    source: "ci" | "manual";
+    source: "ci" | "manual" | "server";
   } | null;
   config: { repository: string; branch: string } | null;
   ready: boolean;
@@ -95,6 +96,7 @@ const results: Record<NonNullable<Operation["result"]>, [string, string]> = {
 };
 
 const short = (commit?: string) => (commit ? commit.slice(0, 12) : "—");
+const sourceLabels = { ci: "CI", manual: "manual", server: "compilado en el servidor" } as const;
 const when = (value?: string) =>
   value ? new Date(value).toLocaleString("es", { dateStyle: "medium", timeStyle: "short" }) : "—";
 const mebibytes = (bytes: number) =>
@@ -131,7 +133,9 @@ function flowStages(overview: Overview, updateReady: boolean) {
       title: "Paquete",
       detail: available?.artifact
         ? "Paquete Linux verificado por CI · " + mebibytes(available.artifact.size)
-        : (available?.message ?? "Publicado por el flujo de integración continua"),
+        : available?.origin === "server" && available.packageReady
+          ? "Se compilará en este servidor desde " + available.branch
+          : (available?.message ?? "Paquete de CI o compilado en el servidor"),
       state: state(Boolean(available?.packageReady)),
     },
     {
@@ -311,9 +315,7 @@ export function SystemUpdates({ csrf }: { csrf: string }) {
               <small>Revisión instalada</small>
               <b className="mono">{short(installed?.commit)}</b>
               <small>
-                {installed
-                  ? `v${installed.version} · ${installed.source === "ci" ? "CI" : "manual"}`
-                  : "Sin datos"}
+                {installed ? `v${installed.version} · ${sourceLabels[installed.source]}` : "Sin datos"}
               </small>
             </div>
             <ArrowRight className="revision-arrow" size={20} aria-hidden="true" />
@@ -562,7 +564,10 @@ export function SystemUpdates({ csrf }: { csrf: string }) {
       <dialog ref={dialog} className="update-dialog" onClose={() => setConfirming(false)}>
         <h2>¿Actualizar Private Server?</h2>
         <p>
-          Se instalará la revisión <b className="mono">{short(available?.commit)}</b> publicada por CI.
+          Se instalará la revisión <b className="mono">{short(available?.commit)}</b>{" "}
+          {available?.origin === "server"
+            ? "compilándola en este servidor desde el código de la rama (tarda unos minutos más)."
+            : "publicada por CI."}{" "}
           El panel se reiniciará unos segundos; las aplicaciones desplegadas, sus datos y la
           configuración no se modifican. Si algo falla se recupera la revisión anterior.
         </p>
