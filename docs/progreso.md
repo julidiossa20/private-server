@@ -516,3 +516,7 @@ Estado: implementado y validado en local; pendiente de validación en el Samsung
   4. Si un disco no aparece en `lsblk`, el panel tampoco puede verlo: revisar la fuente de la caja, el modo de discos independientes, el cable y el puerto USB 3.
   5. Opcional: `sudo apt install smartmontools`; después, TerraMaster → «Leer SMART» o `sudo systemctl start private-server-smart.service`.
   6. Reinicio desde el panel sin operaciones en curso; comprobar la reconexión automática y la entrada en Actividad. Probar el bloqueo durante una actualización.
+
+## 2027-01-02 · Actualización completa del Samsung desde main (172dd4b)
+
+Revisión activa 25526c8ead11e81169ba6b40. Se compararon 1747 archivos sin diferencias. API, ejecutor y Nginx activos. Panel, JS, CSS y salud por HTTPS verificados por DNS y por IP de la LAN. Biome sin errores, 17 advertencias. Tipos y compilación correctos. 145 pruebas aprobadas y 7 omitidas. Sin comprobación visual autenticada. Revisión anterior disponible: fe114924721bd294490ec9ce.
