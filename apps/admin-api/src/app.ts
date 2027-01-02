@@ -18,9 +18,10 @@ import { registerRepositoryRoutes } from "./deployments/repository-routes.js";
 import { registerDocumentImports } from "./document-imports.js";
 import { registerGuideRoutes } from "./guide/index.js";
 import { getMetrics } from "./metrics.js";
+import { registerPowerRoutes } from "./power-routes.js";
 import { createVault } from "./secrets.js";
 import { registeredStorage } from "./storage.js";
-import { registerUpdateRoutes } from "./updates/routes.js";
+import { registerUpdateRoutes, updateOverview } from "./updates/routes.js";
 import { registerVariableRoutes } from "./variables.js";
 
 const cookieOptions = { httpOnly: true, secure: true, sameSite: "strict", path: "/" } as const;
@@ -129,7 +130,11 @@ export function createApp(
   registerVariableRoutes(app, database, vault);
   registerRepositoryRoutes(app, database, vault);
   registerUpdateRoutes(app, database);
-  registerDocumentImports(app, database);
+  const documents = registerDocumentImports(app, database);
+  registerPowerRoutes(app, database, {
+    updates: () => updateOverview(),
+    documentImport: () => documents.active(),
+  });
   registerGuideRoutes(app);
   app.get("/api/domains/dns/:host", async (req, res) => {
     const host = publishDomain.shape.host.safeParse(req.params.host);

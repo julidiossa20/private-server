@@ -1,0 +1,25 @@
+[Unit]
+Description=Private Server read-only SMART probe
+After=local-fs.target systemd-udevd.service
+
+[Service]
+Type=oneshot
+User=root
+# Started on demand by the executor. smartctl needs the real /dev nodes and raw I/O, so
+# PrivateDevices is not set; the probe only reads identification, health and attributes.
+ExecStart=/srv/private-server/runtime/node /srv/private-server/current/api/smart-probe.js
+RuntimeDirectory=private-server-smart
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+UMask=0027
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=CAP_SYS_RAWIO CAP_SYS_ADMIN CAP_DAC_OVERRIDE
+MemoryMax=96M
+TimeoutStartSec=150

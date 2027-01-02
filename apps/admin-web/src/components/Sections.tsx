@@ -1,6 +1,19 @@
 import { useEffect, useState } from "react";
 import { type Activity, api } from "../services/api";
 
+/** Consecutive repeats of the same event by the same user are shown once with a counter. */
+export function collapseActivity(items: Activity[]) {
+  const rows: (Activity & { count: number; first: string })[] = [];
+  for (const item of items) {
+    const last = rows.at(-1);
+    if (last && last.event === item.event && last.actor === item.actor) {
+      last.count += 1;
+      last.first = item.at;
+    } else rows.push({ ...item, count: 1, first: item.at });
+  }
+  return rows;
+}
+
 export function ActivityView() {
   const [items, setItems] = useState<Activity[]>();
   const [error, setError] = useState("");
@@ -33,10 +46,21 @@ export function ActivityView() {
           </tr>
         </thead>
         <tbody>
-          {items.map((item) => (
+          {collapseActivity(items).map((item) => (
             <tr key={item.id}>
-              <td>{new Date(item.at).toLocaleString("es")}</td>
-              <td>{item.event}</td>
+              <td>
+                {new Date(item.at).toLocaleString("es")}
+                {item.count > 1 && (
+                  <small className="activity-since">
+                    {" "}
+                    desde {new Date(item.first).toLocaleString("es")}
+                  </small>
+                )}
+              </td>
+              <td>
+                {item.event}
+                {item.count > 1 && <b className="activity-count"> ×{item.count}</b>}
+              </td>
               <td>{item.actor ?? "—"}</td>
             </tr>
           ))}

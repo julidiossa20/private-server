@@ -1,6 +1,5 @@
 import {
   Activity,
-  CircleAlert,
   Cpu,
   Database,
   HardDrive,
@@ -52,6 +51,10 @@ const serviceStates: Record<string, [string, Tone]> = {
   deactivating: ["deteniéndose", "warn"],
   inactive: ["inactivo", "warn"],
   failed: ["fallido", "danger"],
+  operativo: ["activo", "healthy"],
+  detenido: ["detenido", "warn"],
+  degradado: ["fallido", "danger"],
+  "no disponible": ["no instalado", "muted-state"],
 };
 
 /** Translates a systemd unit state into a labelled badge. */
@@ -111,7 +114,7 @@ const appStates: Record<string, [string, Tone]> = {
 };
 type DashboardApp = { name: string; status: string; applicationUrl?: string | null };
 type UpdateSummary = {
-  installed: { commit: string } | null;
+  installed: { commit: string; builtAt: string } | null;
   status: { available?: { packageReady: boolean; commit?: string; totalChanges: number } } | null;
 };
 
@@ -203,6 +206,15 @@ export function Dashboard({
             <Status>operativo</Status>
           </div>
           <dl>
+            {update?.installed && (
+              <div>
+                <dt>Versión instalada</dt>
+                <dd>
+                  {update.installed.commit.slice(0, 7)} ·{" "}
+                  {new Date(update.installed.builtAt).toLocaleDateString("es")}
+                </dd>
+              </div>
+            )}
             <div>
               <dt>Procesador</dt>
               <dd>{host.processor ?? "Sin lectura"}</dd>
@@ -221,7 +233,7 @@ export function Dashboard({
           icon={<Timer />}
           label="Tiempo activo"
           value={formatUptime(host.uptime)}
-          detail={host.kernel}
+          detail={"Último arranque " + new Date(Date.now() - host.uptime * 1000).toLocaleString("es")}
         />
       </div>
       <h2 className="section-title">Servicios de infraestructura</h2>
@@ -234,10 +246,9 @@ export function Dashboard({
         <Card icon={<Network />} label="Nginx" value={<ServiceStatus state={host.services.nginx} />} />
         <Card icon={<Terminal />} label="SSH" value={<ServiceStatus state={host.services.ssh} />} />
         <Card
-          icon={<CircleAlert />}
-          label="Brume 3"
-          value={<Status>sin integración</Status>}
-          detail="Gestión en el router"
+          icon={<Server />}
+          label="Ejecutor del panel"
+          value={<ServiceStatus state={host.services.executor ?? ""} />}
         />
       </div>
       <h2 className="section-title">Recursos</h2>
@@ -273,12 +284,14 @@ export function Dashboard({
           value={hottest === null ? "Sin lectura" : `${hottest} °C`}
           detail={`${host.temperatures.length} ${host.temperatures.length === 1 ? "zona térmica" : "zonas térmicas"}`}
         />
-        <Card
-          icon={<Activity />}
-          label="Swap libre"
-          value={formatSize(host.swap?.free)}
-          detail={`Total ${formatSize(host.swap?.total)}`}
-        />
+        {Boolean(host.swap?.total) && (
+          <Card
+            icon={<Activity />}
+            label="Swap libre"
+            value={formatSize(host.swap?.free)}
+            detail={`Total ${formatSize(host.swap?.total)}`}
+          />
+        )}
         <Card icon={<Database />} label="TerraMaster" value={<Status>{disk}</Status>} />
       </div>
       <h2 className="section-title">Aplicaciones</h2>

@@ -1,11 +1,22 @@
 import { execFile } from "node:child_process";
 import { createHash, randomUUID, X509Certificate } from "node:crypto";
-import { chmod, lstat, mkdir, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  lstat,
+  mkdir,
+  readdir,
+  readFile,
+  rename,
+  stat,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import express, { type ErrorRequestHandler } from "express";
 import { z } from "zod";
 import { diskQuery, inspectDisk } from "../disk-center.js";
+import { readSmartReport } from "../disk-inventory.js";
 import { blockMessages, type TrashProgress, trashOp, trashRequest } from "../disk-trash.js";
 import {
   deploymentRefs,
@@ -27,6 +38,7 @@ import {
   volumeUuid,
 } from "../local-imports.js";
 import { type ActiveOperation, blockingLabels, createTracker, tracked } from "../operations.js";
+import { evaluatePower, type PowerAction, powerBlockers, powerCommand, powerDelayMs } from "../power.js";
 import {
   cleanResiduals,
   purgeRetired,
@@ -1441,6 +1453,35 @@ export function createRunner() {
       accepting = false;
     }
   });
+  // SMART needs raw device access that this sandbox lacks; a separate read-only unit collects it.
+  let smartRunning = false;
+  app.post("/deployments/storage/smart", async (req, res) => {
+    if (!z.strictObject({}).safeParse(req.body ?? {}).success)
+      return res.status(400).json({ error: "Solicitud no válida." });
+    if (smartRunning) return res.status(409).json({ error: "La lectura SMART ya está en curso." });
+    if (!(await stat("/etc/systemd/system/private-server-smart.service").catch(() => undefined)))
+      return res
+        .status(503)
+        .json({ error: "Actualiza Private Server para habilitar la lectura SMART." });
+    smartRunning = true;
+    try {
+      await new Promise<void>((resolve, reject) =>
+        execFile(
+          "/usr/bin/systemctl",
+          ["start", "private-server-smart.service"],
+          { timeout: 150000 },
+          (error) => (error ? reject(error) : resolve()),
+        ),
+      );
+      const report = await readSmartReport();
+      if (!report) throw Error();
+      return res.json(report);
+    } catch {
+      return res.status(502).json({ error: "No se pudo completar la lectura SMART." });
+    } finally {
+      smartRunning = false;
+    }
+  });
   app.get("/storage/status", async (_request, response) => {
     response.json(await inspectExternalStorage());
   });
@@ -1683,6 +1724,39 @@ export function createRunner() {
     } catch {
       res.status(503).json({ error: "Estado de operaciones no disponible." });
     }
+  });
+  // Reboot and shutdown run a fixed systemctl command after a short delay so the reply arrives first.
+  let powering: PowerAction | undefined;
+  app.get("/system/power", async (_req, res) => {
+    res.set("Cache-Control", "no-store");
+    try {
+      res.json({ blockers: powerBlockers(await activeOperations()), pending: powering ?? null });
+    } catch {
+      res.status(503).json({ error: "Estado de operaciones no disponible." });
+    }
+  });
+  app.post("/system/power", async (req, res) => {
+    if (powering) return res.status(409).json({ error: "El servidor ya está procesando esa orden." });
+    let decision: ReturnType<typeof evaluatePower>;
+    try {
+      decision = evaluatePower(req.body, powerBlockers(await activeOperations()));
+    } catch {
+      return res.status(503).json({ error: "Estado de operaciones no disponible." });
+    }
+    if (!decision.ok)
+      return res.status(decision.status).json({ error: decision.error, blockers: decision.blockers });
+    const action = decision.action;
+    powering = action;
+    accepting = true;
+    res.status(202).json({ action, delaySeconds: powerDelayMs / 1000 });
+    setTimeout(() => {
+      execFile("/usr/bin/systemctl", [...powerCommand(action)], { timeout: 30000 }, (error) => {
+        if (!error) return;
+        console.error("No se pudo ordenar el reinicio o apagado.");
+        powering = undefined;
+        accepting = false;
+      });
+    }, powerDelayMs);
   });
   app.post("/storage/check", async (request, response) => {
     if (!z.strictObject({ confirmed: z.literal(true) }).safeParse(request.body).success) {

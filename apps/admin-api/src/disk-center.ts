@@ -3,6 +3,7 @@ import { constants } from "node:fs";
 import { lstat, open, opendir, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
+import { type InventoryDisk, mergeSmart, readLsblk, readSmartReport } from "./disk-inventory.js";
 import { inspectExternalStorage } from "./storage.js";
 
 const read = (path: string) =>
@@ -65,6 +66,30 @@ async function listDevices() {
       }),
   );
 }
+/** lsblk lists every disk (also unmounted or blank); sysfs is the fallback when it is unavailable. */
+async function detectDisks(storageUuid?: string): Promise<InventoryDisk[]> {
+  const listed = await readLsblk({ storageUuid }).catch(() => []);
+  if (listed.length) return listed;
+  return (await listDevices()).map(({ partitions, ...item }) => {
+    const parts = partitions.map((part) => ({
+      id: part.id,
+      fs: part.fs,
+      uuid: part.uuid,
+      capacity: part.capacity,
+      mountpoints: [],
+      role: storageUuid && part.uuid === storageUuid ? ("almacenamiento" as const) : ("libre" as const),
+    }));
+    return {
+      ...item,
+      rotational: false,
+      mountpoints: [],
+      partitions: parts,
+      role: parts.some((part) => part.role === "almacenamiento") ? "almacenamiento" : "libre",
+      unformatted: !item.fs && !parts.length,
+      sharedSerial: false,
+    };
+  });
+}
 function measure(fd: number) {
   return new Promise<number>((resolve, reject) => {
     execFile(
@@ -77,7 +102,8 @@ function measure(fd: number) {
 }
 export async function inspectDisk(state: string, query: z.infer<typeof diskQuery>) {
   const disk = await inspectExternalStorage();
-  const disks = await listDevices();
+  const disks = await detectDisks(disk.uuid);
+  const smart = await readSmartReport();
   const file = join(state, ".inventory.json");
   const old = z
     .object({
@@ -130,7 +156,9 @@ export async function inspectDisk(state: string, query: z.infer<typeof diskQuery
     locked: boolean;
   }[] = [];
   const result = {
-    disks,
+    disks: mergeSmart(disks, smart),
+    smartCheckedAt: smart?.checkedAt,
+    smartctl: smart?.smartctl,
     events,
     percentage,
     threshold,

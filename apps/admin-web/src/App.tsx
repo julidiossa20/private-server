@@ -21,8 +21,10 @@ import { Backups } from "./components/Backups";
 import { Dashboard, Empty, ServiceStatus } from "./components/Dashboard";
 import { DeploymentGuide } from "./components/DeploymentGuide";
 import { Deployments } from "./components/Deployments";
+import { Diagnostics } from "./components/Diagnostics";
 import { Domains } from "./components/Domains";
 import { Login } from "./components/Login";
+import { PowerControls } from "./components/PowerControls";
 import { ActivityView } from "./components/Sections";
 import { Storage } from "./components/Storage";
 import { SystemDisk } from "./components/SystemDisk";
@@ -91,6 +93,13 @@ const sections = [
 
 type SectionId = (typeof sections)[number]["id"];
 const sectionIds = sections.map((item) => item.id);
+const serviceNames: Record<string, string> = {
+  docker: "Docker Engine",
+  nginx: "Nginx · entrada web",
+  ssh: "SSH",
+  executor: "Ejecutor del panel",
+  updater: "Actualizador del panel",
+};
 
 function sectionFromAddress() {
   return requestedSection(window.location, sectionIds);
@@ -302,7 +311,7 @@ export function App() {
               <tbody>
                 {Object.entries(host?.services ?? {}).map(([name, value]) => (
                   <tr key={name}>
-                    <td>{name}</td>
+                    <td>{serviceNames[name] ?? name}</td>
                     <td>
                       <ServiceStatus state={value} />
                     </td>
@@ -323,6 +332,14 @@ export function App() {
             </div>
             <div className="settings-group">
               <DeploymentGuide />
+            </div>
+            <div className="settings-group">
+              <h2>Diagnóstico</h2>
+              <Diagnostics csrf={session.csrf} host={host} />
+            </div>
+            <div className="settings-group">
+              <h2>Energía del servidor</h2>
+              <PowerControls csrf={session.csrf} />
             </div>
             <div className="settings-group">
               <h2>Apariencia</h2>

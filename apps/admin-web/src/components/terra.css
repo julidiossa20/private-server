@@ -623,3 +623,34 @@
     white-space: normal;
   }
 }
+.tm .tm-hint {
+  color: var(--muted);
+  font-size: 13.5px;
+}
+.tm .tm-detected h3 button {
+  margin-left: auto;
+  width: auto;
+}
+.tm .tm-device-info {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 260px;
+}
+.tm .tm-device-info small {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.tm .tm-device-info small.tm-good,
+.tm .tm-device-info small.tm-tag {
+  justify-self: start;
+  white-space: normal;
+}
+.tm .tm-device-info small[role="alert"] {
+  color: var(--warning);
+  font-weight: 600;
+}
+.tm .tm-device > .tm-good,
+.tm .tm-device > .tm-tag {
+  margin-left: auto;
+}

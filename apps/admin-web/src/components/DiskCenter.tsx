@@ -1,10 +1,9 @@
-﻿import {
+import {
   Activity,
   AppWindow,
   ArrowLeft,
   Boxes,
   Check,
-  CircleAlert,
   Copy,
   Database,
   Folder,
@@ -32,10 +31,35 @@ type Unit = {
   fs?: string;
 };
 
+type Smart = {
+  available: boolean;
+  passed?: boolean;
+  temperature?: number;
+  powerOnHours?: number;
+  reallocated?: number;
+  pending?: number;
+  uncorrectable?: number;
+  deviceType?: string;
+  message?: string;
+  warnings: string[];
+};
+type Part = Unit & { label?: string; mountpoints?: string[]; role?: string };
+type Drive = Unit & {
+  partitions: Part[];
+  external: boolean;
+  transport?: string;
+  role?: string;
+  unformatted?: boolean;
+  sharedSerial?: boolean;
+  smart?: Smart;
+};
+
 import { DiskExplorer, type DiskEntry as Entry } from "./DiskExplorer";
 
 type Data = {
-  disks: (Unit & { partitions: Unit[]; external: boolean })[];
+  disks: Drive[];
+  smartCheckedAt?: string;
+  smartctl?: boolean;
   events: { at: string; message: string }[];
   percentage: number;
   threshold: number;
@@ -50,18 +74,43 @@ type App = {
   status: string;
   images: Record<string, string>;
 };
-const tabs = [
-  "Resumen",
-  "Carpetas",
-  "Papelera",
-  "Aplicaciones",
-  "Salud",
-  "Historial",
-  "Retirada segura",
-];
-const marks = [Info, Folder, Trash2, AppWindow, Activity, History, ShieldCheck];
+const tabs = ["Resumen", "Carpetas", "Papelera", "Aplicaciones", "Salud", "Historial"];
+const marks = [Info, Folder, Trash2, AppWindow, Activity, History];
 const sizeTB = (n: number) =>
-  new Intl.NumberFormat("es", { maximumFractionDigits: 2 }).format(n / 1e12) + " TB";
+  n >= 1e12
+    ? new Intl.NumberFormat("es", { maximumFractionDigits: 2 }).format(n / 1e12) + " TB"
+    : new Intl.NumberFormat("es", { maximumFractionDigits: 0 }).format(n / 1e9) + " GB";
+const roleLabels: Record<string, string> = {
+  almacenamiento: "Almacenamiento del panel",
+  sistema: "Disco del sistema",
+  importación: "Montado para importar",
+  "en uso": "Montado fuera del panel",
+};
+function roleLabel(d: Drive, registered: boolean) {
+  if (d.role && roleLabels[d.role]) return roleLabels[d.role];
+  if (registered) return roleLabels.almacenamiento;
+  if (d.unformatted) return "Sin formato";
+  return "Sin montar";
+}
+const transports: Record<string, string> = { usb: "USB", sata: "SATA", nvme: "NVMe", ata: "ATA" };
+function smartText(smart?: Smart) {
+  if (!smart) return "SMART sin leer";
+  if (!smart.available) return "SMART · " + (smart.message ?? "sin datos");
+  return [
+    smart.passed === false
+      ? "SMART con fallo"
+      : smart.warnings.length
+        ? "SMART con avisos"
+        : "SMART correcto",
+    smart.temperature !== undefined ? smart.temperature + " °C" : "",
+    smart.powerOnHours !== undefined ? smart.powerOnHours.toLocaleString("es") + " h encendido" : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+function smartTone(smart?: Smart) {
+  return smart?.available && smart.passed !== false && !smart.warnings.length ? "tm-good" : "tm-tag";
+}
 const appStates: Record<string, string> = {
   running: "En marcha",
   stopped: "Detenida",
@@ -114,7 +163,7 @@ export function DiskCenter({
   const [apps, setApps] = useState<App[]>([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
-  const [prepare, setPrepare] = useState(false);
+  const [reading, setReading] = useState(false);
   const [changes, setChanges] = useState(0);
   const roles = apps.filter((a) => disk.uuid && (a.native ?? a.data)?.uuid === disk.uuid);
   const active = roles.filter((a) => !["retired", "stopped"].includes(a.status));
@@ -149,8 +198,25 @@ export function DiskCenter({
   useEffect(() => {
     void scan([]);
   }, [disk.uuid]);
+  async function readSmart() {
+    setReading(true);
+    setError("");
+    try {
+      await api("/deployments/storage/smart", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+        body: "{}",
+      });
+      await scan(path);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "No se pudo leer SMART.");
+    } finally {
+      setReading(false);
+    }
+  }
   const external = data?.disks.filter((d) => d.external) ?? [];
-  const current = external.find((d) => d.partitions.some((p) => p.uuid === disk.uuid && disk.uuid));
+  const internal = data?.disks.filter((d) => !d.external) ?? [];
+  const current = data?.disks.find((d) => d.partitions.some((p) => p.uuid === disk.uuid && disk.uuid));
   const used =
     disk.total != null && disk.free != null ? disk.total - disk.free - (disk.reserved ?? 0) : undefined;
   const folder = path[0] === "deployments" ? path[1] : undefined;
@@ -161,7 +227,7 @@ export function DiskCenter({
         "Capacidad instalada": current?.capacity ? sizeTB(current.capacity) : "Sin verificar",
         "Espacio utilizado": formatSize(used),
         Disponible: formatSize(disk.free),
-        Discos: external.length + " de 4",
+        "Discos USB": String(external.length),
       }).map(([label, v]) => (
         <div key={label}>
           <Database />
@@ -248,22 +314,20 @@ export function DiskCenter({
               <h2>
                 TerraMaster D4-320{" "}
                 <span className={external.length ? "tm-good" : "tm-tag"}>
-                  {external.length ? "USB detectado" : "Sin lectura USB"}
+                  {external.length
+                    ? external.length + (external.length === 1 ? " disco USB" : " discos USB")
+                    : "Sin discos USB"}
                 </span>
               </h2>
               <p>USB · 4 bahías · Discos independientes</p>
-              <h3>
-                Bahías <small>Posición física sin verificar</small>
-              </h3>
-              <div className="tm-bays">
-                {[1, 2, 3, 4].map((n) => (
-                  <div key={n}>
-                    <b>Bahía {n}</b>
-                    <HardDrive />
-                    <small>Sin asignar</small>
-                  </div>
-                ))}
-              </div>
+              {data && external.length < 4 && (
+                <p className="tm-hint">
+                  El sistema operativo ve {external.length} {external.length === 1 ? "disco" : "discos"}{" "}
+                  por USB. Si hay más bahías ocupadas, comprueba que la caja esté encendida, con su
+                  fuente de alimentación y en modo de discos independientes, y pulsa «Actualizar». Los
+                  discos sin formato también aparecen aquí.
+                </p>
+              )}
             </div>
           </section>
           <div className="tm-dashboard">
@@ -288,18 +352,68 @@ export function DiskCenter({
               </p>
               <p>Una segunda carpeta en esta unidad no protege frente al fallo físico del disco.</p>
             </article>
-            <article>
+            <article className="tm-detected">
               <h3>
-                <HardDrive /> Discos y volúmenes
+                <HardDrive /> Discos detectados
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={reading || loading}
+                  onClick={() => void readSmart()}
+                >
+                  <Activity size={16} /> {reading ? "Leyendo SMART…" : "Leer SMART"}
+                </button>
               </h3>
-              {external.map((d) => (
+              {[...external, ...internal].map((d) => (
                 <div className="tm-device" key={d.id}>
                   <HardDrive />
-                  <b>{d.model?.replaceAll("_", " ") ?? d.id}</b>
-                  <span>{sizeTB(d.capacity)}</span>
-                  {current?.id === d.id ? (
+                  <div className="tm-device-info">
+                    <b>{d.model ?? d.id}</b>
+                    <small>
+                      {[
+                        transports[d.transport ?? ""] ?? (d.external ? "USB" : "Interno"),
+                        sizeTB(d.capacity),
+                        "/dev/" + d.id,
+                        d.sharedSerial
+                          ? "serie compartida por el puente USB"
+                          : d.serial
+                            ? "serie " + d.serial
+                            : "",
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </small>
+                    <small>
+                      {d.unformatted
+                        ? "Sin particiones ni sistema de archivos · el panel no formatea discos"
+                        : d.partitions
+                            .map(
+                              (p) =>
+                                p.id +
+                                " " +
+                                (p.fs ?? "sin formato") +
+                                (p.label ? " «" + p.label + "»" : "") +
+                                " " +
+                                sizeTB(p.capacity),
+                            )
+                            .join(" · ") || (d.fs ? d.fs + " sin particiones" : "Sin particiones")}
+                    </small>
+                    <small className={smartTone(d.smart)}>{smartText(d.smart)}</small>
+                    {d.smart?.warnings.map((w) => (
+                      <small key={w} role="alert">
+                        {w}
+                      </small>
+                    ))}
+                  </div>
+                  <span
+                    className={
+                      (d.role && d.role !== "libre") || current?.id === d.id ? "tm-good" : "tm-tag"
+                    }
+                  >
+                    {roleLabel(d, current?.id === d.id)}
+                  </span>
+                  {current?.id === d.id && (
                     <>
-                      <span className="tm-good">{disk.fs} · Montado</span>
                       <button type="button" className="secondary" onClick={() => show(0)}>
                         Ver detalles
                       </button>
@@ -308,12 +422,28 @@ export function DiskCenter({
                         Carpetas
                       </button>
                     </>
-                  ) : (
-                    <span>Sin registrar</span>
+                  )}
+                  {d.role === "libre" && d.partitions.some((p) => p.fs && p.uuid) && (
+                    <button
+                      type="button"
+                      className="secondary"
+                      onClick={() => {
+                        const target =
+                          document.querySelector<HTMLDetailsElement>("details.local-imports");
+                        if (!target) return;
+                        target.open = true;
+                        target.scrollIntoView({ behavior: "smooth" });
+                      }}
+                    >
+                      Montar en solo lectura
+                    </button>
                   )}
                 </div>
               ))}
-              {!external.length && <p>Sin discos externos identificados.</p>}
+              {data && !data.disks.length && <p>Sin discos identificados.</p>}
+              {data?.smartCheckedAt && (
+                <small>Última lectura SMART {new Date(data.smartCheckedAt).toLocaleString("es")}</small>
+              )}
             </article>
             <article>{deps}</article>
           </div>
@@ -344,7 +474,7 @@ export function DiskCenter({
             </div>
             <div>
               <p>
-                SMART <span className="tm-tag">Sin lectura</span>
+                SMART <span className={smartTone(current?.smart)}>{smartText(current?.smart)}</span>
               </p>
               <p>
                 UUID{" "}
@@ -382,24 +512,30 @@ export function DiskCenter({
           {view === 0 && (
             <>
               {stats}
-              {data?.disks.map((d) => (
-                <details key={d.id} open={d.external}>
-                  <summary>
-                    {d.external ? "USB" : "Interno"} · {d.model ?? d.id} · {formatSize(d.capacity)}
-                  </summary>
-                  <p>
-                    {d.vendor} · Serie {d.serial ?? "no disponible"}
-                  </p>
-                  {d.partitions.map((p) => (
-                    <p key={p.id}>
-                      {p.id} · {p.fs} · {formatSize(p.capacity)} ·{" "}
-                      {p.uuid === disk.uuid && disk.uuid ? "Registrado y montado" : "Sin verificar"}
-                      <br />
-                      <code>{p.uuid}</code>
+              {data?.disks
+                .filter((d) => d.id === current?.id)
+                .map((d) => (
+                  <details key={d.id} open>
+                    <summary>
+                      {d.external ? "USB" : "Interno"} · {d.model ?? d.id} · {formatSize(d.capacity)}
+                    </summary>
+                    <p>
+                      {d.vendor} · Serie {d.serial ?? "no disponible"}
                     </p>
-                  ))}
-                </details>
-              ))}
+                    {d.partitions.map((p) => (
+                      <p key={p.id}>
+                        {p.id} · {p.fs ?? "sin formato"} · {formatSize(p.capacity)} ·{" "}
+                        {p.uuid === disk.uuid && disk.uuid
+                          ? "Registrado y montado"
+                          : p.mountpoints?.length
+                            ? "Montado en " + p.mountpoints.join(", ")
+                            : "Sin montar"}
+                        <br />
+                        <code>{p.uuid}</code>
+                      </p>
+                    ))}
+                  </details>
+                ))}
               <label>
                 Avisar al alcanzar
                 <select
@@ -415,57 +551,6 @@ export function DiskCenter({
                 </select>
               </label>
             </>
-          )}
-          {view === 6 && (
-            <aside className="tm-safe">
-              <h3>
-                <ShieldCheck /> Preparar retirada segura
-              </h3>
-              <p role="alert">
-                <CircleAlert />
-                {active.length
-                  ? "En uso por " + active.map((a) => a.name).join(", ")
-                  : "Dependencias del panel sin actividad confirmada."}
-              </p>
-              <button
-                disabled={loading}
-                type="button"
-                className="primary"
-                onClick={() => {
-                  setPrepare(!prepare);
-                  setChanges((c) => c + 1);
-                  void scan(path);
-                }}
-              >
-                {prepare ? "Cancelar" : "Preparar retirada"}
-              </button>
-              <small>Solo comprobación · No desmonta ni apaga la unidad.</small>
-              <p>
-                <Info />
-                Apagado individual · Sin verificar
-              </p>
-              <ol>
-                <li>Comprobar aplicaciones y procesos</li>
-                <li>Detener los servicios dependientes</li>
-                <li>Sincronizar las escrituras pendientes</li>
-                <li>Verificar el desmontaje del volumen</li>
-                <li>Confirmar aislamiento del adaptador USB</li>
-              </ol>
-              {prepare && (
-                <>
-                  <ul>
-                    <li>Identidad · {disk.uuid ? "Montaje registrado" : "Bloqueado"}</li>
-                    <li>Servicios · {active.length} dependencias activas o sin verificar</li>
-                    <li>Bloquear escrituras y sincronizar</li>
-                    <li>Comprobar procesos y desmontaje</li>
-                  </ul>
-                  <p role="alert">
-                    Comprobación de seguridad completada. El volumen sigue montado y no está listo para
-                    extraer. El puente USB no acredita aislamiento eléctrico por bahía.
-                  </p>
-                </>
-              )}
-            </aside>
           )}
           {(view === 1 || view === 2) && (
             <div className="disk-files">
@@ -520,9 +605,24 @@ export function DiskCenter({
                   Identidad: mounted ? "UUID verificado" : disk.state,
                   Formato: disk.fs,
                   "Umbral de ocupación": data ? data.threshold + " %" : "Sin lectura",
-                  "Lectura SMART": "Sin verificar",
-                  "Horas encendido": "Sin lectura",
-                  Temperatura: "Sin sensor accesible",
+                  "Lectura SMART": current?.smart
+                    ? current.smart.available
+                      ? current.smart.passed === false
+                        ? "Fallo"
+                        : "Correcta"
+                      : (current.smart.message ?? "Sin datos")
+                    : "Sin leer · pulsa «Leer SMART» en la vista general",
+                  Temperatura:
+                    current?.smart?.temperature !== undefined
+                      ? current.smart.temperature + " °C"
+                      : "Sin lectura",
+                  "Horas encendido":
+                    current?.smart?.powerOnHours !== undefined
+                      ? current.smart.powerOnHours.toLocaleString("es") + " h"
+                      : "Sin lectura",
+                  "Sectores reasignados": current?.smart?.reallocated ?? "Sin lectura",
+                  "Sectores pendientes": current?.smart?.pending ?? "Sin lectura",
+                  "Tipo de acceso": current?.smart?.deviceType ?? "Automático",
                 }).map(([k, v]) => (
                   <div key={k}>
                     <dt>{k}</dt>
@@ -530,9 +630,14 @@ export function DiskCenter({
                   </div>
                 ))}
               </dl>
-              <p>
-                El control individual de energía permanece bloqueado hasta verificar el aislamiento USB.
-              </p>
+              {current?.smart?.warnings.map((w) => (
+                <p key={w} role="alert">
+                  {w}
+                </p>
+              ))}
+              {data?.smartCheckedAt && (
+                <small>Última lectura {new Date(data.smartCheckedAt).toLocaleString("es")}</small>
+              )}
             </article>
           )}
           {view === 5 && (

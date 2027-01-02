@@ -73,3 +73,11 @@ En Nuevo despliegue el asterisco identifica un campo obligatorio. Si un dato no 
 El diálogo Registros organiza los eventos del ejecutor a la izquierda y el resumen a la derecha. El porcentaje de Docker Compose refleja etapas cerradas, no bytes transferidos. En compilación se extraen únicamente los contadores de pasos de Docker; no se guarda la salida bruta. Sin total, el progreso se muestra indeterminado. El 100 % exige el cierre satisfactorio. El seguimiento del final se suspende al desplazar la lista y puede reanudarse.
 
 En el inventario general, Ver detalles abre el disco y las cinco vistas: Resumen, Carpetas, Aplicaciones, Salud e Historial. Volver a discos recupera el inventario. La ilustración del gabinete no implica saber qué bahía está ocupada. Los sectores, el espacio y los UUID se consultan en el sistema. Las funciones de apagado y desmontaje no se activan al abrir la verificación.
+
+## Reiniciar o apagar el servidor
+
+Configuración → **Energía del servidor**. El diálogo explica el efecto, lista las operaciones en curso y pide escribir `REINICIAR` o `APAGAR`. Un despliegue o una actualización del panel lo bloquean; las demás operaciones se interrumpen solo si lo confirmas. El ejecutor ejecuta `systemctl reboot` o `systemctl poweroff` sin argumentos del navegador, tres segundos después de responder. Tras un reinicio el panel se reconecta solo. **Tras apagar, el equipo solo se enciende con su botón físico.**
+
+## Discos y SMART
+
+TerraMaster → **Discos detectados** lista todos los discos que ve el sistema (`lsblk`), incluidos los no montados y los que no tienen formato. El panel no formatea discos ni cambia `/etc/fstab`; un disco libre con sistema de archivos se monta en solo lectura desde «Importar desde USB o disco externo». **Leer SMART** arranca `private-server-smart.service`, que solo lee datos del disco y necesita `smartmontools` (`sudo apt install smartmontools`). Si la caja tiene más discos de los que aparecen, comprueba primero `lsblk -o NAME,MODEL,SERIAL,SIZE,TRAN,FSTYPE,UUID,MOUNTPOINT`, `sudo smartctl --scan` y `sudo dmesg | grep -i usb`: si el sistema no los ve, el panel tampoco.

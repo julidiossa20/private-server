@@ -79,12 +79,14 @@ async function linuxStats() {
 }
 
 async function collect() {
-  const [linux, filesystem, docker, nginx, ssh] = await Promise.all([
+  const [linux, filesystem, docker, nginx, ssh, executor, updater] = await Promise.all([
     linuxStats(),
     statfs(runningOnLinux ? "/" : process.cwd()).catch(() => null),
     serviceState("docker.service"),
     serviceState("private-server-nginx.service"),
     serviceState("ssh.service"),
+    serviceState("private-server-executor.service"),
+    serviceState("private-server-updater.path"),
   ]);
   return {
     hostname: hostname(),
@@ -100,7 +102,7 @@ async function collect() {
     disk: filesystem
       ? { total: filesystem.blocks * filesystem.bsize, free: filesystem.bavail * filesystem.bsize }
       : null,
-    services: { docker, nginx, ssh },
+    services: { docker, nginx, ssh, executor, updater },
   };
 }
 

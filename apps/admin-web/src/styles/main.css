@@ -1395,6 +1395,45 @@ td {
   border-radius: var(--radius-sm);
   font-size: 16px;
 }
+.power-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+.power-actions .danger-text {
+  color: var(--error);
+}
+.power-controls .purge-note ul {
+  margin: var(--space-2) 0;
+  padding-left: 18px;
+}
+.power-controls .purge-note label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--ink);
+}
+.activity-since {
+  color: var(--muted);
+  font-size: 12px;
+}
+.activity-count {
+  color: var(--muted);
+}
+.diagnostics-output {
+  width: 100%;
+  min-height: 160px;
+  margin-top: var(--space-3);
+  font:
+    12px / 1.5 ui-monospace,
+    monospace;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--ink);
+  padding: var(--space-2);
+}
 .dialog-actions {
   display: flex;
   justify-content: flex-end;

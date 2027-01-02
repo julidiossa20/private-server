@@ -87,7 +87,9 @@ export function runnerProxy(
                 req.path === "/storage/residuals" ||
                 req.path === "/imports/inspect"
               ? 130000
-              : req.path === "/imports/mount" || req.path === "/imports/unmount"
+              : req.path === "/imports/mount" ||
+                  req.path === "/imports/unmount" ||
+                  req.path === "/storage/smart"
                 ? 180000
                 : [
                       "/storage/inventory",
@@ -179,8 +181,15 @@ export function runnerProxy(
             status,
           response.locals.session.username,
         );
-      if (req.path === "/storage/inventory")
-        record(database, "Consulta de almacenamiento · " + status, response.locals.session.username);
+      // Plain inventory reads are not logged; only a changed warning threshold is an action.
+      if (req.path === "/storage/inventory" && req.body?.threshold)
+        record(
+          database,
+          "Umbral de aviso del disco · " + Number(req.body.threshold) + " % · " + status,
+          response.locals.session.username,
+        );
+      if (req.path === "/storage/smart")
+        record(database, "Lectura SMART de discos · " + status, response.locals.session.username);
       if (req.path === "/storage/policy" && req.method === "POST")
         record(
           database,

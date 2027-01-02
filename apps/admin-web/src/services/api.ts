@@ -12,7 +12,7 @@ export type Host = {
   swap: { total: number | null; free: number | null } | null;
   disk: { total: number; free: number } | null;
   temperatures: { type: string; celsius: number }[];
-  services: { docker: string; nginx: string; ssh: string };
+  services: { docker: string; nginx: string; ssh: string; executor?: string; updater?: string };
 };
 
 export class ApiError extends Error {

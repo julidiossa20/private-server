@@ -1,4 +1,4 @@
-import { RefreshCw, ShieldCheck } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "../services/api";
 import { formatSize } from "./Dashboard";
@@ -126,19 +126,6 @@ export function SystemDisk({ csrf }: { csrf: string }) {
             revision={revision}
             onDone={() => setRevision((n) => n + 1)}
           />
-          <div className="disk-totals">
-            {Object.entries({
-              "Capacidad total": report.total,
-              Usado: report.used,
-              Disponible: report.available,
-              "Caché recuperable estimada": report.zone === "system" ? docker?.estimate : null,
-            }).map(([label, size]) => (
-              <article key={label}>
-                <span>{label}</span>
-                <strong>{formatSize(size)}</strong>
-              </article>
-            ))}
-          </div>
           <div className="disk-details">
             <article>
               <h3>Uso del disco · {ratio.toLocaleString("es", { maximumFractionDigits: 1 })} %</h3>
@@ -151,16 +138,6 @@ export function SystemDisk({ csrf }: { csrf: string }) {
                 {["Ocupación normal", "Atención", "Ocupación alta", "Ocupación crítica"][level]}
               </strong>
             </article>
-            <article>
-              <h3>
-                <ShieldCheck /> TerraMaster
-              </h3>
-              <code>{report.external ?? "Montaje pendiente de verificación"}</code>
-              <p>
-                El inventario distingue los discos por dispositivo. Las medidas de Docker se muestran por
-                separado.
-              </p>
-            </article>
           </div>
           {!docker ? (
             <p role="alert">Docker no ha proporcionado el inventario.</p>
@@ -172,91 +149,100 @@ export function SystemDisk({ csrf }: { csrf: string }) {
                   Las capas compartidas ya forman parte del total de imágenes. Los volúmenes sin
                   referencias pueden contener datos persistentes.
                 </p>
-                <dl>
-                  {Object.entries({
-                    ["Imágenes (" + docker.images + ")"]: formatSize(docker.layers),
-                    "Capas compartidas": formatSize(docker.shared),
-                    "Escrituras de contenedores": formatSize(docker.writable),
-                    "Caché exclusiva de compilación": formatSize(docker.cacheSize),
-                    Redes: report.networks ?? "Sin lectura",
-                    "Volúmenes locales": docker.volumes,
-                    "Volúmenes sin contenedor": docker.unusedVolumes,
-                    "Imágenes sin contenedor": docker.unlinkedImages,
-                  }).map(([label, n]) => (
-                    <div key={label}>
-                      <dt>{label}</dt>
-                      <dd>{n}</dd>
-                    </div>
-                  ))}
-                </dl>
-              </article>
-              <article>
-                <header>
-                  <h3>Servicios por despliegue</h3>
-                  <select
-                    aria-label="Filtrar por despliegue"
-                    value={filter}
-                    onChange={(e) => setFilter(e.target.value)}
-                  >
-                    <option value="">Todos los proyectos</option>
-                    {[...new Set(docker.services.map((row) => row.project))].sort().map((name) => (
-                      <option key={name}>{name}</option>
+                <details>
+                  <summary>Detalle técnico</summary>
+                  <dl>
+                    {Object.entries({
+                      ["Imágenes (" + docker.images + ")"]: formatSize(docker.layers),
+                      "Capas compartidas": formatSize(docker.shared),
+                      "Escrituras de contenedores": formatSize(docker.writable),
+                      "Caché exclusiva de compilación": formatSize(docker.cacheSize),
+                      Redes: report.networks ?? "Sin lectura",
+                      "Volúmenes locales": docker.volumes,
+                      "Volúmenes sin contenedor": docker.unusedVolumes,
+                      "Imágenes sin contenedor": docker.unlinkedImages,
+                    }).map(([label, n]) => (
+                      <div key={label}>
+                        <dt>{label}</dt>
+                        <dd>{n}</dd>
+                      </div>
                     ))}
-                  </select>
-                </header>
-                <div className="resource-list">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>Proyecto</th>
-                        <th>Servicio</th>
-                        <th>Imagen</th>
-                        <th>Estado</th>
-                        <th>Escrituras</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {docker.services
-                        .filter((row) => !filter || row.project === filter)
-                        .map((row) => (
-                          <tr key={row.id}>
-                            <td>{row.project}</td>
-                            <td>{row.service}</td>
-                            <td>
-                              <code>{row.image}</code>
-                            </td>
-                            <td>
-                              {row.state === "running"
-                                ? "En marcha"
-                                : row.state === "exited"
-                                  ? "Detenido"
-                                  : row.state}
-                            </td>
-                            <td>{formatSize(row.size)}</td>
-                          </tr>
-                        ))}
-                    </tbody>
-                  </table>
-                </div>
+                  </dl>
+                </details>
               </article>
+              {docker.services.length > 0 && (
+                <article>
+                  <header>
+                    <h3>Servicios por despliegue</h3>
+                    <select
+                      aria-label="Filtrar por despliegue"
+                      value={filter}
+                      onChange={(e) => setFilter(e.target.value)}
+                    >
+                      <option value="">Todos los proyectos</option>
+                      {[...new Set(docker.services.map((row) => row.project))].sort().map((name) => (
+                        <option key={name}>{name}</option>
+                      ))}
+                    </select>
+                  </header>
+                  <div className="resource-list">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Proyecto</th>
+                          <th>Servicio</th>
+                          <th>Imagen</th>
+                          <th>Estado</th>
+                          <th>Escrituras</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {docker.services
+                          .filter((row) => !filter || row.project === filter)
+                          .map((row) => (
+                            <tr key={row.id}>
+                              <td>{row.project}</td>
+                              <td>{row.service}</td>
+                              <td>
+                                <code>{row.image}</code>
+                              </td>
+                              <td>
+                                {row.state === "running"
+                                  ? "En marcha"
+                                  : row.state === "exited"
+                                    ? "Detenido"
+                                    : row.state}
+                              </td>
+                              <td>{formatSize(row.size)}</td>
+                            </tr>
+                          ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </article>
+              )}
             </>
           )}
           <article>
             <h3>Archivos de la plataforma</h3>
             <p>
               Los datos externos se muestran por separado. Los tamaños incluyen los paquetes comprimidos.
-              Una medición incompleta se indica como pendiente.
             </p>
             <dl>
-              {report.usage?.map((row) => (
-                <div key={row.title}>
-                  <dt>
-                    {row.title} · {row.outside ? "Externo" : "Interno"}
-                  </dt>
-                  <dd>{row.bytes === null ? "Pendiente" : archiveSize(row.bytes)}</dd>
-                </div>
-              ))}
+              {report.usage
+                ?.filter((row) => row.bytes !== null)
+                .map((row) => (
+                  <div key={row.title}>
+                    <dt>
+                      {row.title} · {row.outside ? "Externo" : "Interno"}
+                    </dt>
+                    <dd>{archiveSize(row.bytes ?? 0)}</dd>
+                  </div>
+                ))}
             </dl>
+            {report.usage?.some((row) => row.bytes === null) && (
+              <small>Algunas carpetas aún no se han medido; pulsa «Actualizar» más tarde.</small>
+            )}
           </article>
           <RetentionPolicy csrf={csrf} revision={revision} />
           <article>

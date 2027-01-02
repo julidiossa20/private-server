@@ -53,3 +53,7 @@ El operador autorizó el reinicio con el WD conectado. Tras cambiar el identific
 6. Si la desconexión afectó a PostgreSQL, revisa su versión mayor y los registros de recuperación. Solo después de validar el almacenamiento y la coherencia de los datos procede a una puesta en marcha controlada. Comprueba el estado de salud y consulta un registro conocido.
 
 La única copia de un archivo persistente en este WD sigue expuesta a la pérdida de la unidad. Falta validar una copia independiente y su restauración antes de cargar datos de producción.
+
+## Otros discos del TerraMaster
+
+El panel identifica este disco por su UUID; si cambia el nombre del dispositivo (`sda`, `sdb`…) sigue siendo el almacenamiento registrado. Los demás discos de la caja aparecen en **Discos detectados** sin modificarse. El puente USB puede repetir la misma serie para todas las bahías; el panel lo marca y, si SMART responde, muestra la serie real.

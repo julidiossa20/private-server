@@ -656,4 +656,11 @@ export function registerDocumentImports(
       return overview();
     }),
   );
+  return {
+    /** True while a Documents import job is still running; used before a reboot or shutdown. */
+    async active() {
+      await load();
+      return busy || Boolean(saved?.job && !saved.lost && !terminal(saved.result?.status));
+    },
+  };
 }
